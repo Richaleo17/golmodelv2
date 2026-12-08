@@ -756,7 +756,7 @@ async function vTenis() {
     const uno = x.p_final >= 0.5;
     const fecha = new Date(x.inicio).toLocaleString("es-MX", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "America/Mexico_City" });
     return { eq: uno ? x.jugador1 : x.jugador2, rival: uno ? x.jugador2 : x.jugador1, lugar: `${x.torneo} · ${SUP_ES[x.superficie] || x.superficie}`,
-      p: uno ? x.p_final : 1 - x.p_final, sub: fecha };
+      p: uno ? x.p_final : 1 - x.p_final, sub: fecha + (x.confianza === "baja" ? " · ⚠ confianza baja" : "") };
   }).sort((a2, b2) => b2.p - a2.p);
   if (filas.length) h += `<h3>🎾 Mis pronósticos · quién gana</h3>` + barrasRanking(`${S.tenisTour.toUpperCase()} · de mayor a menor`, filas,
     "Probabilidad final = 30% Elo por superficie + 70% momio de Pinnacle (sin margen). Barra fuerte = 60% o más.");
@@ -774,7 +774,9 @@ async function vTenis() {
       `<table class="nfl"><thead><tr><th>Jugador</th><th>Modelo</th><th>Mercado</th><th>Final</th><th>Cuota</th></tr></thead><tbody>` +
       fila(x.jugador1, x.p_modelo, x.p_mercado, x.p_final, x.cuota1, x.elo1, x.partidos1) +
       fila(x.jugador2, 1 - x.p_modelo, x.p_mercado != null ? 1 - x.p_mercado : null, x.p_final != null ? 1 - x.p_final : null, x.cuota2, x.elo2, x.partidos2) +
-      `</tbody></table>${x.modelo_confiable ? "" : `<p class="meta">⚠ ${x.p_mercado != null ? "Uno de los jugadores tiene poco historial: se usa solo el mercado." : "Uno de los jugadores tiene poco historial y no hay momio: sin pronóstico."}</p>`}` +
+      `</tbody></table>${x.modelo_confiable ? "" : `<p class="meta">⚠ ${x.p_mercado != null ? "Uno de los jugadores tiene poco historial: se usa solo el mercado."
+        : x.confianza === "baja" ? `Confianza baja: uno de los jugadores tiene ${esc(Math.min(x.partidos1, x.partidos2))} partidos en el historial y no hay momio. El Elo se acerca a 50% en proporción; compáralo con la cuota de tu casa antes de meterlo (no entra a los parlays).`
+        : "Uno de los jugadores tiene poco historial y no hay momio: sin pronóstico."}</p>`}` +
       (x.modelo_confiable && x.p_mercado == null ? `<p class="meta">Sin momio en The Odds API (calendario de ESPN): pronóstico solo del Elo.</p>` : "") +
       (x.sets ? `<p class="meta">🎾 Sets · 1.er set: ${esc(x.jugador1)} <b>${pct(x.sets.jugador1.set1)}</b> / ${esc(x.jugador2)} <b>${pct(x.sets.jugador2.set1)}</b> · ` +
         `2-0: ${pct(x.sets.jugador1.dos_cero)} / ${pct(x.sets.jugador2.dos_cero)} · +1.5 sets: ${pct(x.sets.jugador1.mas_1_5)} / ${pct(x.sets.jugador2.mas_1_5)} · ` +
