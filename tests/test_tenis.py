@@ -61,10 +61,7 @@ def test_cinco_sets_favorece_al_favorito_y_simetria():
 def test_claves_de_nombre_entre_fuentes():
     assert td.clave_abreviada("Sinner J.") == "sinner j"
     assert td.clave_abreviada("De Minaur A.") == "de minaur a"
-    assert td.clave_abreviada("Auger-Aliassime F.") == "auger aliassime f" == td.canon("auger-aliassime f")
-    assert td.claves_nombre_completo("Felix Auger-Aliassime")[0] == "auger aliassime f"
-    # LiveScore escribe «Seong-Chan Hong» y Sackmann «Seong Chan Hong»: misma clave (antes «hong s» con 6 partidos vs «chan hong s» con 134)
-    assert td.claves_nombre_completo("Seong-Chan Hong")[0] == td.claves_nombre_completo("Seong Chan Hong")[0] == "chan hong s"
+    assert td.clave_abreviada("Auger-Aliassime F.") == "auger-aliassime f"
     assert td.clave_abreviada("Del Potro J.M.") == "del potro j"
     assert td.clave_abreviada("Swiatek I.") == td.resolver("Iga Świątek", {"swiatek i"})
     assert td.resolver("Alex de Minaur", {"de minaur a"}) == "de minaur a"
@@ -396,47 +393,3 @@ def test_parse_livescore_davis_y_bjk():
             {"Eid": "2", "T1": [{"Nm": "Ana Uno"}], "T2": [{"Nm": "Bea Dos"}], "Eps": "NS", "Et": 15, "Esd": 20261125100000}]}]}
     f = {x["id"]: x for x in td.parse_livescore(dia, CFG["tenis"]["challenger"]["competencias"])}
     assert f["l1"]["tour"] == "atp" and f["l2"]["tour"] == "wta" and f["l1"]["torneo"] == "Davis Cup Finals"
-
-
-def test_unificar_variantes_solo_la_continuacion_con_otro_nombre():
-    stats = {"guillen meza a": (162, "2023-07-03", "2026-05-11"),     # Sackmann
-             "guilen meza a": (18, "2026-06-09", "2026-11-30"),       # LiveScore, con la errata, desde que se congeló Sackmann
-             "martins a": (40, "2024-03-01", "2026-11-20"),           # parecido a otro y activo a la vez: NO es el mismo
-             "martinz a": (30, "2024-01-01", "2026-11-01"),
-             "kim s": (5, "2026-06-01", "2026-11-01"), "kin s": (90, "2020-01-01", "2026-05-01")}   # apellido corto: no se arriesga
-    assert td.unificar_variantes(stats) == {"guilen meza a": "guillen meza a"}
-
-
-def test_variantes_de_nombre_comparten_elo_y_poco_historial_sale_con_confianza_baja(bd):
-    from golmodel.motor_tenis import servicio as tenis
-    ahora = datetime(2026, 12, 8, 18, tzinfo=timezone.utc)
-
-    def fila(pid, fecha, g, p, ng, np_):
-        return {"id": pid, "tour": "atp", "fecha": fecha, "torneo": "Nonthaburi CH", "superficie": "Hard", "ronda": "R32", "best_of": 3,
-                "ganador": g, "perdedor": p, "nombre_g": ng, "nombre_p": np_, "rank_g": None, "rank_p": None, "comentario": "Completed",
-                "orden": int(pid.split("x")[-1]), "cuota_g": None, "cuota_p": None}
-    filas = []
-    for i in range(40):                                               # Sackmann: «Seong Chan Hong» gana mucho hasta 2024
-        filas.append(fila(f"c:x{i}", (date(2024, 1, 1) + timedelta(days=i)).isoformat(), "chan hong s", f"rival{i % 8} r",
-                          "Seong Chan Hong", f"Rival{i % 8} R"))
-    for i in range(40, 46):                                           # LiveScore 2026: «Seong-Chan Hong», guardado con la clave vieja
-        filas.append(fila(f"e:lx{i}", (date(2026, 8, 1) + timedelta(days=i)).isoformat(), "hong s", f"rival{i % 8} r",
-                          "Seong-Chan Hong", f"Rival{i % 8} R"))
-    for i in range(46, 54):                                           # un jugador nuevo con 8 partidos
-        filas.append(fila(f"e:lx{i}", (date(2026, 9, 1) + timedelta(days=i)).isoformat(), "nuevo n", f"rival{i % 8} r",
-                          "Nico Nuevo", f"Rival{i % 8} R"))
-    filas.append(fila("e:lx60", "2026-11-01", "rival0 r", "casi c", "Rival0 R", "Carlos Casi"))     # 1 partido: sin pronóstico
-    for f in filas:
-        bd.execute(tenis._INSERTA, f)
-    for eid, a, b in (("espn:l1", "Seong-Chan Hong", "Rival1 R"), ("espn:l2", "Nico Nuevo", "Rival2 R"), ("espn:l3", "Carlos Casi", "Rival3 R")):
-        bd.execute("""INSERT INTO tenis_eventos (odds_api_id, tour, sport_key, torneo, inicio, jugador1, jugador2, best_of, capturada_en)
-                      VALUES (%s, 'atp', 'livescore', 'ATP Challenger Nonthaburi 3, Thailand', %s, %s, %s, 3, %s)""",
-                   (eid, ahora + timedelta(hours=9), a, b, ahora))
-    bd.commit()
-    ps = {p["id"]: p for p in tenis.pronosticos(bd, CFG, ahora)}
-    hong, nuevo, casi = ps["espn:l1"], ps["espn:l2"], ps["espn:l3"]
-    assert hong["partidos1"] == 46 and hong["modelo_confiable"] and hong["confianza"] == "alta" and hong["p_final"] > 0.6
-    assert nuevo["partidos1"] == 8 and nuevo["confianza"] == "baja" and nuevo["fuente"] == "solo modelo (poco historial)"
-    assert nuevo["p_final"] == pytest.approx(0.5 + (nuevo["p_modelo"] - 0.5) * 8 / CFG["tenis"]["min_partidos_modelo"])
-    assert casi["p_final"] is None and casi["confianza"] is None
-    assert tenis.piernas_parlay(bd, CFG, ahora, ahora + timedelta(days=2), 0.0) == []         # sin momio no entra a los parlays

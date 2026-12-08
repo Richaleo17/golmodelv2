@@ -315,8 +315,6 @@ tenis:
   dias: 3                          # próximos partidos a mostrar
   peso_modelo: 0.3                 # p_final = 0.3·Elo + 0.7·mercado (PROVISIONAL: se mide en el Dashboard contra el cierre de Pinnacle)
   min_partidos_modelo: 15          # con menos partidos en el histórico, el jugador va «solo mercado»
-  min_partidos_mostrar: 5          # sin momio (Challenger) y con 5-14 partidos: pronóstico de CONFIANZA BAJA (Elo encogido hacia 50% en
-                                   # proporción n/15), marcado en la app y fuera de los parlays; con menos de 5, sin pronóstico
   aviso: "Tenis v1: Elo por superficie calibrado con 2005-2026 (acierto de prueba ATP 64%, WTA 65%). Los momios de Pinnacle suelen ser más precisos: la probabilidad final mezcla 30% modelo y 70% mercado. Los partidos sin momio (WTA 125, torneos chicos) salen del calendario de ESPN con solo el Elo."
   cuotas:
     regiones: [eu]                 # 1 crédito por torneo activo y región

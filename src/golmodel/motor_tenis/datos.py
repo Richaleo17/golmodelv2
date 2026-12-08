@@ -38,19 +38,9 @@ def _plano(s: str) -> str:
     return re.sub(r"\s+", " ", s.replace(".", " ").strip().lower())
 
 
-def _plano_nombre(s: str) -> str:
-    """Como `_plano`, pero el guion separa: «Seong-Chan Hong» (LiveScore) y «Seong Chan Hong» (Sackmann) son el mismo jugador."""
-    return re.sub(r"\s+", " ", _plano(s).replace("-", " ")).strip()
-
-
-def canon(clave: str) -> str:
-    """Clave guardada con el formato viejo (con guion: «auger-aliassime f») → la de hoy («auger aliassime f»)."""
-    return re.sub(r"\s+", " ", str(clave).replace("-", " ")).strip()
-
-
 def clave_abreviada(nombre: str) -> str:
-    """«Sinner J.» → «sinner j»; «De Minaur A.» → «de minaur a»; «Auger-Aliassime F.» → «auger aliassime f»."""
-    toks = _plano_nombre(nombre).split()
+    """«Sinner J.» → «sinner j»; «De Minaur A.» → «de minaur a»; «Auger-Aliassime F.» → «auger-aliassime f»."""
+    toks = _plano(nombre).split()
     if not toks:
         return ""
     iniciales = []
@@ -61,7 +51,7 @@ def clave_abreviada(nombre: str) -> str:
 
 def claves_nombre_completo(nombre: str) -> list[str]:
     """«Alex de Minaur» → ['de minaur a', 'minaur a']: posibles claves (apellido compuesto primero)."""
-    toks = _plano_nombre(nombre).split()
+    toks = _plano(nombre).split()
     if len(toks) < 2:
         return [" ".join(toks)]
     inicial = toks[0][0]
@@ -74,44 +64,7 @@ def resolver(nombre: str, conocidos: set[str]) -> str:
     for c in cands:
         if c in conocidos:
             return c
-    return cands[-1] if cands else _plano_nombre(nombre)
-
-
-def unificar_variantes(stats: dict[str, tuple[int, str, str]], *, parecido: float = 0.9) -> dict[str, str]:
-    """Un mismo jugador escrito distinto según la fuente («Alvaro Guilen Meza» en LiveScore, «Alvaro Guillen Meza» en Sackmann) queda
-    partido en dos claves y el Elo lo trata como nuevo. `stats`: clave → (partidos, primera fecha, última fecha) de un circuito.
-    Devuelve {variante: clave principal} solo cuando es claramente el mismo: misma inicial y mismo número de apellidos, apellidos casi
-    iguales (≥ `parecido`, de 6+ letras), la variante tiene menos partidos y EMPIEZA cuando la principal ya dejó de aparecer (es la
-    continuación con otro nombre). Dos jugadores parecidos que juegan en la misma época («Martin» y «Martins») no se juntan."""
-    from difflib import SequenceMatcher
-    grupos: dict = {}
-    for k in stats:
-        toks = k.split()
-        if len(toks) < 2:
-            continue
-        ap = " ".join(toks[:-1])
-        if len(ap) >= 6:
-            grupos.setdefault((toks[-1], len(toks), ap[:2]), []).append((k, ap))
-    alias = {}
-    for lista in grupos.values():
-        if len(lista) < 2:
-            continue
-        for k, ap in lista:
-            n, ini, _ = stats[k]
-            mejor = None
-            for k2, ap2 in lista:
-                n2, _, fin2 = stats[k2]
-                if k2 == k or n2 <= n or ini <= fin2 or abs(len(ap) - len(ap2)) > 2:
-                    continue
-                r = SequenceMatcher(None, ap, ap2).ratio()
-                if r >= parecido and (mejor is None or n2 > stats[mejor][0]):
-                    mejor = k2
-            if mejor:
-                alias[k] = mejor
-    for k in list(alias):                                    # cadenas (a → b → c): todo a la principal
-        while alias.get(alias[k]):
-            alias[k] = alias[alias[k]]
-    return alias
+    return cands[-1] if cands else _plano(nombre)
 
 
 def _f(x):

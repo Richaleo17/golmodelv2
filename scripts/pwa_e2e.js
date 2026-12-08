@@ -105,10 +105,7 @@ const TENIS = { version: "tenis-elo-sup-v1", aviso: "Tenis v1", n_historico: 300
       modelo_confiable: true, fuente: "modelo + mercado" },
     { id: "espn:5", tour: "atp", torneo: "Challenger (Lima)", categoria: "Challenger", superficie: "Clay", best_of: 3, inicio: "2026-11-20T15:00:00-06:00", jugador1: "Juan Uno", jugador2: "Pedro Dos",
       elo1: 1700, elo2: 1600, partidos1: 60, partidos2: 40, p_modelo: 0.64, p_mercado: null, p_final: 0.64, cuota1: null, cuota2: null, casa: null,
-      modelo_confiable: true, fuente: "solo modelo" },
-    { id: "espn:l6", tour: "atp", torneo: "Challenger (Lima)", categoria: "Challenger", superficie: "Clay", best_of: 3, inicio: "2026-11-20T17:00:00-06:00", jugador1: "Luis Tres", jugador2: "Pablo Cuatro",
-      elo1: 1450, elo2: 1500, partidos1: 8, partidos2: 90, p_modelo: 0.43, p_mercado: null, p_final: 0.4627, cuota1: null, cuota2: null, casa: null,
-      modelo_confiable: false, confianza: "baja", fuente: "solo modelo (poco historial)" }],
+      modelo_confiable: true, fuente: "solo modelo" }],
   ranking: { atp: { general: [{ lugar: 1, jugador: "sinner j", elo: 2210, partidos: 400 }], hard: [], clay: [], grass: [] }, wta: { general: [] } },
   desempeno: { atp: { partidos: 2400, pct_aciertos: 0.652, aciertos_esperados: 1580, brier: 0.214, calibracion: [{ rango: "80–90%", partidos: 300, prob_media: 0.84, pct_real: 0.82 }],
     mercado: { partidos: 2300, pct_aciertos: 0.69, brier: 0.205, coincide: 0.85 } }, wta: { partidos: 0 } } };
@@ -337,9 +334,7 @@ async function simular(page) {
     await page.waitForSelector("#vista .rk-fila");
     const ps = await page.$$eval("#vista .rk-p", (es) => es.map((e) => parseFloat(e.textContent)));
     const ten = await page.textContent("#vista");
-    ok(ps.length === 4 && /solo del Elo/.test(ten) && /Juan Uno/.test(ten), "Hoy Tenis: partido de ESPN sin momio con pronóstico solo del Elo");
-    ok(/Confianza baja: uno de los jugadores tiene 8 partidos/.test(ten) && /⚠ confianza baja/.test(ten),
-       "Hoy Tenis: Challenger con poco historial sale con pronóstico marcado como confianza baja");
+    ok(ps.length === 3 && /solo del Elo/.test(ten) && /Juan Uno/.test(ten), "Hoy Tenis: partido de ESPN sin momio con pronóstico solo del Elo");
     await page.click('#chips-tdia [data-tdia="2026-11-20"]');
     await page.waitForFunction(() => document.querySelector('#chips-tdia [data-tdia="2026-11-20"]')?.getAttribute("aria-pressed") === "true");
     const delDia = await page.textContent("#vista");
