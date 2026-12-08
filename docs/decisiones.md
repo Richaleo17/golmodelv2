@@ -553,3 +553,26 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   - Dos resultados que también faltaban: San Jose 2-1 Houston (MLS, 25-nov) y São Paulo 3-1 Remo (26-nov).
   - Premier, LaLiga, Serie A, Ligue 1 y Portugal: ningún cambio; ningún partido real se cancela.
 * **No hace:** no crea partidos que falten ni cambia probabilidades; deja el calendario real para cuotas, predicciones y parlays.
+
+### 2026-12-08 · Tenis Challenger: nombres unificados y pronóstico de confianza baja sin momio
+
+* **Motivo:** el usuario mandó capturas de Draftea con Challenger de La Paz, Monastir y Nonthaburi que «no salían en el modelo».
+  Producción sí tenía los partidos (LiveScore), pero sin pronóstico:
+  - sin momio (The Odds API no cubre Challenger) y con un jugador de menos de 15 partidos, la app no daba número;
+  - un mismo jugador quedaba partido en dos claves según la fuente: «Seong-Chan Hong» (LiveScore, clave «hong s», 6 partidos) y
+    «Seong Chan Hong» (Sackmann, «chan hong s», 134); «Alvaro Guilen Meza» (errata de LiveScore) y «Alvaro Guillen Meza».
+* **Cambios:**
+  - `motor_tenis/datos.py`: el guion separa al formar la clave (`_plano_nombre`); `canon()` pasa las claves guardadas al formato nuevo.
+  - `unificar_variantes()`: une una variante con la clave principal solo si tiene la misma inicial y el mismo número de apellidos,
+    apellidos casi iguales (≥ 0.9, de 6+ letras), menos partidos y EMPIEZA cuando la principal ya dejó de aparecer (la continuación
+    con otro nombre). Dos jugadores parecidos activos a la vez no se juntan. Sobre el histórico completo une solo 2 pares.
+  - `servicio._estado`: las filas de ESPN/LiveScore toman la clave de su nombre completo; las demás pasan por `canon()`; luego se
+    aplican las variantes. `pronosticos` usa las mismas claves (`clave_jugador`).
+  - Sin momio y con 5-14 partidos (`min_partidos_mostrar`): pronóstico de **confianza baja**, el Elo encogido hacia 50% en
+    proporción n/15. Va marcado en la app y no entra a los parlays (que siguen exigiendo momio). Con menos de 5, sin pronóstico.
+* **Medido sobre el histórico real (walk-forward desde 1-jun-2026):**
+  - Challenger: acierto 61.6% → 61.9%, log loss 0.6494 → 0.6481 (4,955 partidos).
+  - Circuito principal: 60.7% → 61.1%, log loss 0.6438 → 0.6419 (3,926 partidos).
+* **Lo que no se puede:** los ITF (M15/M25) y algunos Challenger chicos no vienen en ninguna fuente gratuita (tampoco en LiveScore).
+  Los partidos sin momio salen «solo modelo»: el Elo de Challenger acierta ~62% y puede diferir mucho de la cuota de la casa; con
+  momio a la mano, la cuota sin margen es mejor referencia.

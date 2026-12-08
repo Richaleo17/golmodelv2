@@ -12,7 +12,8 @@ from zoneinfo import ZoneInfo
 from psycopg.rows import tuple_row
 
 from golmodel.motor_tenis import modelo as md
-from golmodel.motor_tenis.datos import FuenteTenis, _plano, claves_nombre_completo, resolver, resultados_espn
+from golmodel.motor_tenis.datos import (FuenteTenis, _plano, canon, claves_nombre_completo, resolver, resultados_espn,
+                                        unificar_variantes)
 
 log = logging.getLogger(__name__)
 _CACHE: dict = {}
@@ -261,24 +262,50 @@ def _estado(conn, cfg: dict):
         _CACHE.clear()                                             # no tener el estado viejo y el nuevo a la vez
         gc.collect()
         desde = f"{firma['f'].year - 1}-01-01" if firma["f"] else "0000"
-        partidos, mercado, torneos, conocidos = [], {}, {}, {}
+        partidos, mercado, torneos, stats = [], {}, {}, {}
         it = sys.intern
         with conn.cursor(row_factory=tuple_row) as cur:
-            cur.execute("""SELECT id, tour, fecha, superficie, ganador, perdedor, best_of, orden, cuota_g, cuota_p, torneo
+            cur.execute("""SELECT id, tour, fecha, superficie, ganador, perdedor, best_of, orden, cuota_g, cuota_p, torneo, nombre_g, nombre_p
                            FROM tenis_partidos ORDER BY fecha, orden""")
-            for (pid, tour, fecha, sup, g, p, bo, orden, cg, cp, torneo) in cur:
+            for (pid, tour, fecha, sup, g, p, bo, orden, cg, cp, torneo, ng, np_) in cur:
+                if pid.startswith("e:") and ng and np_:          # ESPN/LiveScore guardan el nombre completo: clave de hoy (sin guion)
+                    g, p = claves_nombre_completo(ng)[0], claves_nombre_completo(np_)[0]
+                else:
+                    g, p = canon(g), canon(p)
+                f = fecha.isoformat()
                 tour, g, p = it(tour), it(g), it(p)
-                partidos.append(md.Partido(tour, fecha.isoformat(), it(sup or "Hard"), g, p, int(bo or 3), int(orden or 0), pid))
+                partidos.append(md.Partido(tour, f, it(sup or "Hard"), g, p, int(bo or 3), int(orden or 0), pid))
+                for k in (g, p):
+                    s = stats.setdefault((tour, k), [0, f, f])
+                    s[0] += 1
+                    s[2] = f
                 if cg and cp:
                     a, b = 1 / float(cg), 1 / float(cp)
                     mercado[pid] = a / (a + b)
                 torneos[_plano(torneo)] = md.superficie_norm(sup)      # superficie más reciente de cada torneo
-                conocidos.setdefault(tour, set()).update((g, p))
+        alias = {}
+        for tour in {t for t, _ in stats}:
+            for k, k2 in unificar_variantes({k: tuple(v) for (t, k), v in stats.items() if t == tour}).items():
+                alias[(tour, k)] = k2
+        if alias:                                                  # mismo jugador escrito distinto: una sola historia
+            partidos = [md.Partido(x.tour, x.fecha, x.superficie, alias.get((x.tour, x.ganador), x.ganador),
+                                   alias.get((x.tour, x.perdedor), x.perdedor), x.best_of, x.orden, x.id)
+                        if (x.tour, x.ganador) in alias or (x.tour, x.perdedor) in alias else x for x in partidos]
+        conocidos: dict = {}
+        for (tour, k) in stats:
+            conocidos.setdefault(tour, set()).add(alias.get((tour, k), k))
+        del stats
         est, reg = md.construir(partidos, cfg, desde_eval=desde)
         del partidos
         gc.collect()
-        _CACHE.update(clave=clave, valor=(est, reg, mercado, torneos, conocidos))
+        _CACHE.update(clave=clave, valor=(est, reg, mercado, torneos, conocidos), alias=alias)
     return _CACHE["valor"]
+
+
+def clave_jugador(nombre: str, tour: str, conocidos: dict) -> str:
+    """Clave con la que el Elo conoce a un jugador de los próximos partidos (incluye las variantes de nombre unificadas)."""
+    k = resolver(nombre, conocidos.get(tour, set()))
+    return (_CACHE.get("alias") or {}).get((tour, k), k)
 
 
 def superficie_de(torneo: str, torneos: dict, cfg: dict) -> str:
@@ -306,14 +333,14 @@ def pronosticos(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> li
     est, _, _, torneos, conocidos = _estado(conn, cfg)
     alfa = float(t.get("peso_modelo", 0.3))
     min_n = int(t.get("min_partidos_modelo", 15))
+    min_ver = int(t.get("min_partidos_mostrar", min_n))
     zona = ZoneInfo(cfg["zona_horaria"])
     hasta = ahora + timedelta(days=int(dias or t["dias"]))
     salida = []
     for e in conn.execute("SELECT * FROM tenis_eventos WHERE inicio > %s AND inicio < %s ORDER BY inicio",
                           (ahora - timedelta(hours=3), hasta)):
         tour = e["tour"]
-        k1 = resolver(e["jugador1"], conocidos.get(tour, set()))
-        k2 = resolver(e["jugador2"], conocidos.get(tour, set()))
+        k1, k2 = clave_jugador(e["jugador1"], tour, conocidos), clave_jugador(e["jugador2"], tour, conocidos)
         sup = superficie_de(e["torneo"], torneos, cfg)
         n1, n2 = est.n_general.get((tour, k1), 0), est.n_general.get((tour, k2), 0)
         p_mod = md.prob(est, tour, k1, k2, sup, cfg, int(e["best_of"] or 3))
@@ -322,8 +349,10 @@ def pronosticos(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> li
             a, b = 1 / float(e["cuota1"]), 1 / float(e["cuota2"])
             p_mk = a / (a + b)
         conoce = min(n1, n2) >= min_n
+        poca = not conoce and p_mk is None and min(n1, n2) >= min_ver
         if p_mk is None:
-            p_fin = p_mod if conoce else None
+            # poco historial y sin momio (Challenger chicos): Elo encogido hacia 50% en proporción a lo que se conoce del jugador
+            p_fin = p_mod if conoce else (0.5 + (p_mod - 0.5) * min(n1, n2) / min_n if poca else None)
         else:
             p_fin = alfa * p_mod + (1 - alfa) * p_mk if conoce else p_mk
         inicio = e["inicio"].astimezone(zona)
@@ -333,9 +362,10 @@ def pronosticos(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> li
                        "elo1": round(est.general.get((tour, k1), 1500.0)), "elo2": round(est.general.get((tour, k2), 1500.0)),
                        "partidos1": n1, "partidos2": n2, "p_modelo": p_mod, "p_mercado": p_mk, "p_final": p_fin,
                        "cuota1": float(e["cuota1"]) if e["cuota1"] else None, "cuota2": float(e["cuota2"]) if e["cuota2"] else None,
-                       "casa": e["casa"], "modelo_confiable": conoce,
+                       "casa": e["casa"], "modelo_confiable": conoce, "confianza": "alta" if conoce else ("baja" if poca else None),
                        "sets": md.mercados_sets(p_fin, int(e["best_of"] or 3)) if p_fin is not None else None,
-                       "fuente": "modelo + mercado" if (conoce and p_mk is not None) else ("solo mercado" if p_mk is not None else "solo modelo")})
+                       "fuente": "modelo + mercado" if (conoce and p_mk is not None) else ("solo mercado" if p_mk is not None else
+                                                                                         ("solo modelo (poco historial)" if poca else "solo modelo"))})
     return salida
 
 
