@@ -1,0 +1,129 @@
+# Bitácora de resultados reportados a mano (memoria persistente del proyecto).
+#
+# Regla: aquí se ANOTA, no se castiga. Ningún equipo recibe una penalización manual por un
+# resultado suelto; eso rompería la calibración (un favorito al 70% pierde 3 de cada 10 veces
+# y el modelo puede estar bien). Los ajustes salen solo de:
+#   * fútbol: el reajuste de Dixon-Coles con el resultado confirmado (decaimiento exp(-xi*t)),
+#     y la calibración/CLV medidos en walk-forward con muestra suficiente (regla de 300 partidos);
+#   * revisión de patrones: si un mismo equipo o segmento acumula fallos aquí, se abre una
+#     revisión con datos (calibración del segmento), no un ajuste a ojo.
+#
+# Campos: fecha (America/Mexico_City), deporte, liga, equipo, rival, mercado, p_modelo,
+# resultado, en_modelo (si golmodelv2 cubre ese partido), nota.
+
+- fecha: 2026-11-24
+  deporte: futbol_americano
+  liga: NFL
+  equipo: Cincinnati Bengals
+  rival: Washington Commanders (CIN de visitante, semana 11)
+  mercado: gana
+  p_modelo: 0.71            # p de la app: 0.15·Elo + 0.85·Las Vegas sin margen (v3, motor_nfl)
+  resultado: perdió 20-22
+  en_modelo: true           # en v3 sí hay motor NFL (main no lo tiene)
+  nota: >
+    Reconstruido con nflverse. Los favoritos de 70-75% ganaron el 77.3% en 2020-26
+    (229 juegos; esperado 72.5%): la franja está bien calibrada y esta derrota es varianza.
+    El Elo ya bajó a CIN con el resultado; no se aplica castigo extra.
+
+- fecha: 2026-11-24
+  deporte: futbol_americano
+  liga: NFL
+  equipo: Jacksonville Jaguars (probable; confirmar)
+  rival: New York Giants (JAX de visitante, semana 11)
+  mercado: gana
+  p_modelo: 0.69
+  resultado: perdió 18-23
+  en_modelo: true
+  nota: >
+    Único otro favorito cercano al 70% que perdió en la semana 11. Pasa en ~30% de los
+    casos; un solo fallo no prueba que el 70% estuviera mal.
+
+- fecha: 2026-11-23
+  deporte: futbol
+  liga: MLS
+  equipo: Nashville SC
+  rival: pendiente
+  mercado: goles del equipo (solo anotó 1)
+  p_modelo: pendiente
+  resultado: Nashville anotó 1 gol
+  en_modelo: true
+  nota: >
+    El resultado entra solo con la ingesta (resultado confirmado) y el siguiente ajuste de
+    Dixon-Coles baja un poco el ataque de Nashville, con el peso que le toca por recencia.
+    No se aplica castigo extra. Revisar si Nashville se queda corto de goles varias veces
+    seguidas en esta bitácora.
+
+# ---------------- Champions 24-nov 11:45 (previa 10:55; probabilidades de la predicción de las 11:11) ----------------
+- fecha: 2026-11-24
+  deporte: futbol
+  liga: UEFA Champions League (solo mercado)
+  equipo: Galatasaray vs Aston Villa
+  resultado: 1-0 final (confirmado en partidos el 25-nov)
+  piernas:
+    - {seleccion: "Más de 1.5 goles", p: 0.82, acierto: false}
+    - {seleccion: "Aston Villa anota", p: 0.84, acierto: false}
+    - {seleccion: "Ambos anotan", p: 0.62, acierto: false}
+    - {seleccion: "Aston Villa más de 1.5 (goles del equipo)", p: 0.54, acierto: false}
+    - {seleccion: "Gana Aston Villa (favorito del mercado)", p: 0.466, acierto: false}
+    - {seleccion: "Gana Galatasaray", p: 0.283, acierto: true}
+  nota: >
+    Partido de pocos goles contra un mercado que esperaba ~3.1. Nada previo lo marcaba: la cuota de
+    más de 1.5 apenas bajó de 84.5% a 82% tras la alineación. Un análisis externo daba valor a
+    Galatasaray (+55% de EV); un resultado no lo valida, pero se deja anotado.
+
+- fecha: 2026-11-24
+  deporte: futbol
+  liga: UEFA Champions League (solo mercado)
+  equipo: Bodø/Glimt vs LASK
+  resultado: 1-0 final (ESPN)
+  piernas:
+    - {seleccion: "Más de 1.5 goles", p: 0.92, acierto: false}
+    - {seleccion: "Bodø anota 2+", p: 0.79, acierto: false}
+    - {seleccion: "Ambos anotan", p: 0.66, acierto: false}
+    - {seleccion: "Gana Bodø", p: 0.726, acierto: true}
+    - {seleccion: "Gana Bodø + ambos anotan (SGP)", p: 0.44, acierto: false}
+  nota: >
+    Más de 1.5 al 92% falló (pasa ~1 de cada 12). Junto con Galatasaray-Villa, los dos 0-0 al minuto
+    55 tenían ~1.5% de probabilidad conjunta. Revisar en el Dashboard si «Más de 1.5» en Champions
+    (solo mercado) queda por debajo de lo prometido con más muestra antes de tocar algo.
+
+- fecha: 2026-11-24
+  deporte: futbol
+  liga: UEFA Champions League
+  equipo: Boleto del usuario en Draftea (SGP 4 piernas, momio 4.54, $200)
+  resultado: perdido (1 de 4 piernas acertada)
+  p_modelo: 0.175           # conjunta real por matriz; momio justo 5.72 → EV −21% antes de jugar
+  nota: Gana Bodø acertó; ambos anotan (x2) y Villa más de 1.5 fallaron.
+
+# ---------------- Tenis Challenger 26-nov (apuestas del usuario en Caliente; la app los mostraba «solo modelo», 70%+) ----------------
+- fecha: 2026-11-26
+  deporte: tenis
+  liga: ATP Challenger (Florianópolis, Ankara, Monastir 2)
+  equipo: 8 favoritos «Gana» en parlays de Caliente
+  resultado: 3 de 8 (ganaron Roncadelli, La Serna y Justo; perdieron Gulin vs Ursu, Bar Biryukov vs Pankin, Coulibaly vs Tabacco,
+             Alcalá Gurri vs E. Ribeiro y Moller vs Zanellato)
+  p_modelo: 0.78             # promedio implícito de Caliente (−188 a −1400); la app también los daba 70%+
+  en_modelo: true
+  nota: >
+    Sin momio en la app (The Odds API no cubre Challenger): probabilidad = Elo puro. Desde el corte de Sackmann (25-may-2026) los
+    Challenger llegan solo por LiveScore (~40% menos partidos: sin qualys) y nunca hubo ITF. Varios ganadores tenían pocos datos
+    recientes (Zanellato 0 partidos registrados entre el 26-jun y el 25-nov). Se midió con scripts/validar_tenis_challenger.py: con ese
+    mismo hueco de datos, los favoritos Challenger de 70%+ aciertan 76.9% (823 partidos, esperado 75.7%), no se degradan con los meses
+    y NI agregar ITF NI filtrar por pocos partidos recientes mejora. 3 de 8 con ~6 esperados pasa ~1-2% de las veces: día malo, no
+    falla del modelo. No se cambia nada (ver decisiones.md 2026-11-27).
+
+# ---------------- Parlays de la app 25-26 nov (parlays_registro; el usuario metió uno y lo perdió, no dijo cuál) ----------------
+- fecha: 2026-11-26
+  deporte: futbol
+  liga: UEFA Europa League / Conference League (solo mercado)
+  equipo: Parlays de «Qué meter», «Soñadoras» y «Boletos» del 25 y 26-nov (75 registrados)
+  resultado: >
+    25-nov: Qué meter A, B y C de la mañana y Soñadora 1 completos; NBA (spreads alternos y mitades) y NFL (DAL más de 18.5 y 1.ª mitad
+    +4.5) acertaron todas. 26-nov: cayeron Lyon (Gana 82%, 0-0), Copenhague (Gana 76%, perdió 2-0 en Andorra), Sunderland (78%, 1-1),
+    St. Gilloise (72%, 2-2), Ferencváros (71%, 0-0) y PA(1) fue 2 de 8.
+  p_modelo: calibrada        # producción nov: PA(1) 60.7% esperado vs 60.6% real (236); Gana 70-80% 74.3% vs 72.7%
+  en_modelo: true
+  nota: >
+    Día malo, no falla de cálculo. Cambio de diseño (decisiones.md 2026-11-27 b): menú abierto por partido (doble oportunidad, goles…),
+    Cerebro 2 por pierna con el consenso de varias casas y fuera los partidos sin cuotas ni confirmación (el «Cruz Azul-León» del 27-nov
+    no existía).
