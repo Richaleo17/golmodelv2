@@ -1,0 +1,56 @@
+# Pruebas en cada pull request y en cada cambio a main (la rama que despliega Render).
+# El nombre del job («pruebas») es el check obligatorio de la protección de main:
+# si lo renombras, hay que cambiarlo también en Settings → Branches (solo el dueño puede).
+name: pruebas
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pruebas-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18          # misma versión mayor que golmodel-db en Render
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      GOLMODEL_TEST_ADMIN_DSN: postgresql://postgres:postgres@localhost:5432/postgres?connect_timeout=5
+      PGPASSWORD: postgres
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"    # la misma que el Dockerfile
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Instalar
+        run: pip install -e ".[dev]"
+
+      - name: Pruebas del esquema (SQL)
+        run: |
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE esquema_ci"
+          psql -h localhost -U postgres -d esquema_ci -q -v ON_ERROR_STOP=1 -f db/schema.sql -f db/seed.sql
+          psql -h localhost -U postgres -d esquema_ci -q -v ON_ERROR_STOP=1 -f db/tests/test_schema.sql
+
+      - name: pytest
+        run: pytest -q -rs
