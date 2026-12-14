@@ -16,7 +16,7 @@ services:
     dockerfilePath: ./Dockerfile
     dockerCommand: sh scripts/arranque_nube.sh
     healthCheckPath: /_stcore/health
-    autoDeployTrigger: commit
+    autoDeployTrigger: checksPass   # despliega solo si pasó el check «pruebas» (GitHub Actions) en ese commit de main
     envVars:
       - key: DATABASE_URL
         fromDatabase: { name: golmodel-db, property: connectionString }
@@ -45,7 +45,7 @@ services:
     dockerfilePath: ./Dockerfile
     dockerCommand: sh scripts/arranque_diag.sh
     healthCheckPath: /salud
-    autoDeployTrigger: commit
+    autoDeployTrigger: checksPass   # igual que golmodelv2
     envVars:
       - key: DATABASE_URL
         fromDatabase: { name: golmodel-db, property: connectionString }
