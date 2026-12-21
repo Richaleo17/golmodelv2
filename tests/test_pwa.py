@@ -153,6 +153,41 @@ def test_en_red_sin_contrasena_o_configuracion_invalida_no_se_sirve_nada(cli, mo
     assert cli.get("/salud").status_code == 200 and cli.get("/app/").status_code == 200       # la cáscara estática no tiene datos
 
 
+@pytest.mark.parametrize("env,esperado", [
+    ({"RENDER": "true"}, "sin_clave"),                                                        # la plataforma define RENDER: ahí la app está en red
+    ({"RENDER": "true", "APP_SECRET": "x"}, "sin_clave"),
+    ({"RENDER": "true", "APP_PASSWORD": "   "}, "sin_clave"),                                 # una clave en blanco no cuenta como clave
+    ({"RENDER": "true", "UI_BIND": ""}, "sin_clave"),
+    ({"RENDER": "true", "UI_BIND": "0.0.0.0"}, "sin_clave"),
+    ({"RENDER": "true", "APP_VIEWER_PASSWORD": LECTOR}, "config_invalida"),
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN}, "login"),
+    ({}, "abierto"),                                                                          # en tu computadora: como siempre
+    ({"UI_BIND": ""}, "sin_clave"),
+])
+def test_modo_segun_el_entorno(env, esperado):
+    assert seguridad.modo(env) == esperado
+
+
+def test_render_sin_clave_no_muestra_nada(cli, monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    assert cli.get("/auth/estado").json() == {"modo": "sin_clave"}
+    assert login(cli, "lo-que-sea").status_code == 503
+    for ruta in ("/estado", "/panel/hoy", "/docs", "/openapi.json"):
+        assert cli.get(ruta).status_code == 503
+    for ruta in ("/salud", "/_stcore/health", "/app/"):                                       # lo público (incluido el chequeo de salud) sigue respondiendo
+        assert cli.get(ruta).status_code == 200
+
+
+def test_render_con_clave_pide_login(cli, monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.setenv("APP_PASSWORD", ADMIN)
+    assert cli.get("/auth/estado").json() == {"modo": "login"}
+    assert cli.get("/docs").status_code == 401
+    r = login(cli, ADMIN)
+    assert r.status_code == 200 and r.json()["rol"] == "admin"
+    assert cli.get("/docs", headers=cabecera(r.json()["token"])).status_code == 200
+
+
 def test_la_api_protegida_responde_401_sin_token_y_403_al_lector(cli, monkeypatch):
     con_claves(monkeypatch)
     assert cli.get("/estado").status_code == 401 and cli.get("/panel/hoy").status_code == 401
