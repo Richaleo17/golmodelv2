@@ -1,6 +1,7 @@
 # ADR 0010 · Dos auditores distintos llamados «Cerebro 2»
 
-- **Estado:** propuesto. Registra lo que hay en el código y fija nombres.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  Registra lo que hay en el código y fija nombres.
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R1, R10 (sin cambios)
 

@@ -92,6 +92,25 @@ app = FastAPI(title="golmodelv2", version="0.1.0")
 app.router.route_class = limites.Ruta                           # antes de declarar rutas: revisan lo que reciben. Un APIRouter lleva la misma clase (limites.py)
 _servicio: Servicio | None = None
 RUTA_WEB = Path(__file__).resolve().parents[3] / "web"          # la PWA estática (celular); en Docker: /app/web
+# Cabeceras de /app y todo lo que cuelga de ahí. La política dice de dónde puede cargar cosas la PWA: un origen nuevo en web/ se agrega también aquí
+# (tests/test_pwa.py lo compara). Los estilos en línea se admiten solo como atributo `style` (barras y colores); los navegadores que no conocen
+# `style-src-elem` usan `style-src`. `blob:` es la foto del boleto mientras se prepara. El resto (API, service worker, manifiesto) es del mismo origen.
+CABECERAS_WEB = {
+    "Cache-Control": "no-cache",                                # revalidar siempre: nunca un app.js viejo tras desplegar
+    "Content-Security-Policy": "; ".join((
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "style-src-elem 'self' https://fonts.googleapis.com",
+        "font-src https://fonts.gstatic.com",
+        "img-src 'self' blob: https://a.espncdn.com https://flagcdn.com",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        "frame-ancestors 'none'")),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 app.add_exception_handler(RequestValidationError, limites.error_validacion)
 app.add_exception_handler(Exception, limites.error_interno)
@@ -124,9 +143,13 @@ async def proteger(request: Request, call_next):
                     ctl.latido("admin" if r == acceso.ADMIN else "lector (compartido)", None, ruta, ip, disp)
         except Exception:                                                     # noqa: BLE001
             logging.getLogger(__name__).warning("acceso: falló el registro", exc_info=True)
-    respuesta = await call_next(request)
-    if ruta == "/app" or ruta.startswith("/app/"):
-        respuesta.headers["Cache-Control"] = "no-cache"                     # revalidar siempre: nunca un app.js viejo tras desplegar
+    if not (ruta == "/app" or ruta.startswith("/app/")):
+        return await call_next(request)
+    try:
+        respuesta = await call_next(request)
+    except Exception as e:                                                    # noqa: BLE001 — un error también sale con sus cabeceras
+        respuesta = await limites.error_interno(request, e)
+    respuesta.headers.update(CABECERAS_WEB)
     return respuesta
 
 

@@ -180,6 +180,11 @@ def api(metodo: str, ruta: str, **kw):
     return r.json(), None
 
 
+def esc(x) -> str:
+    """Todo valor que no sea un número o un texto del código pasa por aquí antes de entrar al HTML (tests/test_ui_escapes.py)."""
+    return _html.escape(str(x))
+
+
 def pct(x, d=1):
     return "—" if x is None else f"{100 * x:.{d}f}%"
 
@@ -345,6 +350,7 @@ def _pantalla_acceso(titulo: str, cuerpo: str) -> None:
 
 def autenticar() -> str:
     """Devuelve el rol de la sesión o detiene la página. Fallar siempre cierra, nunca abre."""
+    enlace = st.query_params.pop("s", None)        # un enlace guardado de antes: sirva o no, se quita de la dirección. Ya no se crean
     admin, lector = acceso.claves_desde_env(os.environ)
     modo = seguridad.modo(os.environ)              # la misma regla que la API
     if modo == "abierto":
@@ -365,14 +371,19 @@ def autenticar() -> str:
     sec = acceso.secreto(admin, lector, os.environ)
     if st.session_state.get("rol"):
         return st.session_state["rol"]
-    if (rol := acceso.validar_token(st.query_params.get("s"), sec)):
-        st.session_state["rol"] = rol
+    rol, uid = acceso.leer_token(enlace, sec) or (None, None)
+    if rol and uid is None:                        # con `uid` es de una persona con código propio: solo la API sabe si sigue activa
+        st.session_state["rol"], st.session_state["con_enlace"] = rol, True
         return rol
+    if enlace:
+        st.session_state["enlace_sin_uso"] = True
     _pantalla_acceso("INGRESA PARA CONTINUAR", "")
+    if st.session_state.get("enlace_sin_uso"):
+        st.warning("El enlace guardado con el que abriste ya no sirve aquí: venció, cambió una contraseña o es de un código personal. "
+                   "Escribe la contraseña. Si entras con código personal, usa la app del celular (la misma dirección, con `:8000/app/`).")
     lim = _limitador()
     with st.form("login"):
         clave_ = st.text_input("Contraseña", type="password")
-        recordar = st.checkbox("Recordarme en este dispositivo (30 días)")
         enviar = st.form_submit_button("Entrar", type="primary")
     if enviar:
         intento = lim.reservar()
@@ -381,17 +392,19 @@ def autenticar() -> str:
         elif (rol := acceso.verificar(clave_, admin, lector)):
             lim.exito(intento)
             st.session_state["rol"] = rol
-            if recordar:   # el enlace con este código es tu llave: no lo compartas
-                st.query_params["s"] = acceso.crear_token(rol, sec)
             st.rerun()
         else:
             lim.fallo(intento)
             st.error("Contraseña incorrecta.")
-    st.caption("¿Sin contraseña? Pídesela a quien te compartió la app.")
+    st.caption("¿Sin contraseña? Pídesela a quien te compartió la app. Esta pantalla no recuerda tu sesión: pide la contraseña cada vez que la "
+               "abres o la recargas. La app del celular (la misma dirección, con `:8000/app/`) sí la recuerda 30 días.")
     st.stop()
 
 
 ROL = autenticar()
+if st.session_state.get("con_enlace"):
+    st.warning("Entraste con un enlace guardado. **Ese enlace es una llave:** quien lo tenga entra sin contraseña hasta que venza (30 días desde que se "
+               "creó). No lo compartas y bórralo de tus favoritos. Ya no se crean enlaces: cuando recargues la pantalla te pedirá la contraseña.")
 
 
 # ------------------------------------------------------------------ estado general
@@ -410,16 +423,16 @@ f = estado["frescura"]
 def chip_fuente(n: str) -> str:
     v = f.get(n)
     if v is None:
-        return f'<span class="chip viejo">{n}: nunca</span>'
+        return f'<span class="chip viejo">{esc(n)}: nunca</span>'
     if n == "Cuotas":
-        return f'<span class="chip {"viejo" if v["minutos"] > 60 else "ok"}">{n}: hace {v["minutos"]} min</span>'
-    return f'<span class="chip ok">{n}: {v["local"]}</span>'
+        return f'<span class="chip {"viejo" if v["minutos"] > 60 else "ok"}">{esc(n)}: hace {esc(v["minutos"])} min</span>'
+    return f'<span class="chip ok">{esc(n)}: {esc(v["local"])}</span>'
 
 
 st.markdown('<div class="marcador"><h1>⚽ gol<span>model</span>v2</h1>'
             '<div class="lema">PROBABILIDADES CALIBRADAS · VALOR SIN MARGEN · RIESGO CONTROLADO</div>'
             + "".join(chip_fuente(n) for n in ("Resultados", "Modelo", "Lesiones", "Cuotas"))
-            + f'<span class="chip">CDMX {estado["ahora_local"]}</span>'
+            + f'<span class="chip">CDMX {esc(estado["ahora_local"])}</span>'
             + ('' if ROL == acceso.ADMIN else '<span class="chip viejo">👀 Solo consulta</span>') + '</div>',
             unsafe_allow_html=True)
 
@@ -489,7 +502,7 @@ with pie_acciones:
     if st.session_state.get("con_login"):
         st.divider()
         if st.button("🚪 Salir", width="stretch"):
-            for k_ in ("rol", "con_login", "resumen"):
+            for k_ in ("rol", "con_login", "con_enlace", "enlace_sin_uso", "resumen"):
                 st.session_state.pop(k_, None)
             st.query_params.clear()
             st.rerun()
@@ -559,16 +572,12 @@ def titulo(num: str, nombre: str, texto: str) -> None:
 
 
 # ------------------------------------------------------------------ Diario y Qué meter
-def esc(x) -> str:
-    return _html.escape(str(x))
-
-
 def color_p(p: float) -> str:
     return VERDE if p >= 0.65 else (AMBAR if p >= 0.45 else "#ff7a9c")
 
 
 def html_forma(f: str) -> str:
-    return "".join(f'<span class="{c}">{c}</span>' for c in f) or '<span class="meta">sin datos</span>'
+    return "".join(f'<span class="{esc(c)}">{esc(c)}</span>' for c in f) or '<span class="meta">sin datos</span>'
 
 
 PAIS = {"EPL": "Inglaterra", "LL": "España", "SA": "Italia", "BUN": "Alemania", "L1": "Francia", "MX1": "México",
@@ -610,7 +619,7 @@ def tarjeta_diario(p: dict) -> str:
         " · EN JUEGO" if en_juego else "")
     if not p["prediccion"]:
         return (f'<div class="mc"><span class="mc-code">{esc(cod)}</span>{punto}'
-                f'<div class="mc-top"><span>{esc(liga)}</span><span>{p["hora"]}{final}</span></div>'
+                f'<div class="mc-top"><span>{esc(liga)}</span><span>{esc(p["hora"])}{final}</span></div>'
                 f'<div class="mc-eq">{esc(p["local"])} vs {esc(p["visitante"])}</div>'
                 f'<div class="meta">⚠ {esc(p["motivo"])}</div></div>')
     g, pg, ot = p["gana"], p["primer_gol"], p["otro_anota"]
@@ -618,12 +627,12 @@ def tarjeta_diario(p: dict) -> str:
     crs = p.get("crs") or {}
     if crs.get("alerta") and crs["alerta"] != "INSUFICIENTE":
         cl = {"ALTA": "rojo", "MEDIA": "viejo", "BAJA": "ok"}.get(crs["alerta"], "ok")
-        badges += (f'<span class="chip {cl}">{ICONO_CRS.get(crs["alerta"], "")} CRS {crs["total"] if crs["total"] is not None else "—"}'
+        badges += (f'<span class="chip {esc(cl)}">{esc(ICONO_CRS.get(crs["alerta"], ""))} CRS {esc(crs["total"]) if crs["total"] is not None else "—"}'
                    f' · riesgo {esc(crs["alerta"].lower())}</span>')
     if p.get("rompe"):
         badges += '<span class="chip rojo">💥 rompe parlays</span>'
     h = (f'<div class="mc"><span class="mc-code">{esc(cod)}</span>{punto}'
-         f'<div class="mc-top"><span>{esc(liga)}</span><span>{p["hora"]}{final} · CONF {p["confianza"]}/10</span></div>'
+         f'<div class="mc-top"><span>{esc(liga)}</span><span>{esc(p["hora"])}{final} · CONF {esc(p["confianza"])}/10</span></div>'
          f'<div class="mc-eq">{esc(p["local"])} vs {esc(p["visitante"])}</div>'
          f'<div class="mc-badges">{badges}</div>')
     h += fila_ind("GANA", f'{esc(g["favorito"])} <small>empate {g["empate"]:.0%}</small>', g["p"])
@@ -663,12 +672,12 @@ def fila_jugada(x: dict, con_partido: bool = True) -> str:
     sosp = ('<div class="no">⚠ EV muy alto: desconfía. Casi siempre es error del modelo o una cuota mal capturada; '
             'verifícala antes de apostar.</div>') if x.get("ev_sospechoso") else ""
     liga = nl(x["liga"])
-    return (f'<div class="jug-fila {x["categoria"]}">'
-            f'<div class="meta">{x["hora"]} · {esc(liga)} · {esc(x["partido"])}</div>'
+    return (f'<div class="jug-fila {esc(x["categoria"])}">'
+            f'<div class="meta">{esc(x["hora"])} · {esc(liga)} · {esc(x["partido"])}</div>'
             f'<div class="jug-nom">{esc(x["jugada"])}<small>{esc(x["detalle"])}</small></div>'
             f'<div class="jug-num"><b style="color:{color_p(x["p"])}">{x["p"]:.0%}</b> de acertar · cuota justa {x["cuota_justa"]:.2f} · '
-            f'{texto_cuota_min(x)} · {{ETIQ}} · confianza {x["confianza"]}/10</div>{ver}{sosp}</div>'
-            ).replace("{ETIQ}", {"segura": "🛡️ Segura", "equilibrada": "⚖️ Equilibrada", "arriesgada": "🎲 Arriesgada"}[x["categoria"]])
+            f'{texto_cuota_min(x)} · {{ETIQ}} · confianza {esc(x["confianza"])}/10</div>{ver}{sosp}</div>'
+            ).replace("{ETIQ}", esc({"segura": "🛡️ Segura", "equilibrada": "⚖️ Equilibrada", "arriesgada": "🎲 Arriesgada"}[x["categoria"]]))
 
 
 def _sin_acentos(t: str) -> str:
@@ -683,19 +692,20 @@ def banner_beta(texto: str) -> None:
 
 
 def tarjeta_ticket_v3(v3: dict) -> str:
-    """Ticket V3 del panel: probabilidad conjunta CON dependencia (cota conservadora), calibración provisional, no promovible."""
+    """Ticket V3 del panel: probabilidad conjunta CON dependencia (cota conservadora) y su stake, o por qué no lleva."""
     t = v3["ticket"]
     piernas = ""
     for x in t["bloques"]:
         crs = ""
         if x.get("crs_alerta") in ("MEDIA", "ALTA"):
-            crs = f' <span class="chip {"rojo" if x["crs_alerta"] == "ALTA" else "viejo"}">CRS {x["crs_total"]}</span>'
-        piernas += (f'<div class="pierna">• <b>{esc(x["jugada"])}</b> <span class="meta">{x["hora"]} · '
+            crs = f' <span class="chip {"rojo" if x["crs_alerta"] == "ALTA" else "viejo"}">CRS {esc(x["crs_total"])}</span>'
+        piernas += (f'<div class="pierna">• <b>{esc(x["jugada"])}</b> <span class="meta">{esc(x["hora"])} · '
                     f'{esc(x["local"])} vs {esc(x["visitante"])} · {x["p_calibrada"]:.0%} · cuota {x["cuota"]:.2f}</span>{crs}</div>')
     sello = f' <span class="chip rojo">{esc(v3["sello"])}</span>' if v3.get("sello") else ""
-    pie = (f'Stake propuesto {float(t["stake_u"]):.2f} u (Kelly fraccional sobre la probabilidad conservadora, con tope) · sello {esc(v3["sello"])}.'
-           if v3.get("sello") else f'Stake propuesto {float(t["stake_u"]):.2f} u — NO promovido a paper/real mientras la calibración sea provisional.')
-    return (f'<div class="parlay"><h4>🎫 Ticket V3{sello} · {v3["estado"]} · {t["n_bloques"]} partidos · paga ≈ {t["cuota_combinada"]:.1f}x</h4>'
+    pie = (f'Sin stake: {esc(t["stake_motivo"])}.' if t["stake_motivo"] else
+           f'Stake propuesto {float(t["stake_u"]):.2f} u (Kelly fraccional sobre la probabilidad conservadora, con tope) · sello {esc(v3["sello"])}. '
+           'Suma a la exposición del día.')
+    return (f'<div class="parlay"><h4>🎫 Ticket V3{sello} · {esc(v3["estado"])} · {esc(t["n_bloques"])} partidos · paga ≈ {t["cuota_combinada"]:.1f}x</h4>'
             f'<div class="meta">Prob. conservadora <b>{t["p_parlay"]:.1%}</b> (media {t["p_media"]:.1%}; si los partidos fueran '
             f'independientes: {t["p_independencia"]:.1%}) · factor de dependencia {t["lift"]:.2f}</div>{piernas}'
             f'<div class="meta">{pie}</div></div>')
@@ -782,7 +792,7 @@ if VISTA == 1:
         for r in pan["rompe"]:
             alt_html = (f'<div class="ok">Mejor úsalo así: {esc(r["alternativa"]["jugada"])} · {r["alternativa"]["p"]:.0%} · '
                    f'{texto_cuota_min(r["alternativa"])}</div>') if r["alternativa"] else ""
-            st.markdown(f'<div class="jug-fila arriesgada"><div class="meta">{r["hora"]} · '
+            st.markdown(f'<div class="jug-fila arriesgada"><div class="meta">{esc(r["hora"])} · '
                         f'{esc(nl(r["liga"]))} · {esc(r["partido"])}</div>'
                         f'<div class="jug-num">{esc("; ".join(r["razones"]))}</div>{alt_html}</div>', unsafe_allow_html=True)
         st.markdown("### 🎫 Ticket V3 (5-8 partidos)")
@@ -814,14 +824,14 @@ if VISTA == 1:
                         f"(objetivo > {dg['umbrales']['cuota_objetivo']:g}x). No se relajan los umbrales para forzar una combinada.")
             else:
                 x = son["sonadora"]
-                legs = "".join(f'<div class="pierna">• <b>{esc(p["jugada"])}</b> <span class="meta">{p["hora"]} · {esc(p["local"])} vs '
+                legs = "".join(f'<div class="pierna">• <b>{esc(p["jugada"])}</b> <span class="meta">{esc(p["hora"])} · {esc(p["local"])} vs '
                                f'{esc(p["visitante"])} · cuota {p["cuota"]:.2f} · p cons. {p["p_conservadora"]:.0%}</span></div>' for p in x["piernas"])
-                st.markdown(f'<div class="parlay"><h4>🎰 {x["n"]} selecciones · paga ≈ {x["cuota_combinada"]:.0f}x</h4>'
-                            f'<div class="meta"><b>Probabilidad real: {x["probabilidad_real_texto"]}</b> (1 de cada {x["uno_de_cada"]:,.0f}) · '
+                st.markdown(f'<div class="parlay"><h4>🎰 {esc(x["n"])} selecciones · paga ≈ {x["cuota_combinada"]:.0f}x</h4>'
+                            f'<div class="meta"><b>Probabilidad real: {esc(x["probabilidad_real_texto"])}</b> (1 de cada {x["uno_de_cada"]:,.0f}) · '
                             f'EV según el modelo {x["ev_real"]:+.0%} por unidad apostada · si fueran independientes: {x["p_independencia"]:.2%}</div>'
                             f'<div class="no">⚠ Ese EV es optimista: una soñadora solo existe cuando el modelo cree que las cuotas superan a las justas, '
                             f'y eso casi siempre es error del modelo, no valor.</div>{legs}'
-                            f'<div class="meta">Stake {son["stake_u"]:.2f} u ({son["stake_tipo"]}) · Cerebro 2: <b>{son["estado_cerebro2"]}</b> '
+                            f'<div class="meta">Stake {son["stake_u"]:.2f} u ({esc(son["stake_tipo"])}) · Cerebro 2: <b>{esc(son["estado_cerebro2"])}</b> '
                             f'(máximo permitido: CON_RESERVAS; nunca APROBADA) · no promovible</div></div>', unsafe_allow_html=True)
         st.caption("Los parlays por perfil, «más seguros» y los tickets de 5 equipos se retiraron: se armaban multiplicando "
                    "probabilidades (independencia). Volverán rediseñados sobre V3 cuando esté validado con datos reales.")
@@ -836,7 +846,7 @@ if VISTA == 2:
     k2.metric("Con valor", sum(1 for _, m in oportunidades if m["clasificacion"] == "valor"),
               help="Selecciones con EV mayor o igual al umbral (verde).")
     k3.metric("Picks registrados", len(picks_hoy), help="Apuestas de práctica registradas hoy (paper trading).")
-    k4.metric("Exposición", f"{exposicion:.1f} u", help=f"Unidades comprometidas en el día ({len(en_tope)} picks), también las ya liquidadas. "
+    k4.metric("Exposición", f"{exposicion:.1f} u", help=f"Unidades comprometidas en el día ({len(en_tope)} picks, más el Ticket V3 si lleva stake), también las ya liquidadas. "
               "Un pick descartado o anulado no cuenta. Máximo diario: 5 u.")
     k5.metric("CRS alto", sum(1 for p in con_pred if p["prediccion"]["crs"]["alerta"] == "ALTA"),
               help="Partidos donde el favorito tiene riesgo alto de tropezar: sus selecciones se filtran.")
@@ -909,11 +919,11 @@ if VISTA == 2:
                 with c1:
                     crs = pr["crs"] if pr else None
                     badge = "" if not crs else (f'<span class="chip {"rojo" if crs["alerta"] == "ALTA" else "ok"}">'
-                                               f'{ICONO_CRS[crs["alerta"]]} CRS {crs["total"] if crs["total"] is not None else "—"}'
+                                               f'{esc(ICONO_CRS[crs["alerta"]])} CRS {esc(crs["total"]) if crs["total"] is not None else "—"}'
                                                f'{" parcial" if crs["total"] is not None and not crs["completo"] else ""}</span>')
-                    marcador = f" · {p['marcador']}" if p["marcador"] else ""
-                    st.markdown(f'<div class="meta">{p["inicio_local"]} · {NOMBRE_LIGA.get(p["liga"], p["liga"])}{marcador}</div>'
-                                f'<div class="equipos">{p["local"]}<br><small>vs</small> {p["visitante"]}</div>{badge}',
+                    marcador = f" · {esc(p['marcador'])}" if p["marcador"] else ""
+                    st.markdown(f'<div class="meta">{esc(p["inicio_local"])} · {esc(NOMBRE_LIGA.get(p["liga"], p["liga"]))}{marcador}</div>'
+                                f'<div class="equipos">{esc(p["local"])}<br><small>vs</small> {esc(p["visitante"])}</div>{badge}',
                                 unsafe_allow_html=True)
                     if pr and (pr["ajuste_local"] or pr["ajuste_visitante"]):
                         st.caption(f"🩹 Bajas: λ local {pct(pr['ajuste_local'])}, visitante {pct(pr['ajuste_visitante'])}")
@@ -926,11 +936,11 @@ if VISTA == 2:
                 with c3:
                     mj = p.get("mejor")
                     if mj and mj["clasificacion"] == "valor":
-                        st.markdown(f'<div class="oport"><div class="t">Mejor oportunidad</div><div class="s">{nombre(mj["seleccion"])}</div>'
-                                    f'<div class="ev">EV {pct(mj["ev"])}</div><div class="meta">cuota {num(mj["cuota_casa"])} ({mj.get("casa_nombre", "")}) · '
+                        st.markdown(f'<div class="oport"><div class="t">Mejor oportunidad</div><div class="s">{esc(nombre(mj["seleccion"]))}</div>'
+                                    f'<div class="ev">EV {pct(mj["ev"])}</div><div class="meta">cuota {num(mj["cuota_casa"])} ({esc(mj.get("casa_nombre", ""))}) · '
                                     f'justa {num(mj["cuota_justa"])} · prob. {pct(mj["p_adj"])}</div></div>', unsafe_allow_html=True)
                     elif mj:
-                        st.markdown(f'<div class="oport gris"><div class="t">Edge marginal</div><div class="s">{nombre(mj["seleccion"])}</div>'
+                        st.markdown(f'<div class="oport gris"><div class="t">Edge marginal</div><div class="s">{esc(nombre(mj["seleccion"]))}</div>'
                                     f'<div class="meta">EV {pct(mj["ev"])}: no alcanza el umbral de {pct(mj["umbral"], 0)}</div></div>',
                                     unsafe_allow_html=True)
                     else:
@@ -990,7 +1000,7 @@ if VISTA == 2:
         st.caption("Estos partidos no se cuentan arriba. Sus picks sí suman a la exposición del día, salvo los descartados o anulados.")
         for p in fuera:
             with st.container(border=True):
-                st.markdown(f'<div class="meta">{p["inicio_local"]} · {esc(NOMBRE_LIGA.get(p["liga"], p["liga"]))}</div>'
+                st.markdown(f'<div class="meta">{esc(p["inicio_local"])} · {esc(NOMBRE_LIGA.get(p["liga"], p["liga"]))}</div>'
                             f'<b>{esc(p["local"])} vs {esc(p["visitante"])}</b> <span class="chip viejo">{esc(p["fuera_del_conteo"].upper())}</span>',
                             unsafe_allow_html=True)
                 tabla_picks(p)
@@ -1021,10 +1031,10 @@ if VISTA == 3:
     for par in pls or []:
         with st.container(border=True):
             v3 = par.get("fuente") == "v3"
-            titulo = (f"🎫 Ticket V3 · {par['estado']} · {par['sello']}" if v3 and par.get("sello")
-                      else f"🎫 Ticket V3 · {par['estado']} (calibración provisional)" if v3
-                      else "🎯 Parlay del día" if par["es_apuesta_del_dia"] else f"Alternativa {par['ranking'] - 1}")
-            st.markdown(f"### {titulo} · {par['n_bloques']} partidos"
+            encabezado = (f"🎫 Ticket V3 · {esc(par['estado'])} · {esc(par['sello'])}" if v3 and par.get("sello")
+                          else f"🎫 Ticket V3 · {esc(par['estado'])} (calibración provisional)" if v3
+                          else "🎯 Parlay del día" if par["es_apuesta_del_dia"] else f"Alternativa {par['ranking'] - 1}")
+            st.markdown(f"### {encabezado} · {esc(par['n_bloques'])} partidos"
                         + ("" if par["es_apuesta_del_dia"] else " <span class='meta'>(no suma a la exposición)</span>"),
                         unsafe_allow_html=True)
             c1, c2, c3, c4, c5 = st.columns(5)
@@ -1033,7 +1043,7 @@ if VISTA == 3:
             c3.metric("Prob. conservadora" if v3 else "Probabilidad", pct(par["p_parlay"]),
                       help="Cuantil bajo (q=0.25) de la probabilidad conjunta con dependencia entre partidos." if v3 else None)
             c4.metric("EV", pct(par["ev"]))
-            c5.metric("Stake", f"{float(par['stake_u']):.2f} u")
+            c5.metric("Stake", "—" if par.get("stake_motivo") else f"{float(par['stake_u']):.2f} u")
             df_b = pd.DataFrame([{
                 "bloque": f"{b['local']} vs {b['visitante']} · {nombre(b['seleccion_a'])}"
                           + (f" + {nombre(b['seleccion_b'])}" if b["seleccion_b"] else ""),
@@ -1053,7 +1063,7 @@ if VISTA == 3:
             if v3:
                 st.caption(f"Probabilidad media {pct(par['p_media'])} · si los partidos fueran independientes: "
                            f"{pct(par['p_independencia'])} · factor de dependencia {par['lift']:.2f}. "
-                           "Stake propuesto, NO promovido a paper/real mientras la calibración sea provisional.")
+                           + (f"Sin stake: {par['stake_motivo']}." if par["stake_motivo"] else "Stake propuesto: suma a la exposición del día."))
             if par["resultado"]:
                 st.caption(f"Resultado: {par['resultado']} · {par['ganancia_u']} u (los mismos bloques como simples: "
                            f"{par['ganancia_simples_u']} u)")

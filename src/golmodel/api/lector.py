@@ -30,6 +30,8 @@ FRASES: list[tuple[re.Pattern, str | None]] = [(re.compile(patron, banderas), ve
     (r"V3: (ABSTENCIÓN por error|no se pudo generar/guardar).*", SIN_TICKET, re.S),
     (r"s:\d+:[\w:.+-]+: (sin stake \(f\* <= 0\)|stake no válido|ya hay una simple con stake en este partido|límite diario alcanzado"
      r"|recortada por límite diario \([\d.e-]+ -> [\d.e-]+\))", None, 0),
+    (r"v3:\d{4}-\d\d-\d\d: (sin stake \(f\* <= 0\)|stake no válido|límite diario alcanzado"
+     r"|no cabe en el límite diario \([\d.e-]+ > [\d.e-]+\))", None, 0),
     (r"Partido \d+ · [\w:.+-]+: cuota o probabilidad no válida; no se evaluó\.", None, 0),
     (r"Modelo con \d+ días sin reajuste", None, 0),
     # alertas de /estado (servicios/vistas.py)

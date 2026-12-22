@@ -48,7 +48,7 @@ pytest
 Corre más de 1,000 pruebas. Las de integración contra PostgreSQL se omiten si no está disponible.
 
 ```bash
-psql -f db/tests/test_schema.sql
+psql -v ON_ERROR_STOP=1 -f db/tests/test_schema.sql
 ```
 Corre las pruebas del esquema (inmutabilidad, anti look-ahead y veto CRS).
 

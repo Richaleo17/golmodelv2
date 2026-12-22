@@ -26,7 +26,9 @@ const urlEscudo = {
 urlEscudo.pais = (c) => (/^[a-z]{2}(-[a-z]{3})?$/.test(String(c ?? "")) ? `https://flagcdn.com/w80/${c}.png` : null);
 const icoFut = (p, lado) => urlEscudo.pais(p["bandera_" + lado]) || urlEscudo.futbol(p["escudo_" + lado]);
 const escudoFut = (p, lado) => escudo(icoFut(p, lado));
-const escudo = (url) => (url ? `<span class="escudo" style="background-image:url('${url}')" aria-hidden="true"></span>` : "");
+/* Los orígenes de imágenes que admite api/main.py (CABECERAS_WEB). */
+const URL_ESCUDO = /^https:\/\/(a\.espncdn\.com|flagcdn\.com)\/[\w/.-]+$/;
+const escudo = (url) => (URL_ESCUDO.test(url) ? `<span class="escudo" style="background-image:url('${url}')" aria-hidden="true"></span>` : "");
 const colorP = (p) => (p >= 0.65 ? "var(--hi)" : p >= 0.45 ? "var(--mid)" : "var(--lo)");
 const TOKEN = "golmodel.token";
 const LIGAS = { LL: "LaLiga", L1: "Ligue 1", MX1: "Liga MX", MXF: "Liga MX Femenil", MLS: "MLS", BR1: "Brasileirão", POR: "Primeira Liga" };
@@ -224,7 +226,7 @@ function tarjetaDiario(p, nombres) {
   let badges = `<span class="chip ${p.solo_mercado ? "viejo" : ""}">${esc(p.fuente)}</span>`;
   if (crs.alerta && crs.alerta !== "INSUFICIENTE") {
     const cl = { ALTA: "rojo", MEDIA: "viejo", BAJA: "ok" }[crs.alerta] || "ok";
-    badges += `<span class="chip ${cl}">CRS ${crs.total ?? "—"} · riesgo ${esc(String(crs.alerta).toLowerCase())}</span>`;
+    badges += `<span class="chip ${esc(cl)}">CRS ${esc(crs.total ?? "—")} · riesgo ${esc(String(crs.alerta).toLowerCase())}</span>`;
   }
   if (p.rompe) badges += '<span class="chip rojo">💥 rompe parlays</span>';
   let h = `<div class="mc">${cab}<div class="mc-top"><span>${punto}${esc(nombreLiga(p, nombres)).toUpperCase()}</span><span>${esc(p.hora)}${final} · CONF ${esc(p.confianza)}/10</span></div>` +
@@ -280,7 +282,7 @@ function htmlMercadosExt(m) {
     h += `<div class="mx-t">JUGADORES (xG/90 de Understat, titularidad aproximada)</div>` + m.jugadores.map((j) =>
       `<div class="mx-j"><b>${esc(j.nombre)}</b> <small>${esc(j.lado === "local" ? m.local : m.visitante)} · titular ${pct(j.titularidad)}</small><br>` +
       `Anota <b style="color:${colorP(j.p_anota)}">${pct(j.p_anota)}</b> (justa ${num(1 / j.p_anota)})` +
-      (j.tiros_arco ? " · tiros al arco " + j.tiros_arco.map((t) => `${t.minimo}+ <b>${pct(t.p)}</b>`).join(" · ") : " · sin dato de tiros") + "</div>").join("");
+      (j.tiros_arco ? " · tiros al arco " + j.tiros_arco.map((t) => `${esc(t.minimo)}+ <b>${pct(t.p)}</b>`).join(" · ") : " · sin dato de tiros") + "</div>").join("");
   }
   if (m.avisos && m.avisos.length) h += m.avisos.map((a) => `<div class="meta">ℹ ${esc(a)}</div>`).join("");
   return h || '<div class="meta">Sin mercados extra para este partido.</div>';
@@ -311,11 +313,11 @@ async function pintarAciertos(box) {
   const filas = Object.entries(d.kpis).filter(([, v]) => v.total).map(([k, v]) => {
     const mk = m.kpis[k] || {};
     const flecha = mk.total ? (v.pct > mk.pct ? "▲" : v.pct < mk.pct ? "▼" : "=") : "";
-    return `<div class="ind"><span class="lab">${esc(k)}</span><span class="txt"><b>${v.aciertos}/${v.total}</b> <small>mercado ${mk.total ? mk.aciertos + "/" + mk.total : "—"} ${flecha}</small></span>` +
+    return `<div class="ind"><span class="lab">${esc(k)}</span><span class="txt"><b>${esc(v.aciertos)}/${esc(v.total)}</b> <small>mercado ${mk.total ? esc(mk.aciertos + "/" + mk.total) : "—"} ${flecha}</small></span>` +
       `<span class="pct" style="color:${colorP(v.pct)}">${pct(v.pct)}</span><div class="barra"><i style="width:${Math.max(2, 100 * v.pct).toFixed(0)}%;background:${colorP(v.pct)}"></i></div></div>`;
   }).join("");
   const ll = (x) => (x == null ? "—" : x.toFixed(3));
-  box.innerHTML = `<h3 style="margin:0 0 6px">🎯 Aciertos por mercado · últimos 7 días (${d.partidos} partidos)</h3>${filas}` +
+  box.innerHTML = `<h3 style="margin:0 0 6px">🎯 Aciertos por mercado · últimos 7 días (${esc(d.partidos)} partidos)</h3>${filas}` +
     `<p class="meta">Log-loss 1X2 (menos es mejor): app ${ll(d.log_loss_1x2)} · mercado ${ll(m.log_loss_1x2)}. ▲ la app acierta más que el mercado, ▼ menos. ` +
     `PA(1) solo cuenta los partidos donde se puede saber quién anotó primero sin el minuto del gol.</p>`;
 }
@@ -368,7 +370,7 @@ function rankingFutbol(lista, nombres) {
   filas.sort((a, b) => b.p - a.p);
   const notas = { primer_gol: "PA(1) = ese equipo anota el PRIMER gol del partido (estimación aproximada).",
     otro: "El que NO es favorito anota al menos un gol.", corners: "Córners totales del partido (modelo por equipo y árbitro; ligas europeas).", tarjetas: "Tarjetas amarillas totales (modelo por equipo y árbitro; ligas europeas).", ganador: "Probabilidad de que el favorito gane en 90 minutos. El resto es empate o derrota." };
-  return barrasRanking(`${esc(titulo)} · de mayor a menor`, filas, notas[k] || "Probabilidad de que se cumpla (Sí).");
+  return barrasRanking(`${esc(titulo)} · de mayor a menor`, filas, esc(notas[k] || "Probabilidad de que se cumpla (Sí)."));
 }
 
 async function vDiario() {
@@ -387,28 +389,28 @@ async function vDiario() {
   const ligas = [...new Set(part.map((p) => p.liga))].sort((x, y) => String(LIGAS[x] || nombres[x] || x).localeCompare(String(LIGAS[y] || nombres[y] || y)));
   if (S.fLiga && !ligas.includes(S.fLiga)) S.fLiga = "";                     // la liga elegida ya no tiene partidos en estos días
   const botonesRango = [[1, "Solo este día"], [3, "3 días"], [7, "7 días"]]
-    .map(([n, t]) => `<button class="chip" type="button" data-rango="${n}" aria-pressed="${S.rango === n}">${t}</button>`).join("");
+    .map(([n, t]) => `<button class="chip" type="button" data-rango="${esc(n)}" aria-pressed="${S.rango === n}">${esc(t)}</button>`).join("");
   const chips = (id, pares, actual, attr) => `<div class="chips" id="${id}">${pares.map(([k, t]) =>
-    `<button class="chip" type="button" data-${attr}="${k}" aria-pressed="${String(actual) === String(k)}">${t}</button>`).join("")}</div>`;
+    `<button class="chip" type="button" data-${attr}="${esc(k)}" aria-pressed="${String(actual) === String(k)}">${esc(t)}</button>`).join("")}</div>`;
   const filtros = `<div class="card filtros" id="filtros">` +
-    `<div class="fila"><select id="f-liga" aria-label="Liga"><option value="">Todas las ligas (${part.length})</option>${ligas.map((l) =>
-      `<option value="${esc(l)}" ${S.fLiga === l ? "selected" : ""}>${esc(LIGAS[l] || nombres[l] || l)} (${part.filter((p) => p.liga === l).length})</option>`).join("")}</select>` +
+    `<div class="fila"><select id="f-liga" aria-label="Liga"><option value="">Todas las ligas (${esc(part.length)})</option>${ligas.map((l) =>
+      `<option value="${esc(l)}" ${S.fLiga === l ? "selected" : ""}>${esc(LIGAS[l] || nombres[l] || l)} (${esc(part.filter((p) => p.liga === l).length)})</option>`).join("")}</select>` +
     `<input id="q" type="text" placeholder="🔎 Buscar equipo" value="${esc(S.q)}" aria-label="Buscar equipo"></div>` +
     chips("chips-estado", [["todos", "Todos"], ["pend", "Por jugar"]], S.fEstado, "estado") +
     chips("chips-pmin", [[0, "Cualquier %"], [0.6, "≥ 60%"], [0.7, "≥ 70%"], [0.8, "≥ 80%"]], S.fPmin, "pmin") +
     (S.dvista === "ranking" ? "" : `<div class="fila"><select id="orden" aria-label="Ordenar">${[["Hora", "Ordenar por hora"], ["Probabilidad", "Ordenar por probabilidad"], ["Confianza", "Ordenar por confianza"]]
-      .map(([o, txt]) => `<option value="${o}" ${o === S.orden ? "selected" : ""}>${txt}</option>`).join("")}</select></div>`) +
+      .map(([o, txt]) => `<option value="${esc(o)}" ${o === S.orden ? "selected" : ""}>${esc(txt)}</option>`).join("")}</select></div>`) +
     `<div class="fila"><span id="f-cuenta" class="meta"></span><button id="f-limpiar" class="btn mini" type="button">Limpiar filtros</button></div></div>`;
   const html = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">01</b> Diario</h2>` +
     `<p class="lead">Los partidos de hoy y de los próximos días, con la opinión del modelo en cada mercado: quién gana, primer gol, más de 1.5 / 2.5, ambos anotan, menos de 3.5. ` +
     `Cada tarjeta trae su porcentaje, el nivel (ALTA / MEDIA / BAJA) y la <b>cuota mínima</b> a la que ya conviene meterlo.</p>` +
     `<div class="chips" id="chips-rango">${botonesRango}</div>` +
-    `<div class="chips" id="chips-dvista">${[["tarjetas", "🗂️ Tarjetas"], ["ranking", "📊 Ranking"]].map(([k, t]) => `<button class="chip" type="button" data-dvista="${k}" aria-pressed="${S.dvista === k}">${t}</button>`).join("")}</div>` +
+    `<div class="chips" id="chips-dvista">${[["tarjetas", "🗂️ Tarjetas"], ["ranking", "📊 Ranking"]].map(([k, t]) => `<button class="chip" type="button" data-dvista="${esc(k)}" aria-pressed="${S.dvista === k}">${esc(t)}</button>`).join("")}</div>` +
     `<div class="card" id="aciertos-box"><p class="meta">Cargando aciertos por mercado…</p></div>` +
     (fallidos.length ? `<p class="error">No se pudieron cargar: ${fallidos.map(esc).join(", ")}.</p>` : "") +
     (part.length === 0 ? `<div class="card vacio">No hay partidos modelados entre ${esc(dias[0])} y ${esc(dias[dias.length - 1])}. ` +
       `Prueba «7 días», cambia la fecha o ve a <b>Datos → Actualizar datos</b> (puede haber descanso de selecciones o ligas sin jornada).</div>` :
-      (S.dvista === "ranking" ? `<div class="chips" id="chips-rk">${RK_MERCADOS.map(([k, t]) => `<button class="chip" type="button" data-rk="${k}" aria-pressed="${S.rkMercado === k}">${t}</button>`).join("")}</div>` : "") +
+      (S.dvista === "ranking" ? `<div class="chips" id="chips-rk">${RK_MERCADOS.map(([k, t]) => `<button class="chip" type="button" data-rk="${esc(k)}" aria-pressed="${S.rkMercado === k}">${esc(t)}</button>`).join("")}</div>` : "") +
       filtros +
       `<p class="meta" style="margin:8px 0">Confianza = qué tan respaldados están los datos, no la probabilidad de acertar. «Primer gol» es una estimación aproximada. Córners y tarjetas: ligas europeas con estadísticas.</p>` +
       `<div id="lista-diario"></div>`);
@@ -525,9 +527,9 @@ function htmlParlay(x) {
   const monto = leerEntrada(), piernas = [...x.piernas].sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
   return `<div class="dtk" data-momio="${Number(x.cuota_justa)}"><h4>${esc(x.titulo)}</h4>` +
     `<div class="dtk-cab"><label><span>Entrada</span><input class="dtk-monto" type="number" min="1" step="1" inputmode="decimal" value="${monto}" aria-label="Monto de la entrada"></label>` +
-    `<div><span>Momio</span><b>${num(x.cuota_justa)}x</b></div><div><span>Ganancia</span><b class="dtk-gan">${pesos(monto * x.cuota_justa)}</b></div></div>` +
+    `<div><span>Momio</span><b>${num(x.cuota_justa)}x</b></div><div><span>Ganancia</span><b class="dtk-gan">${esc(pesos(monto * x.cuota_justa))}</b></div></div>` +
     piernas.map(htmlPiernaDraftea).join("") +
-    `<div class="dtk-pie">${esc(x.n)} piernas · sale ${pct(x.p, 1)} · 1 de cada ${n1} · momio justo (Draftea paga menos: compara antes de meter)` +
+    `<div class="dtk-pie">${esc(x.n)} piernas · sale ${pct(x.p, 1)} · 1 de cada ${esc(n1)} · momio justo (Draftea paga menos: compara antes de meter)` +
     (x.c2_confirmadas != null ? ` · Cerebro 2 confirmó ${esc(x.c2_confirmadas)} de ${esc(x.n)}` : "") + `</div></div>`;
 }
 
@@ -586,9 +588,9 @@ function tarjetaKpi(k) {
     : `<span class="chip ${k.vs_base >= 0 ? "ok" : "rojo"}">vs base ${pct(k.linea_base, 1)}: ${signoPts(k.vs_base)}</span>`;
   return `<div class="kpi">` +
     `<div class="kpi-top"><div class="kpi-anillo">${anillo(k.pct, col)}<b style="color:${col}">${k.pct == null ? "—" : pct(k.pct, 1)}</b></div>` +
-    `<div class="kpi-txt"><div class="kpi-tit">${esc(k.titulo)}</div><div class="kpi-num">${k.aciertos}/${k.total} acertados</div>` +
+    `<div class="kpi-txt"><div class="kpi-tit">${esc(k.titulo)}</div><div class="kpi-num">${esc(k.aciertos)}/${esc(k.total)} acertados</div>` +
     `<div class="delta ${claseDelta(k.delta_ayer)}">${k.delta_ayer == null ? "sin dato de ayer" : signoPts(k.delta_ayer) + " vs ayer"}</div>` +
-    `<div class="meta">desde el inicio ${signoPts(k.delta_inicio)} · últimos 7 días ${pct(k.pct_7d, 1)} (${k.total_7d})</div></div></div>` +
+    `<div class="meta">desde el inicio ${signoPts(k.delta_inicio)} · últimos 7 días ${pct(k.pct_7d, 1)} (${esc(k.total_7d)})</div></div></div>` +
     curva(k.serie || [], k.linea_base) + `<div class="kpi-chips">${vsMk}${vsBase}</div>` + tablaRangos(k.rangos || []) + cajaLaboratorio(k.laboratorio) + `</div>`;
 }
 
@@ -598,7 +600,7 @@ function cajaLaboratorio(l) {
   const est = { activa: ["ok", "ACTIVA en el Diario"], sombra: ["viejo", "en sombra: no cambia el Diario"], sin_mejora: ["viejo", "probada, sin mejora"], insuficiente: ["", "juntando datos"] }[l.estado] || ["", l.estado];
   const conf = l.b > 1.02 ? "la app es tímida: sus % deberían ser más extremos" : l.b < 0.98 ? "la app es demasiado segura: sus % deberían acercarse al 50%" : "confianza bien calibrada";
   const brier = l.brier_antes == null ? "" : ` · Brier ${l.brier_antes.toFixed(3)} → ${l.brier_despues.toFixed(3)}`;
-  return `<div class="lab"><div class="lab-top"><b>🧪 Subrama v${esc(l.version)}</b><span class="chip ${est[0]}">${esc(est[1])}</span></div>` +
+  return `<div class="lab"><div class="lab-top"><b>🧪 Subrama v${esc(l.version)}</b><span class="chip ${esc(est[0])}">${esc(est[1])}</span></div>` +
     `<div class="meta">${esc(l.lectura)}</div>` +
     (l.estado === "insuficiente" || l.brier_antes == null ? "" : `<div class="meta">Parámetros: a = ${num(l.a, 2)} · b = ${num(l.b, 2)} (${esc(conf)})${brier} · ajuste ${esc(l.n_ajuste)} / prueba ${esc(l.n_prueba)}</div>`) +
     `</div>`;
@@ -612,7 +614,7 @@ function tablaRangos(rs) {
     if (!r.total) return `<div class="rg rg-vacia"><span class="rg-n">${esc(r.rango)}</span><span class="rg-a">0</span><span class="rg-b"></span><span class="rg-p">—</span><span></span></div>`;
     const dif = r.pct - r.esperado;
     const est = r.total < 5 ? `<span class="rg-e" title="menos de 5 partidos: todavía no dice mucho">·</span>` : dif >= -0.05 ? `<span class="rg-e" title="cumple lo esperado">✅</span>` : `<span class="rg-e" title="acierta menos de lo esperado">⚠️</span>`;
-    return `<div class="rg"><span class="rg-n">${esc(r.rango)}</span><span class="rg-a"><b>${r.aciertos}/${r.total}</b></span>` +
+    return `<div class="rg"><span class="rg-n">${esc(r.rango)}</span><span class="rg-a"><b>${esc(r.aciertos)}/${esc(r.total)}</b></span>` +
       `<span class="rg-b"><i style="width:${Math.max(3, 100 * r.pct).toFixed(0)}%;background:${colorP(r.pct)}"></i><em style="left:${(100 * r.esperado).toFixed(0)}%"></em></span>` +
       `<span class="rg-p" style="color:${colorP(r.pct)}">${pct(r.pct)}</span>${est}</div>`;
   };
@@ -627,7 +629,7 @@ function versionesModelo(vs) {
   return `<h3>🧠 ¿El modelo mejora con cada recalibración?</h3><div class="card"><table class="nfl"><thead><tr><th>Versión</th><th>Partidos</th><th>App</th><th>Mercado</th><th>Brecha</th><th></th></tr></thead><tbody>` +
     vs.map((x) => `<tr><td>#${esc(x.version_id)} · ${esc(new Date(x.creado_en).toLocaleDateString("es-MX", { day: "2-digit", month: "short" }))} <small>${esc(x.tipo)}</small></td>` +
       `<td>${esc(x.partidos)}</td><td>${f3(x.log_loss_app)}</td><td>${f3(x.log_loss_mercado)}</td><td>${x.brecha == null ? "—" : (x.brecha >= 0 ? "+" : "") + f3(x.brecha)}</td>` +
-      `<td>${icono[x.veredicto] || ""} ${esc(x.veredicto)}</td></tr>`).join("") +
+      `<td>${esc(icono[x.veredicto] || "")} ${esc(x.veredicto)}</td></tr>`).join("") +
     `</tbody></table><p class="meta">Log loss del 1X2 en los partidos que pronosticó cada versión (menos es mejor). Brecha = app − mercado en esos mismos partidos: ` +
     `si baja de una versión a la siguiente, la recalibración mejoró al modelo. Con menos de 30 partidos no se juzga.</p></div>`;
 }
@@ -649,8 +651,8 @@ async function vDashboard() {
   const gana = conDato.filter((k) => k.vs_mercado != null && k.vs_mercado > 0).length;
   const hero = `<div class="hero"><div class="hero-num"><span class="meta">SEGURIDAD PROMEDIO</span><b style="color:${media == null ? "var(--muted)" : colorP(media)}">${media == null ? "—" : pct(media, 1)}</b>` +
     `<span class="delta ${claseDelta(mediaDelta)}">${mediaDelta == null ? "esperando el 2.º día de resultados" : signoPts(mediaDelta) + " vs ayer"}</span></div>` +
-    `<div class="hero-stats"><div><b>${d.partidos}</b><span>partidos acumulados</span></div><div><b>${(d.dias || []).length}</b><span>días aprendiendo</span></div>` +
-    `<div><b>${conDato.length ? gana + "/" + conDato.length : "—"}</b><span>KPIs arriba del mercado</span></div></div>` +
+    `<div class="hero-stats"><div><b>${esc(d.partidos)}</b><span>partidos acumulados</span></div><div><b>${esc((d.dias || []).length)}</b><span>días aprendiendo</span></div>` +
+    `<div><b>${conDato.length ? esc(gana + "/" + conDato.length) : "—"}</b><span>KPIs arriba del mercado</span></div></div>` +
     ((d.mensajes || []).length ? `<div class="hero-msg">${d.mensajes.map((m) => "🧠 " + esc(m)).join("<br>")}</div>` : "") + `</div>`;
   const vacio = d.partidos ? "" : `<div class="card"><b>Todavía no hay partidos terminados con predicción previa.</b><br><span class="meta">Se llena solo: cada partido que termine entra aquí. ` +
     `Mientras, cada tarjeta muestra la <b>línea base histórica</b> (walk-forward de 2,420 partidos) contra la que se medirá la mejora.</span></div>`;
@@ -684,8 +686,8 @@ function dashboardTenis(r) {
    semana anterior, contra Las Vegas y contra la temporada pasada. */
 function dashboardNfl(r, o = {}) {
   o = { icono: "🏈", nombre: "NFL", vs: "Las Vegas", clase: "kpi-nfl", unidad: "juegos", accion: "Ve a Hoy → 🏈 NFL → «Actualizar NFL»", ...o };
-  const cab = `<h3>${o.icono} ${o.nombre} · efectividad del modelo</h3>`;
-  if (!r || !r.ok) return cab + `<div class="card meta">Sin datos de ${o.nombre} todavía${r && r.error ? ` (${esc(r.error)})` : ""}. ${o.accion}.</div>`;
+  const cab = `<h3>${esc(o.icono)} ${esc(o.nombre)} · efectividad del modelo</h3>`;
+  if (!r || !r.ok) return cab + `<div class="card meta">Sin datos de ${esc(o.nombre)} todavía${r && r.error ? ` (${esc(r.error)})` : ""}. ${esc(o.accion)}.</div>`;
   const d = r.data, m = d.desempeno || {}, v = m.vegas || {}, tp = d.temporada_pasada || {};
   Object.assign(NFL_NOMBRES, d.nombres || {});
   if (!m.partidos) {
@@ -695,21 +697,21 @@ function dashboardNfl(r, o = {}) {
   const col = colorP(m.pct_aciertos);
   const serie = (d.curva || []).map((c) => ({ pct: c.pct_acum, pct_mercado: c.vegas_acum }));
   const difVegas = v.pct_aciertos != null ? m.pct_aciertos - v.pct_aciertos : null;
-  const chipVegas = difVegas == null ? "" : Math.abs(difVegas) < 0.0005 ? `<span class="chip">igual que ${o.vs}</span>`
-    : `<span class="chip ${difVegas > 0 ? "ok" : "rojo"}">${difVegas > 0 ? "le gana a" : "por debajo de"} ${o.vs} ${signoPts(difVegas)}</span>`;
+  const chipVegas = difVegas == null ? "" : Math.abs(difVegas) < 0.0005 ? `<span class="chip">igual que ${esc(o.vs)}</span>`
+    : `<span class="chip ${difVegas > 0 ? "ok" : "rojo"}">${difVegas > 0 ? "le gana a" : "por debajo de"} ${esc(o.vs)} ${signoPts(difVegas)}</span>`;
   const difPasada = tp.partidos ? m.pct_aciertos - tp.pct_aciertos : null;
   const chipPasada = difPasada == null ? "" : `<span class="chip ${difPasada >= 0 ? "ok" : "rojo"}">vs temporada ${esc(tp.temporada)} (${pct(tp.pct_aciertos, 1)}): ${signoPts(difPasada)}</span>`;
   const cal = (m.calibracion || []).map((c) => ({ rango: c.rango, total: c.partidos, aciertos: Math.round(c.pct_real * c.partidos), pct: c.pct_real, esperado: c.prob_media }));
   const semanas = (d.curva || []).slice().reverse().map((c) => `<tr><td>${esc(c.semana)}</td><td>${esc(c.record)}</td><td>${pct(c.pct_semana)}</td><td><b>${pct(c.pct_acum, 1)}</b></td><td>${c.vegas_acum != null ? pct(c.vegas_acum, 1) : "—"}</td></tr>`).join("");
-  return cab + `<div class="kpis"><div class="kpi kpi-dep ${o.clase}">` +
+  return cab + `<div class="kpis"><div class="kpi kpi-dep ${esc(o.clase)}">` +
     `<div class="kpi-top"><div class="kpi-anillo">${anillo(m.pct_aciertos, col)}<b style="color:${col}">${pct(m.pct_aciertos, 1)}</b></div>` +
-    `<div class="kpi-txt"><div class="kpi-tit">Quién gana · temporada ${esc(d.temporada)}</div><div class="kpi-num">${esc(m.record)} (${esc(m.partidos)} ${o.unidad})</div>` +
+    `<div class="kpi-txt"><div class="kpi-tit">Quién gana · temporada ${esc(d.temporada)}</div><div class="kpi-num">${esc(m.record)} (${esc(m.partidos)} ${esc(o.unidad)})</div>` +
     `<div class="delta ${claseDelta(d.delta_semana)}">${d.delta_semana == null ? "esperando la 2.ª semana" : signoPts(d.delta_semana) + " vs la semana anterior"}</div>` +
-    `<div class="meta">esperaba ${num(m.aciertos_esperados, 1)} aciertos · Brier ${num(m.brier, 3)}${v.brier != null ? ` (${o.vs} ${num(v.brier, 3)})` : ""}</div></div></div>` +
+    `<div class="meta">esperaba ${num(m.aciertos_esperados, 1)} aciertos · Brier ${num(m.brier, 3)}${v.brier != null ? ` (${esc(o.vs)} ${num(v.brier, 3)})` : ""}</div></div></div>` +
     curva(serie, tp.partidos ? tp.pct_aciertos : null) + `<div class="kpi-chips">${chipVegas}${chipPasada}</div>` +
     (cal.length ? tablaRangos(cal) : "") +
     `<details class="rangos"><summary>Semana por semana (acumulado)</summary><table class="nfl"><thead><tr><th>Sem.</th><th>Récord</th><th>% sem.</th><th>% acum.</th><th>${o.nombre === "NFL" ? "Vegas" : "Mercado"} acum.</th></tr></thead><tbody>${semanas}</tbody></table></details>` +
-    `</div></div><p class="meta">Línea sólida = modelo (acumulado por semana) · punteada = favorito de ${o.vs} · horizontal = temporada pasada. ` +
+    `</div></div><p class="meta">Línea sólida = modelo (acumulado por semana) · punteada = favorito de ${esc(o.vs)} · horizontal = temporada pasada. ` +
     `Pick = el lado con más de 50%.${m.batacazo ? ` 💥 Batacazo: ${esc(nflNom(m.batacazo.ganador))} ganó con ${pct(m.batacazo.p)}.` : ""}</p>`;
 }
 
@@ -727,7 +729,7 @@ async function vTenis() {
   const d = r.data, a = d.actualizacion || {};
   h += `<div class="aviso-prov">${esc(d.aviso)}</div>`;
   if (a.estado === "error") h += `<p class="error">Última actualización de tenis: ${esc(a.error)}</p>`;
-  h += `<div class="chips" id="chips-tour">${[["atp", "ATP"], ["wta", "WTA"]].map(([k, t]) => `<button class="chip" type="button" data-tour="${k}" aria-pressed="${S.tenisTour === k}">${t}</button>`).join("")}</div>`;
+  h += `<div class="chips" id="chips-tour">${[["atp", "ATP"], ["wta", "WTA"]].map(([k, t]) => `<button class="chip" type="button" data-tour="${esc(k)}" aria-pressed="${S.tenisTour === k}">${esc(t)}</button>`).join("")}</div>`;
   const diaMX = (iso) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date(iso));
   const todosTour = (d.partidos || []).filter((x) => x.tour === S.tenisTour);
   const dias = [...new Set(todosTour.map((x) => diaMX(x.inicio)))].sort();
@@ -737,7 +739,7 @@ async function vTenis() {
     const hoy = hoyMX();
     const etq = (k) => (k === hoy ? "Hoy" : k === sumarDias(hoy, 1) ? "Mañana" : new Date(k + "T12:00:00").toLocaleDateString("es-MX", { weekday: "short", day: "2-digit", month: "short" }));
     h += `<div class="chips" id="chips-tdia"><button class="chip" type="button" data-tdia="" aria-pressed="${!S.tenisDia}">Todos los días</button>` +
-      dias.map((k) => `<button class="chip" type="button" data-tdia="${esc(k)}" aria-pressed="${S.tenisDia === k}">${esc(etq(k))} (${todosTour.filter((x) => diaMX(x.inicio) === k).length})</button>`).join("") + `</div>`;
+      dias.map((k) => `<button class="chip" type="button" data-tdia="${esc(k)}" aria-pressed="${S.tenisDia === k}">${esc(etq(k))} (${esc(todosTour.filter((x) => diaMX(x.inicio) === k).length)})</button>`).join("") + `</div>`;
   }
   const cats = TENIS_CATS.filter((c) => delTour.some((x) => x.categoria === c));
   if (S.tenisCat && !cats.includes(S.tenisCat)) S.tenisCat = "";
@@ -747,21 +749,21 @@ async function vTenis() {
   const ps = porCat.filter((x) => !S.tenisTorneo || x.torneo === S.tenisTorneo)
     .sort((a2, b2) => (TENIS_CATS.indexOf(a2.categoria) - TENIS_CATS.indexOf(b2.categoria)) || a2.torneo.localeCompare(b2.torneo) || a2.inicio.localeCompare(b2.inicio));
   if (delTour.length) {
-    h += `<div class="filtros"><div class="chips" id="chips-tcat"><button class="chip" type="button" data-tcat="" aria-pressed="${!S.tenisCat}">Todas (${delTour.length})</button>` +
-      cats.map((c) => `<button class="chip" type="button" data-tcat="${esc(c)}" aria-pressed="${S.tenisCat === c}">${esc(c)} (${delTour.filter((x) => x.categoria === c).length})</button>`).join("") + `</div>` +
-      `<div class="fila"><select id="f-ttorneo" aria-label="Torneo"><option value="">Todos los torneos (${porCat.length} partidos)</option>` +
-      torneos.map((tn) => `<option value="${esc(tn)}"${S.tenisTorneo === tn ? " selected" : ""}>${esc(tn)} (${porCat.filter((x) => x.torneo === tn).length})</option>`).join("") +
+    h += `<div class="filtros"><div class="chips" id="chips-tcat"><button class="chip" type="button" data-tcat="" aria-pressed="${!S.tenisCat}">Todas (${esc(delTour.length)})</button>` +
+      cats.map((c) => `<button class="chip" type="button" data-tcat="${esc(c)}" aria-pressed="${S.tenisCat === c}">${esc(c)} (${esc(delTour.filter((x) => x.categoria === c).length)})</button>`).join("") + `</div>` +
+      `<div class="fila"><select id="f-ttorneo" aria-label="Torneo"><option value="">Todos los torneos (${esc(porCat.length)} partidos)</option>` +
+      torneos.map((tn) => `<option value="${esc(tn)}"${S.tenisTorneo === tn ? " selected" : ""}>${esc(tn)} (${esc(porCat.filter((x) => x.torneo === tn).length)})</option>`).join("") +
       `</select></div></div>`;
   }
   if (!d.n_historico) h += `<div class="card meta">Todavía no se cargan datos de tenis: usa «Actualizar tenis».</div>`;
-  else if (!ps.length) h += `<div class="card meta">No hay partidos ${S.tenisTour.toUpperCase()} en los próximos días (fuera de temporada o sin torneo activo).</div>`;
+  else if (!ps.length) h += `<div class="card meta">No hay partidos ${esc(S.tenisTour.toUpperCase())} en los próximos días (fuera de temporada o sin torneo activo).</div>`;
   const filas = ps.filter((x) => x.p_final != null).map((x) => {
     const uno = x.p_final >= 0.5;
     const fecha = new Date(x.inicio).toLocaleString("es-MX", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "America/Mexico_City" });
     return { eq: uno ? x.jugador1 : x.jugador2, rival: uno ? x.jugador2 : x.jugador1, lugar: `${x.torneo} · ${SUP_ES[x.superficie] || x.superficie}`,
       p: uno ? x.p_final : 1 - x.p_final, sub: fecha };
   }).sort((a2, b2) => b2.p - a2.p);
-  if (filas.length) h += `<h3>🎾 Mis pronósticos · quién gana</h3>` + barrasRanking(`${S.tenisTour.toUpperCase()} · de mayor a menor`, filas,
+  if (filas.length) h += `<h3>🎾 Mis pronósticos · quién gana</h3>` + barrasRanking(`${esc(S.tenisTour.toUpperCase())} · de mayor a menor`, filas,
     "Probabilidad final = 30% Elo por superficie + 70% momio de Pinnacle (sin margen). Barra fuerte = 60% o más.");
   let grupo = null;
   h += ps.map((x) => {
@@ -786,7 +788,7 @@ async function vTenis() {
   const m = (d.desempeno || {})[S.tenisTour] || {};
   if (m.partidos) {
     const mk = m.mercado || {};
-    h += `<h3>📈 ¿Cómo va el modelo? · ${S.tenisTour.toUpperCase()} ${new Date().getFullYear()}</h3><div class="card">` +
+    h += `<h3>📈 ¿Cómo va el modelo? · ${esc(S.tenisTour.toUpperCase())} ${esc(new Date().getFullYear())}</h3><div class="card">` +
       `<p>Acierto del Elo: <b>${pct(m.pct_aciertos, 1)}</b> en ${esc(m.partidos)} partidos (esperaba ${num(m.aciertos_esperados, 0)} aciertos) · Brier ${num(m.brier, 3)}</p>` +
       (mk.partidos ? `<p class="meta">Favorito del cierre de Pinnacle: ${pct(mk.pct_aciertos, 1)} · Brier ${num(mk.brier, 3)} · coincide con el Elo en ${pct(mk.coincide, 1)}</p>` : "") +
       ((m.calibracion || []).length ? `<table class="nfl"><thead><tr><th>Confianza</th><th>Partidos</th><th>Dice</th><th>Real</th></tr></thead><tbody>` +
@@ -796,8 +798,8 @@ async function vTenis() {
   if ((rk.general || []).length) {
     const tabla = (lista) => `<table class="nfl"><thead><tr><th>#</th><th>Jugador</th><th>Elo</th></tr></thead><tbody>` +
       lista.map((f) => `<tr><td>${esc(f.lugar)}</td><td>${esc(f.jugador.replace(/\b\w/g, (c) => c.toUpperCase()))}</td><td>${num(f.elo, 0)}</td></tr>`).join("") + `</tbody></table>`;
-    h += `<details class="card"><summary><b>🧠 Ranking Elo ${S.tenisTour.toUpperCase()}</b></summary>${tabla(rk.general)}` +
-      ["hard", "clay", "grass"].filter((k) => (rk[k] || []).length).map((k) => `<p class="meta"><b>Mejores en ${SUP_ES[k[0].toUpperCase() + k.slice(1)]}</b></p>${tabla(rk[k])}`).join("") + `</details>`;
+    h += `<details class="card"><summary><b>🧠 Ranking Elo ${esc(S.tenisTour.toUpperCase())}</b></summary>${tabla(rk.general)}` +
+      ["hard", "clay", "grass"].filter((k) => (rk[k] || []).length).map((k) => `<p class="meta"><b>Mejores en ${esc(SUP_ES[k[0].toUpperCase() + k.slice(1)])}</b></p>${tabla(rk[k])}`).join("") + `</details>`;
   }
   return { html: h, alMontar: montarTenis };
 }
@@ -834,7 +836,7 @@ const cercanas = (lista, clave, objetivos) => {
   return objetivos.map((o) => (lista || []).reduce((m, x) => (m == null || Math.abs(x[clave] - o) < Math.abs(m[clave] - o) ? x : m), null))
     .filter((x) => x && !vistas.has(x.linea) && vistas.add(x.linea));
 };
-const signo = (n) => (n == null ? "—" : (n > 0 ? "+" : "") + n);
+const signo = (n) => (n == null ? "—" : (n > 0 ? "+" : "") + esc(n));
 
 function tarjetaNba(x) {
   const lin = x.linea || {}, pr = x.prob;
@@ -951,7 +953,7 @@ function vHoy() {
 
 async function vParlays() {
   const tabs = `<div class="chips ptabs" id="ptabs">${[["boletos", "🏆 Boletos de 7"], ["meter", "🎯 Qué meter · 3-5"], ["sonadoras", "🎰 Soñadoras · 6-10"]]
-    .map(([k, t]) => `<button class="chip" type="button" data-pt="${k}" aria-pressed="${S.ptab === k}">${t}</button>`).join("")}</div>`;
+    .map(([k, t]) => `<button class="chip" type="button" data-pt="${esc(k)}" aria-pressed="${S.ptab === k}">${esc(t)}</button>`).join("")}</div>`;
   const r = await (S.ptab === "sonadoras" ? vSonadoras() : S.ptab === "boletos" ? vBoletos() : vMeter());
   return {
     html: tabs + r.html,
@@ -1017,7 +1019,7 @@ async function vNfl() {
     const m = j.modelo;
     return `<div class="mc"><div class="mc-top"><span>SEMANA ${esc(j.semana)}</span><span>${esc(fecha)}</span></div>` +
       `<div class="mc-eq">${escudo(urlEscudo.nfl(j.visitante))}${esc(j.visitante_nombre)} @ ${escudo(urlEscudo.nfl(j.local))}${esc(j.local_nombre)}</div>` +
-      `<div class="meta">Margen esperado ${j.local} ${m.mu_margen >= 0 ? "+" : ""}${num(m.mu_margen, 1)} (Elo ${num(m.margen_elo, 1)}${m.margen_epa != null ? ", EPA " + num(m.margen_epa, 1) : ", sin EPA"}) · total ${num(m.mu_total, 1)}</div>` +
+      `<div class="meta">Margen esperado ${esc(j.local)} ${m.mu_margen >= 0 ? "+" : ""}${num(m.mu_margen, 1)} (Elo ${num(m.margen_elo, 1)}${m.margen_epa != null ? ", EPA " + num(m.margen_epa, 1) : ", sin EPA"}) · total ${num(m.mu_total, 1)}</div>` +
       `<table class="nfl"><thead><tr><th>Mercado</th><th>Modelo</th><th>Mercado</th><th>Final</th><th>Cuota</th><th>EV</th></tr></thead><tbody>` +
       j.mercados.map((x) => `<tr class="${x.valor ? "valor" : ""}"><td>${esc(x.mercado)} ${esc(x.seleccion === "local" ? j.local : x.seleccion === "visitante" ? j.visitante : x.seleccion === "over" ? "Más" : "Menos")} ${x.linea != null ? esc((x.linea > 0 && x.mercado === "Spread" ? "+" : "") + x.linea) : ""}</td>` +
         `<td><b style="color:${colorP(x.p_modelo)}">${pct(x.p_modelo)}</b>${x.p_push ? `<small> push ${pct(x.p_push, 1)}</small>` : ""}</td><td>${x.p_mercado != null ? pct(x.p_mercado) : "—"}</td><td>${x.p_final != null ? pct(x.p_final) : "—"}</td>` +
@@ -1256,8 +1258,8 @@ function htmlBoletoResultado(a) {
     h += `<h3>💡 Qué cambiaría el modelo</h3><p class="meta">Ordenado por cuánto sube la probabilidad del boleto. Cambiar a una opción más segura <b>paga menos</b>: mételo solo si tu casa paga más que la cuota justa indicada. ` +
       `Para quitar un partido, mira primero los de menor probabilidad: son los eslabones débiles.</p>` +
       sugs.map((s) => s.tipo === "bajar"
-        ? `<div class="card"><b>${esc(s.partido)}</b>: cambia «${esc(s.de_etiqueta)}» por «${esc(s.a_etiqueta)}».<div class="meta">Esa selección pasa de ${pct(s.p_pierna_antes)} a ${pct(s.p_pierna_despues)} (cuota justa ${num(s.cuota_justa_nueva)}); el boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${s._u} (${num(s.sube_x, 2)}×).</div></div>`
-        : `<div class="card"><b>Quita ${esc(s.partido)}</b>.<div class="meta">El boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${s._u} (${num(s.sube_x, 2)}×), pero pagará menos.</div></div>`).join("");
+        ? `<div class="card"><b>${esc(s.partido)}</b>: cambia «${esc(s.de_etiqueta)}» por «${esc(s.a_etiqueta)}».<div class="meta">Esa selección pasa de ${pct(s.p_pierna_antes)} a ${pct(s.p_pierna_despues)} (cuota justa ${num(s.cuota_justa_nueva)}); el boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${esc(s._u)} (${num(s.sube_x, 2)}×).</div></div>`
+        : `<div class="card"><b>Quita ${esc(s.partido)}</b>.<div class="meta">El boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${esc(s._u)} (${num(s.sube_x, 2)}×), pero pagará menos.</div></div>`).join("");
   }
   h += (a.avisos || []).map((t) => `<div class="aviso-prov">${esc(t)}</div>`).join("");
   return h;
@@ -1310,7 +1312,7 @@ function montarBoleto(v) {
     est.innerHTML = '<p class="vacio"><span class="spin"></span>Preparando la imagen…</p>';
     try {
       const im = await prepararImagenes(f);
-      est.innerHTML = `<p class="vacio"><span class="spin"></span>Leyendo tu boleto${im.tramos.length > 1 ? ` (${im.tramos.length} partes)` : ""}… puede tardar hasta un minuto si es largo.</p>`;
+      est.innerHTML = `<p class="vacio"><span class="spin"></span>Leyendo tu boleto${im.tramos.length > 1 ? ` (${esc(im.tramos.length)} partes)` : ""}… puede tardar hasta un minuto si es largo.</p>`;
       const r = await api("POST", "/boleto/leer", { imagenes_base64: im.tramos, media_type: im.tipo });
       if (!r.ok) { est.innerHTML = `<p class="error">${esc(r.error)}</p>`; return; }
       S.boleto = { ...r.data, resultado: null };
@@ -1338,7 +1340,8 @@ async function vCuotas() {
       return `<div class="ticket"><h4>🎫 Ticket V3${sello} · ${esc(p.estado)}${p.es_apuesta_del_dia ? " · apuesta del día" : ""}</h4>` +
         `<div class="kpis"><div class="kpi"><div class="v">${num(p.cuota_combinada, 2)}</div><div class="l">Cuota casa</div></div><div class="kpi"><div class="v">${num(p.cuota_justa, 2)}</div><div class="l">Cuota justa</div></div>` +
         `<div class="kpi"><div class="v">${pct(p.p_parlay, 1)}</div><div class="l">Prob. conservadora</div></div><div class="kpi"><div class="v">${(100 * p.ev).toFixed(1)}%</div><div class="l">EV</div></div>` +
-        `<div class="kpi"><div class="v">${num(p.stake_u)} u</div><div class="l">Stake</div></div></div>` +
+        `<div class="kpi"><div class="v">${p.stake_motivo ? "—" : num(p.stake_u) + " u"}</div><div class="l">Stake</div></div></div>` +
+        `<p class="meta">${p.stake_motivo ? `Sin stake: ${esc(p.stake_motivo)}.` : "Este stake ya cuenta en tu tope diario."}</p>` +
         `<table class="t"><tr><th>Partido</th><th>Selección</th><th>Cuota</th></tr>${p.bloques.map((b) =>
           `<tr><td>${esc(b.local)} vs ${esc(b.visitante)}</td><td>${esc(b.seleccion_a)}${b.seleccion_b ? " + " + esc(b.seleccion_b) : ""}</td><td>${num(b.cuota)}</td></tr>`).join("")}</table></div>`;
     }).join("") : `<div class="card vacio">Hoy no hay ticket V3 (abstención o sin decisión). Mira «Qué meter» para el motivo.</div>`;
@@ -1363,7 +1366,7 @@ async function vCuotas() {
         const r = await api("POST", "/cuotas/manual/texto", { fecha: S.dia, texto: t.value, guardar });
         if (!r.ok) { res.innerHTML = `<p class="error">${esc(r.error)}</p>`; return; }
         const l = r.data.lineas || [];
-        res.innerHTML = (guardar ? `<p class="${r.data.guardadas ? "ok" : "no"}">${r.data.guardadas ? "✅ Guardadas" : "No se guardó ninguna"}: ${r.data.guardadas} de ${l.length} línea(s).</p>` : "") +
+        res.innerHTML = (guardar ? `<p class="${r.data.guardadas ? "ok" : "no"}">${r.data.guardadas ? "✅ Guardadas" : "No se guardó ninguna"}: ${esc(r.data.guardadas)} de ${esc(l.length)} línea(s).</p>` : "") +
           `<table class="t"><tr><th></th><th>Línea</th><th>Entendí</th></tr>${l.map((x) => `<tr><td>${x.ok ? "✅" : "❌"}</td><td>${esc(x.texto)}</td><td>${x.ok ? esc(x.partido || x.local + " vs " + x.visitante) + " · " + esc(Object.entries(x.valores || {}).map(([k, val]) => k + " " + val).join(", ")) : esc(x.error)}</td></tr>`).join("")}</table>`;
         if (guardar && r.data.guardadas) { S.cache = {}; }
       };
@@ -1436,7 +1439,7 @@ async function montarAccesos(v) {
       `<td><button class="btn" type="button" data-bloq="${esc(g.id)}" data-val="${g.bloqueado ? "0" : "1"}">${g.bloqueado ? "Reactivar" : "Bloquear"}</button></td></tr>`).join("") + `</table></div>`
       : `<div class="card vacio">Aún no hay personas con código propio. Quien use la contraseña compartida de solo consulta no se puede identificar ni bloquear por separado.</div>`;
     const acc = a.ok ? a.data.accesos || [] : [];
-    h += `<details><summary>Últimos accesos (${acc.length})</summary><div class="card"><table class="t"><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Dispositivo · IP</th></tr>` +
+    h += `<details><summary>Últimos accesos (${esc(acc.length)})</summary><div class="card"><table class="t"><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Dispositivo · IP</th></tr>` +
       acc.map((x) => `<tr><td>${esc(fechaHora(x.ts))}</td><td>${esc(x.quien)}</td><td>${esc(EVENTO[x.evento] || x.evento)}</td><td class="meta">${esc(x.dispositivo || "?")} · ${esc(x.ip || "?")}</td></tr>`).join("") + `</table></div></details>`;
     z.innerHTML = h;
     $("#acc-crear", z).addEventListener("click", async () => {
@@ -1487,8 +1490,8 @@ async function vDatos() {
   h += `<h3>🔄 Actualizar</h3>`;
   if (S.rol !== "admin") h += `<div class="card vacio">👀 Estás en modo solo consulta: no puedes actualizar.</div>`;
   else {
-    h += Object.entries(TIPOS).map(([k, [t, ayuda]]) => `<div class="card"><button class="btn primario" style="width:100%" type="button" data-tipo="${k}">${esc(t)}</button>` +
-      `<div class="meta" style="margin-top:6px">${esc(ayuda)}</div><div class="meta" id="costo-${k}">Costo: …</div><div id="prog-${k}"></div></div>`).join("");
+    h += Object.entries(TIPOS).map(([k, [t, ayuda]]) => `<div class="card"><button class="btn primario" style="width:100%" type="button" data-tipo="${esc(k)}">${esc(t)}</button>` +
+      `<div class="meta" style="margin-top:6px">${esc(ayuda)}</div><div class="meta" id="costo-${esc(k)}">Costo: …</div><div id="prog-${esc(k)}"></div></div>`).join("");
   }
   h += `<h3>🕑 Frescura de los datos</h3><div class="chips">${Object.entries(e.frescura || {}).map(([k, v]) =>
     `<span class="chip ${v && v.minutos > 1440 ? "viejo" : "ok"}">${esc(k)}: ${v ? esc(v.local) : "sin datos"}</span>`).join("")}</div>`;

@@ -15,9 +15,9 @@
 
 ## Decisión
 1. **CLV neto** de impuestos (ADR 0016), contra el cierre sin margen de la casa de referencia. Si la referencia no cotizó
-   ese mercado, se usa el consenso sin margen de 3 o más casas al cierre, guardado como tal y reportado aparte, porque
-   es una vara más blanda; si cuenta o no para el veredicto lo decide el dueño al firmar. Si tampoco hay consenso, el pick
-   queda «sin CLV» y no cuenta.
+   ese mercado, se usa el consenso sin margen de 3 o más casas al cierre, guardado como tal. **Los picks
+   cuyo cierre se midió con el consenso no cuentan para el veredicto:** es una vara más blanda, y se reportan aparte. Si
+   tampoco hay consenso, el pick queda «sin CLV» y no cuenta.
 2. **Una casa y un conjunto de reglas.** Solo cuentan los picks de la casa de ejecución activa y con la huella de reglas
    vigente. Mientras esa huella no se guarde, cuentan los creados desde la fecha `regla_dinero.desde`.
 3. **Hitos fijos:** 300, 450, 600, 800 y 1000 partidos. Entre hitos se muestra el veredicto del último alcanzado; no se

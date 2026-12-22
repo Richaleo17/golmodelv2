@@ -715,6 +715,7 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Redondeo:** hacia arriba, en decimal y en americano (`momios.py::momio_minimo`): 1.5032 se muestra 1.51 y −198. Lo hace el servidor
   (`cuota_min_mostrar` y `momio_min`); las pantallas solo lo pintan.
 * **Detalle (`/dia`):** la cuota justa de una selección sin precio propio sale de la misma probabilidad que el panel; `p_origen` dice cuál es.
-* **Impuestos (ADR 0016, sin firmar):** `config/casas.yaml` guarda el perfil `mx_cdmx` y `motor/valor.py` y `motor/bankroll.py` ya tienen las
-  cuentas netas, pero nadie las usa. EV, umbral, stake y cuota mínima siguen en bruto hasta que el dueño firme el ADR.
+* **Impuestos (ADR 0016):** `config/casas.yaml` guarda el perfil `mx_cdmx` y `motor/valor.py` y `motor/bankroll.py` ya tienen las
+  cuentas netas, pero nadie las usa. EV, umbral, stake y cuota mínima siguen en bruto hasta el cambio que las aplique. El dueño firmó el ADR el
+  2026-12-22.
 * **Datos ya guardados:** no se tocan.

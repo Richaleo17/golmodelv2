@@ -110,3 +110,19 @@ def test_stake_nan_no_anula_el_tope(malo, lugar):
 def test_sin_un_limite_valido_no_se_asigna_nada(limite):
     r = bk.asignar_exposicion(_en_orden([2.0, 1.0]), max_diaria_u=limite)
     assert r.apuestas == [] and len(r.excluidas) == 2 and all(a.stake_final_u == 0.0 for a in r.excluidas)
+
+
+# ------------------------------------------------------------------ una apuesta que no se recorta
+
+@pytest.mark.parametrize("lugar,final,nota", [
+    (0.5, 0.5, ""), (0.499, 0.0, "no cabe en el límite diario (0.5 > 0.499)"), (0.0, 0.0, "límite diario alcanzado")])
+def test_una_apuesta_entera_cabe_completa_o_queda_sin_stake(lugar, final, nota):
+    a = bk.Apuesta("v3", "parlay", frozenset({1, 2}), 0.5, 0.1, entera=True)
+    r = bk.asignar_exposicion([a], max_diaria_u=lugar)
+    assert (a.stake_final_u, a.nota, r.exposicion_u) == (final, nota, final)
+
+
+def test_el_lugar_que_no_usa_una_apuesta_entera_es_para_la_siguiente():
+    a, b = bk.Apuesta("v3", "parlay", frozenset({1, 2}), 0.5, 0.2, entera=True), bk.Apuesta("s", "simple", frozenset({3}), 2.0, 0.1)
+    r = bk.asignar_exposicion([a, b], max_diaria_u=0.3)
+    assert r.excluidas == [a] and r.apuestas == [b] and b.stake_final_u == r.exposicion_u == 0.3

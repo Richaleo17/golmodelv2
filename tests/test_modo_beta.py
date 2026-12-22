@@ -256,3 +256,27 @@ def test_la_ui_sin_beta_no_muestra_banner_rojo_ni_sello(entorno, bd):  # noqa: F
     assert not at.exception, [e.value for e in at.exception]
     assert not any("#b00020" in m.value for m in at.markdown) and any("PROVISIONAL" in w.value for w in at.warning)
     assert "BETA" not in _textos(at)
+
+
+@pytest.mark.parametrize("estado,muestra,texto", [("APROBADO", "0.50 u", "suma a la exposición del día"),
+                                                  ("RECHAZADO", "—", "el auditor de riesgo del ticket lo dejó en RECHAZADO")])
+def test_la_ui_solo_muestra_stake_en_un_ticket_aprobado_y_la_exposicion_es_la_del_motor(entorno, bd, estado, muestra, texto):  # noqa: F811
+    from golmodel.servicios.prediccion import stake_comprometido
+    from tests.test_exposicion_diaria import decision_v3
+    from tests.test_integracion import AHORA as AHORA_BD
+    with db.conectar(bd) as c:
+        dia = _dia(c)
+        partidos = [r["id"] for r in c.execute("SELECT id FROM partidos WHERE dia_mx(inicio) = %s ORDER BY id LIMIT 6", (dia,))]
+        bm.persistir(c, decision_v3(dia, AHORA_BD, partidos, estado=estado))
+        usado = stake_comprometido(c, dia)
+        picks = float(c.execute("SELECT sum(stake_u) AS s FROM picks").fetchone()["s"])
+    assert usado == picks + (0.5 if estado == "APROBADO" else 0.0)
+    at = _ir_a_parlay(AppTest.from_file(APP, default_timeout=60))
+    assert not at.exception, [e.value for e in at.exception]
+    assert [m.value for m in at.metric if m.label == "Stake"] == [muestra] and texto in _textos(at)
+    at = _ir_a_panel(AppTest.from_file(APP, default_timeout=60))
+    tarjeta = next(m.value for m in at.markdown if m.value.startswith('<div class="parlay"><h4>🎫 Ticket V3'))
+    assert texto in tarjeta.replace("Suma", "suma") and ("Stake propuesto" in tarjeta) is (estado == "APROBADO")
+    nav = next(r for r in at.radio if r.key == "nav")
+    at = nav.set_value(nav.options[2]).run(timeout=60)                          # «Análisis»
+    assert next(m.value for m in at.metric if m.label == "Exposición") == f"{usado:.1f} u"

@@ -10,31 +10,30 @@ Reglas: R0, R9, R10, R10b, R11, R16, R19. Decisiones: [ADR 0003](adr/0003-postgr
 - **R11 · `src/` no escribe archivos.** **Se cumple hoy: sí.** Solo algunos scripts manuales escriben reportes.
 
 ## R9 · Tablas inmutables
-Dieciséis tablas llevan un trigger que rechaza `UPDATE` y `DELETE` (`bloquear_mutacion` y `bloquear_mutacion_hijo`, en
-`db/schema.sql`):
+Dieciocho tablas llevan dos triggers: uno rechaza `UPDATE` y `DELETE` y el otro rechaza vaciarlas, también en cascada
+(`bloquear_mutacion` y `bloquear_mutacion_hijo`, en `db/schema.sql`; los de vaciado, en
+`db/migraciones/024_inmutables_truncate.sql`):
 
-`cuotas`, `cuotas_sgp`, `versiones_modelo`, `predicciones`, `predicciones_seleccion`, `picks`, `pick_eventos`,
-`pick_liquidaciones`, `parlays_sugeridos`, `parlay_bloques`, `parlay_eventos`, `parlay_liquidaciones` (de
-`db/schema.sql`), `auditoria_decisiones`, `evaluaciones_riesgo` (de `db/migraciones/004_cerebro2.sql`),
-`versiones_calibrador_tickets` (de `db/migraciones/005_version_calibrador_tickets.sql`) y `parlays_registro` (de
+`cuotas`, `cuotas_sgp`, `versiones_modelo`, `parametros_liga`, `parametros_equipo`, `predicciones`,
+`predicciones_seleccion`, `picks`, `pick_eventos`, `pick_liquidaciones`, `parlays_sugeridos`, `parlay_bloques`,
+`parlay_eventos`, `parlay_liquidaciones` (de `db/schema.sql`), `auditoria_decisiones`, `evaluaciones_riesgo` (de
+`db/migraciones/004_cerebro2.sql`), `versiones_calibrador_tickets` (de `db/migraciones/005_version_calibrador_tickets.sql`) y `parlays_registro` (de
 `db/migraciones/022_parlays_registro.sql`).
 
 Reglas:
 1. Ningún código hace `UPDATE`, `DELETE`, `TRUNCATE` ni `ON CONFLICT DO UPDATE` sobre ellas. **Se cumple hoy: sí.**
-   **(objetivo)** La base rechaza también `TRUNCATE`, y una prueba compara la lista con el catálogo.
+   La base lo rechaza, y `tests/test_inmutabilidad_bd.py` compara esta lista con el catálogo de la base.
    **Única excepción: la purga de backtest.** Los triggers dejan borrar, nunca modificar, las filas con
    `origen = 'backtest'` y sus hijas, y solo si la sesión pone `golmodel.purga_backtest` en `on`. Las filas de producción
    no se borran ni así. Hoy ningún código de `src/` ni de `scripts/` usa la purga.
 2. Un dato que «cambia» se guarda como fila nueva. Lo mal guardado se corrige hacia adelante: filas nuevas, tablas hijas
    o asientos de ajuste.
-3. Toda tabla nueva que registre algo mostrado, decidido, apostado o cotizado nace con el trigger. Puede ser mutable la
-   que solo guarda el **último valor** de algo que ya está en una tabla inmutable, una preferencia o una señal de vida; lo
-   dice el ADR que la crea.
+3. Toda tabla nueva que registre algo mostrado, decidido, apostado o cotizado nace con sus dos triggers y entra a la
+   lista de arriba; si no, la prueba falla. Puede ser mutable la que solo guarda el **último valor** de algo que ya está
+   en una tabla inmutable, una preferencia o una señal de vida; lo dice el ADR que la crea.
 4. Archivar o borrar `cuotas` no está permitido.
 5. **Son mutables y conviene saberlo:** `partidos`, `dashboard_registro` (se recalcula), `calibracion_kpi`,
-   `parametros_liga`, `parametros_equipo`, `cierres_programados`, `ejecuciones`, `llamadas_api` y las tablas `nfl_*`,
-   `nba_*` y `tenis_*`. **(objetivo)** `parametros_liga` y `parametros_equipo` quedan protegidas como hijas de
-   `versiones_modelo` ([ADR 0004](adr/0004-inmutabilidad-por-triggers.md)).
+   `cierres_programados`, `ejecuciones`, `llamadas_api` y las tablas `nfl_*`, `nba_*` y `tenis_*`.
 
 ## R10 · Un dueño por tabla
 El **dueño** es el archivo, o la **lista cerrada de archivos**, que puede escribir la tabla (`INSERT`, `UPDATE`,
@@ -60,7 +59,7 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `calibracion_kpi` | `servicios/calibracion_kpi.py` | — |
 | | `versiones_calibrador_tickets` | `integracion/almacen_calibradores.py` | un script manual, fuera de `src/` |
 | Decisión | `auditoria_decisiones`, `evaluaciones_riesgo` | `cerebro2/persistencia.py` | — |
-| Dinero | `picks`, `pick_eventos` | `servicios/prediccion.py` | `api/main.py` (`pick_eventos`) |
+| Dinero | `picks`, `pick_eventos` | `servicios/prediccion.py` | — |
 | | `pick_liquidaciones`, `parlay_liquidaciones` | `servicios/liquidacion.py` | — |
 | | `parlays_registro` | `servicios/parlays_usuario.py` | — |
 | | `dashboard_registro` | `servicios/aciertos.py` | — |
@@ -71,7 +70,7 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `migraciones` | `migraciones.py` | — |
 | Otros deportes | `nfl_*`, `nba_*`, `tenis_*` | el `servicio.py` de su paquete `motor_<x>/` (R13) | — |
 
-**Se cumple hoy: en parte**: 18 escrituras ajenas en 11 tablas. **(objetivo)** Todas pasan por funciones del dueño.
+**Se cumple hoy: en parte**: 17 escrituras ajenas en 10 tablas. **(objetivo)** Todas pasan por funciones del dueño.
 
 **(objetivo)** Las tablas nuevas de la remodelación y su dueño están en el
 [ADR 0018](adr/0018-tablas-nuevas-de-la-remodelacion.md). Cada una entra a la tabla de arriba en el cambio que la crea.
@@ -83,14 +82,17 @@ R10 dice quién ejecuta el SQL; R10b dice quién **decide**. Del resultado depen
   `repositorio.py::upsert_partido`, `servicios/calendario_espn.py` (`_aplicar` y `_actualizar`) y la ruta
   `api/main.py::post_conflicto`. Los demás escritores de `partidos` solo guardan identificadores de proveedor y marcas
   de captura.
+- La fase del partido (`partidos.fase`) la escribe solo el dueño: al crearlo, `repositorio.py::upsert_partido`; después,
+  `repositorio.py::fijar_fase`, que también llama `servicios/calendario_espn.py`.
 - **(objetivo)** `repositorio.py` tiene una función única, `aplicar_resultado`, con una sola política de confirmación:
   la de la invariante 8 ([07_decision.md](07_decision.md)). Nadie más escribe `resultado_confirmado` ni `cancelado`.
 
 Notas:
 - **Fusión de equipos.** `ingesta/normalizacion.py::fusionar_equipo` reasigna un equipo duplicado en una lista fija de
   tablas y borra el sobrante en `equipos`. Es la única excepción aceptada a «un dueño por tabla» y la prueba no la ve,
-  porque el nombre de la tabla es una variable. Su lista no puede traer una tabla inmutable: cuando `parametros_equipo`
-  quede protegida, sale de ella (objetivo).
+  porque el nombre de la tabla es una variable. Su lista no puede traer una tabla inmutable, y por eso no toca
+  `parametros_equipo`: si el duplicado ya tiene parámetros en alguna versión del modelo, se quedan como están y él no se
+  borra; todo lo demás sí pasa al otro equipo.
 - **Tablas sin lector** (se escriben y ningún código las consulta): `parlays_registro`, `evaluaciones_riesgo`. Antes de
   construir sobre una tabla, comprueba que alguien la lee y alguien la escribe.
 - `dashboard_registro` alimenta el Dashboard; la pantalla de aciertos se calcula al leer (`servicios/aciertos.py`).
@@ -131,12 +133,13 @@ Reglas:
 - El número se aparta en [EN_OBRA.md](EN_OBRA.md) antes de escribir la migración.
 - `migraciones.py::aplicar` las corre en orden y anota cada una. La llama `scripts/iniciar_nube.py` antes de arrancar
   cualquier otro proceso: en Render, desde `scripts/arranque_nube.sh`; en local, en el servicio `migrar` de
-  `docker-compose.yml`, del que dependen `api` y `worker`. La API la vuelve a llamar al construir su `Servicio`, como
-  comprobación: con la base al día solo lee. El servicio de diagnóstico no migra.
+  `docker-compose.yml`, del que dependen `api` y `worker`. La API la vuelve a llamar al construir su `Servicio`:
+  con la base al día solo lee; si alguien la arrancó sin pasar por el script, aplica lo que falte. El servicio de diagnóstico no migra.
 - **Una que falla detiene el arranque.** El script sale con error y no arranca nada más; una API que se levantó sin pasar por
   él tampoco trabaja con el esquema a medias. De la que falló no queda nada, y el siguiente arranque sigue desde ahí.
 - Cada espera, por el candado o por una tabla ocupada, dura a lo más 10 segundos (`migraciones.py::LOCK_TIMEOUT`).
-  `scripts/iniciar_nube.py` reintenta hasta 5 minutos y después sale con error.
+  `scripts/iniciar_nube.py` reintenta hasta 5 minutos y después sale con error; si la base no contesta, espera 1 minuto
+  seguido.
 - Cada una guarda su huella (columna `migraciones.huella`, el sha256 del archivo). Si el archivo cambia después de
   aplicarse, el arranque lo avisa en el registro y no lo vuelve a aplicar.
 - Una migración ya aplicada no se edita ni se renombra. Hay dos archivos con el número 004 (`004_cerebro2.sql` y

@@ -7,21 +7,28 @@ Política de paper trading (para que ROI y CLV no se inflen):
 * Un pick ya registrado nunca se borra: si pierde valor recibe el evento 'valor_perdido'.
 * Un pick ocupa su parte del tope diario desde que se crea, aunque pierda valor o se liquide. Solo la suelta si se anula o si la
   persona lo descarta antes del partido.
+* El Ticket V3 aprobado ocupa el mismo tope. Otra decisión lo reemplaza o lo retira mientras no empiece su primer partido; desde ahí está
+  en juego y cuenta todo el día. Cada decisión guarda qué tickets estaban en juego al llegar (`en_juego`): vale lo que se sabía entonces,
+  y un cambio de hora posterior no quita un ticket de la cuenta ni regresa uno retirado.
+* Orden cuando no cabe todo: lo ya comprometido (picks, parlay guardado, ticket en juego), el ticket del día y las simples nuevas.
 """
 from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+from psycopg.errors import UndefinedTable
 from psycopg.types.json import Jsonb
 
 from golmodel.config import cargar_v3, hash_config
 from golmodel.ingesta.competiciones import compiten, copas_sin_seguir
+from golmodel.integracion import beta as modo_beta
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos import devig
 from golmodel.modelos.combinacion import matriz_mercado, p_ajustada, p_ajustada_push
@@ -509,11 +516,75 @@ def _picks_del_dia(conn, dia: date) -> list[dict]:
     return [{**f, "en_tope": f["decision"] not in EVENTOS_LIBERAN} for f in filas]
 
 
-def stake_comprometido(conn, dia: date) -> float:
-    """Unidades del tope diario ya ocupadas en el día: es la cuenta del motor y la que muestran las pantallas."""
+def motivo_sin_stake(estado: str | None, sello: str | None, promovible: bool, exposicion: dict | None = None) -> str | None:
+    """Por qué un Ticket V3 no lleva stake; None si lo lleva. Es la regla de la cuenta del tope y de las pantallas: lo que se muestra es
+    lo que ocupa. Lo lleva solo el promovible, con el modo Beta efectivo (`sello`), que aprobó el auditor de riesgo del ticket y que cabe
+    en el tope (`exposicion`, guardada con la decisión)."""
+    if not (sello and promovible):
+        return "NO promovido a paper/real mientras la calibración sea provisional"
+    if estado != "APROBADO":
+        return f"el auditor de riesgo del ticket lo dejó en {estado}"
+    return exposicion["nota"] if exposicion and not exposicion["stake_u"] else None
+
+
+def _piernas(ticket: dict) -> frozenset:
+    """Qué ticket es: dos con las mismas selecciones son el mismo, aunque cambien sus cuotas."""
+    return frozenset((pt["partido_id"], tuple(pt["selecciones"])) for pt in ticket["piernas"])
+
+
+def _tickets_del_dia(conn, dia: date) -> list[dict]:
+    """Los Ticket V3 del día que llevaron stake, con `en_tope`: si siguen ocupando el tope diario, y `en_juego`: si otra decisión ya los
+    encontró empezados. Cada decisión deja en el tope solo a los que guardó en `en_juego`. Una que no lo guardó (es de una versión anterior)
+    deja a los que otra ya encontró en juego y a los que, con la hora que hoy tienen sus partidos, ya habían empezado; la siguiente que sí lo
+    guarda lo fija."""
+    try:
+        with conn.transaction():
+            filas = conn.execute("""
+                SELECT t.id, t.info_asof, t.payload -> 'en_juego' AS en_juego, t.payload -> 'beta' AS beta, t.payload -> 'exposicion' AS exposicion,
+                       CASE WHEN t.estado = 'PROPUESTO' AND NOT t.modo_experimental THEN t.payload -> 'ticket' END AS ticket,
+                       (SELECT v.estado FROM auditoria_decisiones v WHERE v.componente = 'cerebro2' AND v.ticket_id = t.ticket_id AND v.id > t.id
+                        ORDER BY v.id LIMIT 1) AS estado,
+                       primero.inicio, primero.en_vivo
+                FROM auditoria_decisiones t
+                CROSS JOIN LATERAL (SELECT min(pa.inicio) FILTER (WHERE pa.estado NOT IN ('pospuesto','cancelado')) AS inicio,
+                                           bool_or(pa.estado IN ('en_juego','finalizado')) AS en_vivo FROM partidos pa
+                                    WHERE pa.id IN (SELECT x::bigint FROM jsonb_array_elements_text(t.payload #> '{ticket,partidos}') x)) primero
+                WHERE t.id >= (SELECT min(a.id) FROM auditoria_decisiones a WHERE a.componente = 'tickets' AND a.estado = 'PROPUESTO'
+                               AND NOT a.modo_experimental AND a.origen IN ('produccion','paper') AND a.payload ->> 'dia' = %(dia)s)
+                  AND t.componente = 'tickets' AND t.origen IN ('produccion','paper') AND t.payload ->> 'dia' = %(dia)s
+                ORDER BY t.id""", {"dia": dia.isoformat()}).fetchall()
+    except UndefinedTable:                       # sin la migración 004 no hay tickets
+        return []
+    tickets: list[dict] = []
+    for f in filas:
+        for t in tickets:
+            en_juego = (t["en_juego"] or t["en_tope"] and _paso_su_hora(t, f["info_asof"])) if f["en_juego"] is None else t["id"] in f["en_juego"]
+            t["en_tope"] = t["en_juego"] = en_juego
+        if f["ticket"] and motivo_sin_stake(f["estado"], modo_beta.sello(f["beta"]), f["ticket"]["promovible"], f["exposicion"]) is None:
+            tickets.append({"id": f["id"], "piernas": _piernas(f["ticket"]), "stake_u": Decimal(str((f["exposicion"] or f["ticket"])["stake_u"])),
+                            "inicio": f["inicio"], "en_vivo": f["en_vivo"], "en_tope": True, "en_juego": False})
+    return tickets
+
+
+def _paso_su_hora(ticket: dict, a_las: datetime) -> bool:
+    return ticket["inicio"] is not None and ticket["inicio"] <= a_las
+
+
+def _en_juego(tickets: list[dict], ahora: datetime) -> list[dict]:
+    """Los que siguen en el tope si ahora llega otra decisión: los que ya estaban en juego y aquel cuyo primer partido ya empezó."""
+    return [t for t in tickets if t["en_tope"] and (t["en_juego"] or t["en_vivo"] or _paso_su_hora(t, ahora))]
+
+
+def stake_comprometido(conn, dia: date, tickets: list[dict] | None = None) -> float:
+    """Unidades del tope diario ya ocupadas en el día por los picks, el parlay guardado y el Ticket V3: es la cuenta del motor y la que
+    muestran las pantallas. `tickets`: los que se cuentan, si no son los que hoy ocupan el tope. El mismo ticket cuenta una vez, con el
+    stake mayor que se le dio (solo una versión anterior le da otro cuando ya está en juego)."""
+    if tickets is None:
+        tickets = [t for t in _tickets_del_dia(conn, dia) if t["en_tope"]]
     parlay_dia = conn.execute("""SELECT stake_u FROM parlays_sugeridos WHERE dia = %s AND origen = 'paper'
                                  AND ranking = 1 ORDER BY creado_en LIMIT 1""", (dia,)).fetchone()
-    return float(sum(pk["stake_u"] for pk in _picks_del_dia(conn, dia) if pk["en_tope"]) + (parlay_dia["stake_u"] if parlay_dia else 0))
+    return float(sum(pk["stake_u"] for pk in _picks_del_dia(conn, dia) if pk["en_tope"]) + (parlay_dia["stake_u"] if parlay_dia else 0)
+                 + sum({t["piernas"]: t["stake_u"] for t in sorted(tickets, key=lambda t: t["stake_u"])}.values()))
 
 
 class ErrorPick(Exception):
@@ -620,12 +691,11 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
 
         # 2) Lo ya comprometido en el día. Un partido con un pick que cuenta en el tope no recibe otro, y lo que la persona descartó no
         #    se le vuelve a proponer
-        usado = stake_comprometido(conn, dia)
         del_dia = _picks_del_dia(conn, dia)
         con_simple = {pk["partido_id"] for pk in del_dia if pk["en_tope"]}
         ya = {(pk["partido_id"], pk["seleccion"]) for pk in del_dia if pk["decision"] != "anulado"}
 
-        # 3) Candidatos: simples (Módulo 1) y parlay (Módulo 2)
+        # 3) Candidatos: simples (Módulo 1)
         apuestas, cand = [], {}
         for c in ctxs:
             for s in simples(c, cfg, resumen["avisos"]):
@@ -635,12 +705,13 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
                 key = f"s:{pid}:{s['seleccion']}"
                 cand[key] = (c, s)
                 apuestas.append(Apuesta(key, "simple", frozenset({pid}), s["stake_u"], s["log_crec"]))
-        # Los parlays YA NO se arman con modulo2.generar (producto de probabilidades = independencia): el ticket del día lo
-        # propone V3 (probabilidad conjunta real) más abajo y, bajo modo_experimental, NO es promovible a paper/real, así
-        # que no entra a la asignación de exposición.
-        asign = asignar_exposicion(apuestas, max_diaria_u=max(b["exposicion_diaria_max_u"] - usado, 0.0),
-                                   max_simples_por_partido=b["max_simples_con_stake_por_partido"])
+
+        # 4) El ticket del día lo propone V3 (probabilidad conjunta real) y se guarda con su parte del tope; las simples nuevas se reparten
+        #    lo que quede
         cierres = set()
+        _ticket_v3(conn, dia, ahora, cfg, resumen, cfg_v3, cierres)
+        asign = asignar_exposicion(apuestas, max_diaria_u=max(b["exposicion_diaria_max_u"] - stake_comprometido(conn, dia), 0.0),
+                                   max_simples_por_partido=b["max_simples_con_stake_por_partido"])
         for a in asign.apuestas:
             if a.tipo == "simple":
                 c, s = cand[a.id]
@@ -655,7 +726,6 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
                       ch, c.crs.total, c.crs.alerta))
                 resumen["picks_nuevos"] += 1
                 cierres.add(c.partido["id"])
-        _ticket_v3(conn, dia, ahora, cfg, resumen, cfg_v3, cierres)
         if not cfg["cierre"].get("solo_partidos_con_picks", True):
             cierres |= set(por_partido)                   # plan de pago: cuota de cierre de todos (CLV y α por liga)
         for pid in cierres:
@@ -665,6 +735,21 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
                          (pid, inicios[pid] - timedelta(minutes=cfg["cierre"]["minutos_antes"])))
         resumen["avisos"] += [f"{e.id}: {e.nota}" for e in asign.excluidas if e.nota]
     return resumen
+
+
+def _lugar_en_el_tope(conn, dia: date, ticket, cfg: dict, tickets: list[dict], en_juego: list[dict]) -> dict:
+    """Parte del tope diario que le toca al ticket que se acaba de aprobar: su stake completo o nada, con la nota de por qué. El mismo ticket
+    conserva el stake que tenía si ya está en juego (`en_juego`, de `tickets`, los del día), o si el de ahora no cabe: el que tenía es menor."""
+    piernas = _piernas(asdict(ticket))
+    for t in en_juego:
+        if t["piernas"] == piernas:
+            return {"stake_u": float(t["stake_u"]), "nota": None}
+    libre = round(max(cfg["bankroll"]["exposicion_diaria_max_u"] - stake_comprometido(conn, dia, en_juego), 0.0), 3)
+    anterior = next((float(t["stake_u"]) for t in tickets if t["en_tope"] and t["piernas"] == piernas), None)
+    stake = anterior if anterior is not None and ticket.stake_u > libre else ticket.stake_u
+    a = Apuesta(f"v3:{dia}", "parlay", frozenset(ticket.partidos), stake, ticket.log_crecimiento_con_tope, entera=True)
+    asignar_exposicion([a], max_diaria_u=libre)
+    return {"stake_u": a.stake_final_u, "nota": a.nota or None}
 
 
 def _ticket_v3(conn, dia: date, ahora: datetime, cfg: dict, resumen: dict, cfg_v3: dict | None, cierres: set) -> None:
@@ -680,7 +765,11 @@ def _ticket_v3(conn, dia: date, ahora: datetime, cfg: dict, resumen: dict, cfg_v
             d = benchmark.generar_decision_v3(conn, dia, ahora, cfg, cfg_v3)
             if d.error is not None:
                 resumen["avisos"].append(f"V3: ABSTENCIÓN por error en tickets/dependencia ({d.error}); sin ticket.")
-            ids = benchmark.persistir(conn, d)
+            tickets, lugar = _tickets_del_dia(conn, dia), None
+            en_juego = _en_juego(tickets, ahora)
+            if d.ticket is not None and motivo_sin_stake(d.estado, modo_beta.sello(d.beta), d.ticket.promovible) is None:
+                lugar = _lugar_en_el_tope(conn, dia, d.ticket, cfg, tickets, en_juego)
+            ids = benchmark.persistir(conn, d, lugar, [t["id"] for t in en_juego] if tickets else None)
     except Exception as e:                       # noqa: BLE001 — fail-closed: sin ticket, nunca independencia
         resumen["avisos"].append(f"V3: no se pudo generar/guardar la decisión ({type(e).__name__}: {e}); sin ticket.")
         resumen["tickets_v3"] = resumen.get("tickets_v3", []) + [{"dia": str(dia), "estado": "ABSTENCION", "error": type(e).__name__}]
@@ -688,5 +777,7 @@ def _ticket_v3(conn, dia: date, ahora: datetime, cfg: dict, resumen: dict, cfg_v
     resumen["tickets_v3"] = resumen.get("tickets_v3", []) + [
         {"dia": str(dia), "estado": d.estado, "ticket": d.ticket is not None, "n_candidatas": len(d.candidatas.candidatas),
          "motivo": None if d.salida is None else d.salida.auditoria.motivo_abstencion, "ids": ids}]
+    if lugar and lugar["nota"]:
+        resumen["avisos"].append(f"v3:{dia}: {lugar['nota']}")
     if d.ticket is not None:
         cierres |= {pt.partido_id for pt in d.ticket.piernas}

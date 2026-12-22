@@ -1,6 +1,7 @@
 # ADR 0012 · Reglas en YAML dentro de la imagen; secretos e interruptores en variables de entorno
 
-- **Estado:** propuesto. La separación ya existe; la limpieza de claves es objetivo.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  La separación ya existe; la limpieza de claves es objetivo.
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R15, R24
 

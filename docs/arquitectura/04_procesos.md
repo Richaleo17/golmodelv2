@@ -29,7 +29,7 @@ corre en local salvo con `GOLMODEL_AUTO=1` (`jobs/automatico.py::arrancar`).
 | Registro de parlays (`jobs/automatico.py::_registrar_parlays`) | El hilo automático | Hilo en uvicorn | propio (objetivo) |
 | Cuotas de cierre (`jobs/cierre.py::procesar_pendientes`) | Arranque del contenedor | Proceso aparte | propio (objetivo) |
 | Programar cierres (`servicios/prediccion.py::recalcular`) | Última etapa del pipeline | Hilo del pipeline | 727100 |
-| Migraciones (`migraciones.py::aplicar`) | Arranque | `scripts/iniciar_nube.py`, antes que los demás; la API solo comprueba | 727101 |
+| Migraciones (`migraciones.py::aplicar`) | Arranque | `scripts/iniciar_nube.py`, antes que los demás; la API lo comprueba al arrancar y, si falta alguna, la aplica | 727101 |
 
 Un cierre que falla o no encuentra cuota se reintenta en la vuelta siguiente, sin afectar a los demás. Al tercer fallo
 (`cierre.reintentos` en `config/config.yaml`) queda `fallido`.
