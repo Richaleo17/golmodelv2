@@ -1,5 +1,4 @@
 """Tabla explícita de equivalencias de nombres: une lo que es el mismo club y no adivina el resto."""
-import os
 import uuid
 from pathlib import Path
 
@@ -10,7 +9,6 @@ from golmodel import db
 from golmodel.ingesta.normalizacion import ResolverEquipos, clave, semillas
 
 RAIZ = Path(__file__).resolve().parents[1]
-ADMIN = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
 
 
 def test_la_tabla_no_tiene_colisiones():
@@ -27,14 +25,11 @@ def test_la_tabla_no_tiene_colisiones():
 
 
 @pytest.fixture()
-def conn():
-    try:
-        admin = psycopg.connect(ADMIN, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+def conn(admin_dsn):
+    admin = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_al_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE DATABASE {nombre}")
-    dsn = ADMIN.replace("/postgres?", f"/{nombre}?")
+    dsn = admin_dsn.replace("/postgres?", f"/{nombre}?")
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")

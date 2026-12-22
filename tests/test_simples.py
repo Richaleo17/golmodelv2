@@ -1,0 +1,139 @@
+"""Picks simples (`servicios/prediccion.simples`): qué se apuesta y cuánto. Sin base de datos.
+
+Los valores esperados están calculados a mano con la política de `config.yaml`: umbral de EV 4%, +2 puntos si α no está
+calibrado y +2 si no hay casa de referencia, un cuarto de Kelly, 1u = 1% de la banca y tope de 2u por simple.
+"""
+from __future__ import annotations
+
+import copy
+from types import SimpleNamespace
+
+import pytest
+
+from golmodel.config import cargar
+from golmodel.modelos import crs as crs_mod
+from golmodel.motor.bankroll import Apuesta, asignar_exposicion
+from golmodel.servicios.prediccion import simples
+from tests.test_fase4 import _entrada
+
+CFG = cargar()
+SIN_RIESGO = crs_mod.ResultadoCRS(version="crs_v1", favorito="local", p_favorito_referencia=0.60, total=0, alerta="BAJA")
+
+
+def _cuota(cuota: float, vigente: bool = True) -> dict:
+    return {"cuota": cuota, "cuota_id": 1, "casa_id": 1, "vigente": vigente, "casa": "manual"}
+
+
+def _sel(p: float | None, pierde: float | None = None, calibrado: bool = True) -> dict:
+    return {"p_adj": p, "p_adj_pierde": pierde, "alpha_calibrado": calibrado}
+
+
+def _ctx(sel: dict, cuotas: dict, *, crs=SIN_RIESGO, sustitutas=()) -> SimpleNamespace:
+    return SimpleNamespace(crs=crs, sustitutas=set(sustitutas), sel=sel, cuotas_ejec=cuotas)
+
+
+def _uno(p: float, cuota: float, *, s: str = "1X2:1", calibrado: bool = True, **kw) -> list[dict]:
+    return simples(_ctx({s: _sel(p, calibrado=calibrado)}, {s: _cuota(cuota)}, **kw), CFG)
+
+
+# ------------------------------------------------------------------ stake
+
+def test_stake_es_un_cuarto_de_kelly():
+    # b = 1: Kelly = 0.53 − 0.47 = 0.06; 0.25 · 0.06 / 0.01 = 1.5u
+    (x,) = _uno(0.53, 2.0)
+    assert x["ev"] == pytest.approx(0.06) and x["kelly"] == pytest.approx(0.06)
+    assert x["stake_u"] == 1.5
+
+
+def test_stake_con_cuota_distinta_de_2():
+    # b = 2: Kelly = (2 · 0.36 − 0.64) / 2 = 0.04; 0.25 · 0.04 / 0.01 = 1u
+    (x,) = _uno(0.36, 3.0)
+    assert x["ev"] == pytest.approx(0.08) and x["kelly"] == pytest.approx(0.04)
+    assert x["stake_u"] == 1.0
+
+
+def test_stake_nunca_pasa_de_2u():
+    # Kelly = 0.20; un cuarto serían 5u
+    (x,) = _uno(0.60, 2.0)
+    assert x["kelly"] == pytest.approx(0.20) and x["stake_u"] == 2.0
+
+
+def test_stake_con_devolucion():
+    # AH −1.0: gana 0.45, devuelve 0.20, pierde 0.35. EV = 0.45 · 0.9 − 0.35 = 0.055; Kelly = 0.055 / (0.9 · 0.80)
+    s = "AH:local:-1.0"
+    (x,) = simples(_ctx({s: _sel(0.45, pierde=0.35)}, {s: _cuota(1.9)}), CFG)
+    assert x["ev"] == pytest.approx(0.055) and x["kelly"] == pytest.approx(0.0763889, abs=1e-6)
+    assert x["stake_u"] == 1.91
+
+
+# ------------------------------------------------------------------ umbral y recargos
+
+@pytest.mark.parametrize("calibrado, sustituta, umbral, p_fuera, p_dentro", [
+    (True, False, 0.04, 0.515, 0.525),       # EV 3% fuera, 5% dentro
+    (False, False, 0.06, 0.525, 0.535),      # EV 5% fuera, 7% dentro
+    (True, True, 0.06, 0.525, 0.535),
+    (False, True, 0.08, 0.535, 0.545),       # los dos recargos se suman: EV 7% fuera, 9% dentro
+])
+def test_umbral_y_recargos(calibrado, sustituta, umbral, p_fuera, p_dentro):
+    kw = {"calibrado": calibrado, "sustitutas": {"1X2:1"} if sustituta else ()}
+    assert _uno(p_fuera, 2.0, **kw) == []
+    (x,) = _uno(p_dentro, 2.0, **kw)
+    assert x["umbral"] == pytest.approx(umbral)
+
+
+def test_recargo_por_referencia_es_de_cada_seleccion():
+    # Solo «Más de 2.5» usa consenso: su EV de 5% no alcanza; el mismo EV en 1X2 sí
+    r = simples(_ctx({"1X2:1": _sel(0.525), "OU:2.5:over": _sel(0.525)},
+                     {"1X2:1": _cuota(2.0), "OU:2.5:over": _cuota(2.0)}, sustitutas={"OU:2.5:over"}), CFG)
+    assert [x["seleccion"] for x in r] == ["1X2:1"]
+
+
+def test_doble_oportunidad_lleva_recargo_aunque_alpha_este_calibrado():
+    assert _uno(0.75, 1.40, s="DC:1X") == []              # EV 5% < 6%
+    (x,) = _uno(0.75, 1.44, s="DC:1X")                    # EV 8%
+    assert x["umbral"] == pytest.approx(0.06)
+
+
+def test_ev_igual_al_umbral_entra():
+    cfg = copy.deepcopy(CFG)
+    cfg["valor"]["umbral_edge"] = 0.0625                  # exacto en binario, igual que 0.53125 · 2 − 1
+    (x,) = simples(_ctx({"1X2:1": _sel(0.53125)}, {"1X2:1": _cuota(2.0)}), cfg)
+    assert x["ev"] == x["umbral"] == 0.0625
+
+
+def test_sin_cuota_vigente_o_sin_probabilidad_de_decision_no_hay_pick():
+    assert simples(_ctx({"1X2:1": _sel(0.60)}, {"1X2:1": _cuota(2.0, vigente=False)}), CFG) == []
+    assert simples(_ctx({"1X2:1": _sel(None)}, {"1X2:1": _cuota(2.0)}), CFG) == []
+
+
+# ------------------------------------------------------------------ veto CRS
+
+def _crs_con_total(total: int) -> crs_mod.ResultadoCRS:
+    """CRS real con todos los parámetros medidos y solo la brecha sin activar: el total es 100 menos el peso de la brecha."""
+    cfg = copy.deepcopy(CFG)
+    cfg["crs"]["pesos"] = {"divergencia_xpts": total - 50, "brecha_probabilidad": 100 - total, "fatiga": 20,
+                           "motivacion": 10, "fragilidad_defensiva": 20}
+    r = crs_mod.calcular(_entrada(p_mercado_local=0.52, p_mercado_visitante=0.22), cfg)
+    assert r.total == total and r.favorito == "local"
+    return r
+
+
+@pytest.mark.parametrize("total, esperadas", [(69, {"1X2:1", "OU:2.5:over"}), (70, {"OU:2.5:over"})])
+def test_veto_crs_desde_70_saca_solo_las_selecciones_del_favorito(total, esperadas):
+    r = simples(_ctx({"1X2:1": _sel(0.60), "OU:2.5:over": _sel(0.60)},
+                     {"1X2:1": _cuota(2.0), "OU:2.5:over": _cuota(2.0)}, crs=_crs_con_total(total)), CFG)
+    assert {x["seleccion"] for x in r} == esperadas
+
+
+# ------------------------------------------------------------------ una simple por partido
+
+def test_una_simple_por_partido_la_de_mayor_crecimiento():
+    r = simples(_ctx({"1X2:1": _sel(0.53), "OU:2.5:over": _sel(0.60)},
+                     {"1X2:1": _cuota(2.0), "OU:2.5:over": _cuota(2.0)}), CFG)
+    assert len(r) == 2
+    b = CFG["bankroll"]
+    asign = asignar_exposicion([Apuesta(x["seleccion"], "simple", frozenset({7}), x["stake_u"], x["log_crec"]) for x in r],
+                               max_diaria_u=b["exposicion_diaria_max_u"],
+                               max_simples_por_partido=b["max_simples_con_stake_por_partido"])
+    assert [(a.id, a.stake_final_u) for a in asign.apuestas] == [("OU:2.5:over", 2.0)]
+    assert [a.id for a in asign.excluidas] == ["1X2:1"]

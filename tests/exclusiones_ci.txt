@@ -1,0 +1,6 @@
+# Pruebas que no bloquean un pull request ni un despliegue: su resultado depende de la máquina, no del código.
+# La suite nocturna sí las corre. La lista solo se encoge: al corregir una prueba, borra su línea y su motivo.
+# Formato: una línea «# Motivo: …» y debajo la prueba (archivo::prueba).
+
+# Motivo: mide segundos de reloj; en una máquina cargada o lenta se pasa del límite.
+tests/test_dependencia.py::test_presupuesto_tiempo

@@ -6,7 +6,6 @@ partido de LaLiga fallaba en silencio. Además, un alias automático equivocado 
 """
 from __future__ import annotations
 
-import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,14 +17,10 @@ from golmodel.ingesta.normalizacion import ResolverEquipos, fusionar_equipo
 
 
 @pytest.fixture()
-def bd():
+def bd(admin_dsn):
     import psycopg
     from psycopg.rows import dict_row
-    admin_dsn = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
-    try:
-        admin = psycopg.connect(admin_dsn, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+    admin = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_dup_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE DATABASE {nombre}")
     raiz = Path(__file__).resolve().parents[1]

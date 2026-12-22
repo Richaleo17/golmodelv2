@@ -12,7 +12,6 @@ Requiere PostgreSQL: GOLMODEL_TEST_ADMIN_DSN (por defecto el clúster local de p
 """
 from __future__ import annotations
 
-import os
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,18 +36,14 @@ from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
 
 RAIZ = Path(__file__).resolve().parents[1]
-ADMIN = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
 
 
 @pytest.fixture(scope="module")
-def dsn():
-    try:
-        admin = psycopg.connect(ADMIN, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+def dsn(admin_dsn):
+    admin = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_it_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE DATABASE {nombre}")
-    dsn = ADMIN.replace("/postgres?", f"/{nombre}?")
+    dsn = admin_dsn.replace("/postgres?", f"/{nombre}?")
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")

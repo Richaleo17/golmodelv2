@@ -5,7 +5,6 @@ Las claves de deporte que aparecen aquí son EJEMPLOS para probar las REGLAS de 
 Sin histórico ni modelo: la ruta en vivo las muestra con su aviso «SOLO MERCADO», V3 no arma tickets para ellas (omisión explícita) y quedan fuera del backtest."""
 from __future__ import annotations
 
-import os
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -25,7 +24,6 @@ from golmodel.servicios import sugerencias
 from tests.mundo_multiliga import LIGAS, Mundo, cadenas, configuracion
 
 RAIZ = Path(__file__).resolve().parents[1]
-ADMIN = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
 WCL, MXF = "soccer_uefa_champs_league_women", "soccer_mexico_ligamx_women"
 
 
@@ -129,14 +127,11 @@ def _instalar(prov, mundo, *, ofrecer: bool):
     prov.cuotas_deporte = cuotas
 
 
-def _corrida(ofrecer):
-    try:
-        admin = psycopg.connect(ADMIN, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+def _corrida(admin_dsn, ofrecer):
+    admin = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_fem_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE DATABASE {nombre}")
-    dsn = ADMIN.replace("/postgres?", f"/{nombre}?")
+    dsn = admin_dsn.replace("/postgres?", f"/{nombre}?")
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")
@@ -155,8 +150,8 @@ def _corrida(ofrecer):
 
 
 @pytest.fixture(scope="module")
-def con_femeniles():
-    admin, nombre, dsn, mundo, cfg = _corrida(True)
+def con_femeniles(admin_dsn):
+    admin, nombre, dsn, mundo, cfg = _corrida(admin_dsn, True)
     conn = db.conectar(dsn)
     yield mundo, cfg, conn
     conn.close()
@@ -165,8 +160,8 @@ def con_femeniles():
 
 
 @pytest.fixture(scope="module")
-def sin_femeniles():
-    admin, nombre, dsn, mundo, cfg = _corrida(False)
+def sin_femeniles(admin_dsn):
+    admin, nombre, dsn, mundo, cfg = _corrida(admin_dsn, False)
     conn = db.conectar(dsn)
     yield conn
     conn.close()

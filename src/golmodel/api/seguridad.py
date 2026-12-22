@@ -4,6 +4,7 @@
 * Modo `login` (hay `APP_PASSWORD`): toda ruta que no sea pública exige `Authorization: Bearer <token>`; el token lo emite `POST /auth/login`. El rol `lector` solo puede
   consultar (GET/HEAD/OPTIONS): cualquier otro método devuelve 403, aunque alguien manipule la pantalla.
 * Modo `sin_clave` (abierta a la red SIN contraseña) y `config_invalida` (contraseña de lector sin contraseña de administrador): nada se sirve (503). Fail-closed.
+* Sin `UI_BIND`, en Render (la plataforma define `RENDER`) se asume abierta a la red; fuera de Render, solo local.
 
 Públicas: `/salud`, `/auth/*` y la PWA estática (`/app/...`, que no contiene datos). Los datos siempre pasan por el candado.
 """
@@ -27,7 +28,7 @@ def es_publica(ruta: str) -> bool:
 
 def modo(env: Mapping[str, str]) -> str:
     admin, lector = acceso.claves_desde_env(env)
-    return acceso.modo_acceso(admin, lector, env.get("UI_BIND", "127.0.0.1"))
+    return acceso.modo_acceso(admin, lector, env.get("UI_BIND", "0.0.0.0" if env.get("RENDER") else "127.0.0.1"))
 
 
 def decidir(metodo: str, ruta: str, authorization: str | None, env: Mapping[str, str]) -> tuple[int | None, str | None, str | None]:

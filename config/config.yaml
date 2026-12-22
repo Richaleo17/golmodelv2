@@ -60,6 +60,8 @@ frescura:
 cierre:
   minutos_antes: 5
   solo_partidos_con_picks: false  # plan 20K: cierre de TODOS los partidos (CLV y calibración de α por liga); antes solo con picks
+  reintentos: 3                   # fallos (uno por minuto) con los que un cierre queda 'fallido'. Tres caben antes del inicio, y al
+                                  # tercer error seguido la cadena ya pausa al proveedor 15 min: un cuarto intento no lo consultaría
 # Segundo modelo de fútbol (modelos/elo_clubes.py): Elo de clubes en ensamble con Dixon-Coles para el 1X2. Se decide en la
 # calibración semanal: w elegido en el primer 60% de la ventana walk-forward y validado en el último 40%; se activa solo si
 # mejora el log loss y solo en las ligas donde mejora. Experimento 8 ligas europeas (2024/25): DC 0.9773 → ensamble 0.9731.
@@ -95,7 +97,6 @@ auto:
     horizonte_cuotas_min: 120      # solo se piden cuotas de los partidos que empiezan en las próximas 2 h (≈ 2-6 créditos por previa)
     adelantar_general_min: 60      # si a la consulta general de cuotas le falta < 60 min, la previa la hace (todas las ligas) y cuenta
                                    # como general: el 24-nov corrió una general 3 min después de la previa (28 créditos de más)
-  reintentos: 2
 
 modelo:
   familia_xg: understat             # cambiarla exige reingerir histórico y recalibrar

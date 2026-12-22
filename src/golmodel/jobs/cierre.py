@@ -19,8 +19,35 @@ from golmodel.ingesta.tipos import Calidad, Capacidad, Solicitud
 log = logging.getLogger("golmodel.cierre")
 
 
+def _capturar(conn, c: dict, cad, resolver: ResolverEquipos, ahora: datetime) -> str | None:
+    """Pide y guarda la cuota de cierre de un partido. Devuelve None si quedó guardada, o el motivo si no la hubo."""
+    ids = {k: str(v) for k, v in (("odds_api", c["odds_api_id"]), ("api_football", c["api_football_id"])) if v}
+    r = cad.obtener(Solicitud(Capacidad.CUOTAS_CIERRE, c["liga"], desde=c["inicio"].date(), hasta=c["inicio"].date(),
+                              ids_partido=ids, para_cierre=True)) if cad else None
+    filas = {}
+    if r is not None and r.calidad is not Calidad.SIN_DATOS:
+        for q in r.datos:
+            if q.id_partido_externo and q.id_partido_externo in ids.values():
+                mismo = True
+            else:
+                lid = resolver.resolver(r.proveedor, q.local, c["liga_id"])
+                vid = resolver.resolver(r.proveedor, q.visitante, c["liga_id"])
+                mismo = (lid, vid) == (c["local_id"], c["visitante_id"])
+            if mismo:
+                filas.setdefault(q.casa, []).append((q.seleccion, q.cuota))
+    if not filas:
+        return "; ".join(r.avisos) if r else "sin cadena de cierre"
+    for casa, f in filas.items():
+        repo.insertar_cuotas(conn, c["partido_id"], repo.casa_id(conn, casa), f, "cierre", r.proveedor, ahora)
+    conn.execute("UPDATE cierres_programados SET estado = 'ok', intentos = intentos + 1 WHERE partido_id = %s",
+                 (c["partido_id"],))
+    return None
+
+
 def procesar_pendientes(conn, cfg: dict, cadenas: dict, ahora: datetime) -> dict:
+    """Cada cierre va en su propio punto de guardado: si uno falla, solo se deshace ese, suma un intento y sigue el siguiente."""
     res = {"ok": 0, "fallido": 0, "reintentar": 0}
+    max_fallos = cfg["cierre"]["reintentos"]
     pend = conn.execute("""
         SELECT c.*, p.liga_id, p.inicio, p.odds_api_id, p.api_football_id, p.local_id, p.visitante_id, l.codigo AS liga
         FROM cierres_programados c JOIN partidos p ON p.id = c.partido_id JOIN ligas l ON l.id = p.liga_id
@@ -29,33 +56,20 @@ def procesar_pendientes(conn, cfg: dict, cadenas: dict, ahora: datetime) -> dict
     cad = cadenas.get(Capacidad.CUOTAS_CIERRE)
     resolver = ResolverEquipos(conn)
     for c in pend:
-        ids = {k: str(v) for k, v in (("odds_api", c["odds_api_id"]), ("api_football", c["api_football_id"])) if v}
-        r = cad.obtener(Solicitud(Capacidad.CUOTAS_CIERRE, c["liga"], desde=c["inicio"].date(), hasta=c["inicio"].date(),
-                                  ids_partido=ids, para_cierre=True)) if cad else None
-        filas = {}
-        if r is not None and r.calidad is not Calidad.SIN_DATOS:
-            for q in r.datos:
-                if q.id_partido_externo and q.id_partido_externo in ids.values():
-                    mismo = True
-                else:
-                    lid = resolver.resolver(r.proveedor, q.local, c["liga_id"])
-                    vid = resolver.resolver(r.proveedor, q.visitante, c["liga_id"])
-                    mismo = (lid, vid) == (c["local_id"], c["visitante_id"])
-                if mismo:
-                    filas.setdefault(q.casa, []).append((q.seleccion, q.cuota))
-        if filas:
-            for casa, f in filas.items():
-                repo.insertar_cuotas(conn, c["partido_id"], repo.casa_id(conn, casa), f, "cierre", r.proveedor, ahora)
-            conn.execute("UPDATE cierres_programados SET estado = 'ok', intentos = intentos + 1 WHERE partido_id = %s",
-                         (c["partido_id"],))
+        try:
+            with conn.transaction():
+                error = _capturar(conn, c, cad, resolver, ahora)
+        except Exception as e:                                                  # noqa: BLE001
+            log.exception("falló el cierre del partido %s", c["partido_id"])
+            error = f"error inesperado: {type(e).__name__}"                     # el detalle queda solo en el log
+        if error is None:
             res["ok"] += 1
-        else:
-            intentos = c["intentos"] + 1
-            estado = "fallido" if intentos > cfg["cierre"]["reintentos"] else "pendiente"
-            conn.execute("""UPDATE cierres_programados SET estado = %s, intentos = %s, ultimo_error = %s
-                            WHERE partido_id = %s""",
-                         (estado, intentos, "; ".join(r.avisos) if r else "sin cadena de cierre", c["partido_id"]))
-            res["fallido" if estado == "fallido" else "reintentar"] += 1
+            continue
+        intentos = c["intentos"] + 1
+        estado = "fallido" if intentos >= max_fallos else "pendiente"
+        conn.execute("""UPDATE cierres_programados SET estado = %s, intentos = %s, ultimo_error = %s
+                        WHERE partido_id = %s""", (estado, intentos, error, c["partido_id"]))
+        res["fallido" if estado == "fallido" else "reintentar"] += 1
     conn.commit()
     return res
 

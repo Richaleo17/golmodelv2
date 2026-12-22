@@ -553,3 +553,19 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   - Dos resultados que también faltaban: San Jose 2-1 Houston (MLS, 25-nov) y São Paulo 3-1 Remo (26-nov).
   - Premier, LaLiga, Serie A, Ligue 1 y Portugal: ningún cambio; ningún partido real se cancela.
 * **No hace:** no crea partidos que falten ni cambia probabilidades; deja el calendario real para cuotas, predicciones y parlays.
+
+### 2026-12-21 · Cierre: cada partido aislado y `cierre.reintentos`
+
+* **Motivo:** el job de cierre lee `cierre.reintentos`, pero la clave había quedado bajo `auto:`, donde nadie la leía. El primer cierre
+  sin cuota lanzaba `KeyError` y deshacía también los cierres ya capturados en la misma vuelta.
+* **Cambio 1 · configuración:** la clave pasa de `auto:` a `cierre:` y en `auto:` deja de existir.
+* **Cambio 2 · aislamiento** (`jobs/cierre.py`): cada cierre va en su propio punto de guardado. Si uno falla (proveedor, base o cualquier
+  otro error) se deshace solo ese, suma un intento y sigue el siguiente.
+* **Valor: 3.** Es el número de fallos con los que la fila pasa a `fallido` (antes la comparación era «más de 2», que también son tres
+  intentos: el comportamiento diseñado no cambia).
+  - El job corre cada minuto y el cierre se programa 5 minutos antes del inicio: los tres intentos caben antes de que empiece el partido.
+  - Tras tres errores seguidos, la cadena pausa al proveedor 15 minutos: un cuarto intento ya no lo consultaría.
+  - Después queda el respaldo de siempre: el CSV de football-data al liquidar, donde la liga lo tenga.
+* **Datos ya guardados:** no se tocan. Los `cierres_programados` que siguen `pendiente` con el partido ya iniciado (46 al 28-nov) no se
+  pueden recuperar: esos partidos quedan sin cuota de cierre propia y, si el CSV tampoco la trae, sin CLV de forma definitiva. La
+  limpieza de esas filas es una tarea aparte.

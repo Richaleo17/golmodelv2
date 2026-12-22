@@ -23,6 +23,10 @@ COL_PRED = {"1X2:1": "1X2:1", "1X2:X": "1X2:X", "1X2:2": "1X2:2", "OU:2.5:over":
 MIN_PARTIDOS_CALIBRAR = 300
 
 
+def _sin_muestra(n: int) -> dict:
+    return {"motivo": "muestra_insuficiente", "n": int(n)}
+
+
 def _rho_prior(cfg: dict) -> tuple[float, float] | None:
     rp = cfg["modelo"].get("rho_prior")
     return None if not rp else (rp["media"], rp["desviacion"])
@@ -62,6 +66,7 @@ def calibrar(df: pd.DataFrame, cfg: dict, ahora: datetime, cuotas_pre: pd.DataFr
             "alpha": {}, "calibrado": False}
     if len(fin) < MIN_PARTIDOS_CALIBRAR:
         base["motivo"] = f"solo {len(fin)} partidos en el último año (< {MIN_PARTIDOS_CALIBRAR})"
+        base["alpha_motivo"] = {g: _sin_muestra(len(fin)) for g in GRUPOS_ALPHA}
         return base
     hay_xg = df["xg_local"].notna().any()
     rg = m["rejilla_calibracion"]
@@ -83,19 +88,24 @@ def calibrar(df: pd.DataFrame, cfg: dict, ahora: datetime, cuotas_pre: pd.DataFr
     from golmodel.modelos import elo_clubes
     hp["elo"] = elo_clubes.calibrar_ensamble(df, pred, cfg)
     pred = elo_clubes.aplicar_a_pred(pred, df, hp["elo"], cfg)
-    hp["alpha"] = calibrar_alpha(pred, cuotas_pre, cfg["mercado"]["metodo_devig"])
+    hp["alpha"], hp["alpha_motivo"] = calibrar_alpha(pred, cuotas_pre, cfg["mercado"]["metodo_devig"])
     return hp
 
 
-def calibrar_alpha(pred: pd.DataFrame, cuotas_pre: pd.DataFrame, metodo: str) -> dict:
-    """α por liga y grupo minimizando el log-loss de p_adj = α·p_modelo + (1−α)·p_mercado."""
+def calibrar_alpha(pred: pd.DataFrame, cuotas_pre: pd.DataFrame, metodo: str) -> tuple[dict, dict]:
+    """(α por liga y grupo, motivo por grupo sin α). α minimiza el log-loss de p_adj = α·p_modelo + (1−α)·p_mercado.
+
+    El motivo va aparte ({grupo: {"motivo", "n"}}): `alpha` se recorre como liga → grupo → valor.
+    """
     salida: dict = {}
     if cuotas_pre.empty:
-        return salida
+        return salida, {g: _sin_muestra(0) for g in GRUPOS_ALPHA}
+    motivos: dict = {}
     piv = cuotas_pre.pivot_table(index="partido_id", columns="seleccion", values="cuota", aggfunc="last")
     rejilla = np.round(np.arange(0, 1.0001, 0.05), 2)
     for grupo, sels in GRUPOS_ALPHA.items():
         if not set(sels) <= set(piv.columns):
+            motivos[grupo] = _sin_muestra(0)
             continue
         comp = piv[list(sels)].dropna()
         pm = pd.DataFrame([devig.quitar_margen(r, metodo) for r in comp.to_numpy()], index=comp.index,
@@ -126,7 +136,9 @@ def calibrar_alpha(pred: pd.DataFrame, cuotas_pre: pd.DataFrame, metodo: str) ->
         # torneos cortos al año), mejor que un valor fijo que le daría demasiado peso al modelo.
         if len(datos) >= MIN_PARTIDOS_CALIBRAR:
             salida.setdefault("_global", {})[grupo] = calcular(datos)
-    return salida
+        else:
+            motivos[grupo] = _sin_muestra(len(datos))
+    return salida, motivos
 
 
 def alpha_para(hp: dict, cfg: dict, liga: str, grupo: str) -> tuple[float, bool]:

@@ -110,6 +110,42 @@ async def proteger(request: Request, call_next):
     return respuesta
 
 
+MAX_CUERPO_LOGIN = 64 * 1024                                                # bytes; el login solo trae una clave de hasta 200 caracteres
+
+
+class LimiteCuerpoLogin:
+    """Tope de tamaño para `/auth/login`: cuenta los bytes recibidos (no lo que diga Content-Length) y al pasarse responde 413 sin leer más.
+    Si el cuerpo cabe, la app lo recibe entero. Las demás rutas pasan intactas."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] != "/auth/login":
+            return await self.app(scope, receive, send)
+        cuerpo, pendiente = bytearray(), None
+        while pendiente is None:
+            m = await receive()
+            if m["type"] != "http.request":                                 # el cliente se desconectó: que lo resuelva la app
+                pendiente = m
+                continue
+            cuerpo += m.get("body", b"")
+            if len(cuerpo) > MAX_CUERPO_LOGIN:
+                return await JSONResponse({"detail": "La petición es demasiado grande."}, status_code=413)(scope, receive, send)
+            if not m.get("more_body", False):
+                pendiente = {"type": "http.request", "body": bytes(cuerpo), "more_body": False}
+
+        async def repetir():
+            nonlocal pendiente
+            m, pendiente = pendiente, None
+            return m if m is not None else await receive()
+
+        await self.app(scope, repetir, send)
+
+
+app.add_middleware(LimiteCuerpoLogin)                                       # se agrega después de `proteger`: corre antes que todo
+
+
 _control: usuarios.Control | None = None
 
 

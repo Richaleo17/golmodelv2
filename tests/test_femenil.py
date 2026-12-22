@@ -142,19 +142,14 @@ def test_autocargar_no_aplica_a_ligas_con_csv():
 # ------------------------------------------------------------------ integración (PostgreSQL)
 
 @pytest.fixture()
-def conn_bd():
-    import os
+def conn_bd(admin_dsn):
     import uuid
     from pathlib import Path
 
     import psycopg
     from psycopg.rows import dict_row
 
-    admin_dsn = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
-    try:
-        admin = psycopg.connect(admin_dsn, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+    admin = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_mxf_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE DATABASE {nombre}")
     raiz = Path(__file__).resolve().parents[1]
@@ -233,13 +228,14 @@ def _tsdb_mxf(dia_ev, *, falla_dia=None, otra_liga=False):
     visto, pausas = [], []
     prox = {"idEvent": "1", "strTimestamp": "2026-11-12T01:00:00", "strHomeTeam": "Club America W",
             "strAwayTeam": "Toluca W", "strStatus": "Not Started", "idLeague": "5206"}
-    lejos = {**prox, "idEvent": "2", "strTimestamp": "2026-12-30T02:00:00"}
+    lejos = {**prox, "idEvent": "2", "strTimestamp": f"{datetime.now(timezone.utc) + timedelta(days=60):%Y-%m-%dT%H:%M:%S}"}
+    borde = {**prox, "idEvent": "3", "strTimestamp": f"{datetime.now(timezone.utc) + timedelta(days=8):%Y-%m-%dT%H:%M:%S}"}
 
     def h(req):
         ruta = req.url.path.rsplit("/", 1)[-1]
         visto.append((ruta, req.url.params.get("d")))
         if ruta == "eventsnextleague.php":
-            return httpx.Response(200, json={"events": [prox, lejos]})
+            return httpx.Response(200, json={"events": [prox, lejos, borde]})
         if ruta == "eventsday.php":
             d = req.url.params["d"]
             if d == falla_dia:
@@ -271,6 +267,7 @@ def test_thesportsdb_femenil_trae_los_partidos_de_cada_dia():
     if PACHUCA["strTimestamp"][:10] in dias:
         assert "7" in ids
     assert "2" not in ids                                                  # fuera de la ventana
+    assert "3" not in ids                                                  # hoy + 8 días: el primero que ya no entra
     assert mod.IDS_LIGA["MXF"] == "5206"
 
 

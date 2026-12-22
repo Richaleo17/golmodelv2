@@ -12,6 +12,7 @@ from golmodel.modelos import crs as crs_mod
 from golmodel.modelos.matriz import Matriz
 from golmodel.modelos.mercados import PUSH
 from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, ev, ev_con_push, umbral_efectivo
+from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
 from golmodel.servicios.prediccion import vigente
 from golmodel import repositorio as repo
 
@@ -126,6 +127,13 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) 
         alertas.append("Cuotas vencidas: los picks se marcan 'Cuota no vigente' y no se generan parlays.")
     if modelo_t is None or (ahora - modelo_t) > timedelta(days=cfg["frescura"]["modelo_max_dias"]):
         alertas.append(f"Modelo con más de {cfg['frescura']['modelo_max_dias']} días sin reajuste.")
+    # El motivo vive en la versión semanal (una diaria sin calibrar no lo hereda). Sin α de 1X2 no queda ningún respaldo
+    # calibrado para los mercados sin muestra; con él se usa una fracción de ese α (ver modelo.alpha_para) y no se avisa.
+    semanal = ultima_version(conn, "semanal")
+    motivos = (semanal["hiperparametros"].get("alpha_motivo") if semanal else None) or {}
+    if "1X2" in motivos:
+        detalle = "; ".join(f"{g}: {x['n']} de {MIN_PARTIDOS_CALIBRAR} partidos" for g, x in motivos.items())
+        alertas.append(f"α sin muestra: se usa el mercado ({detalle}).")
     f = cfg["fuentes"]
     consumo = repo.consumo_actual(conn)
     limites = {"api_football": ("dia", f["api_football"]["limite_diario"]),

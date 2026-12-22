@@ -1,16 +1,13 @@
 """El diagnóstico es de solo lectura y falla cerrado."""
-import os
 import uuid
 from pathlib import Path
 
 import psycopg
-import pytest
 from fastapi.testclient import TestClient
 
 from golmodel import diag
 
 RAIZ = Path(__file__).resolve().parents[1]
-ADMIN = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
 
 
 def test_sin_token_esta_desactivado(monkeypatch):
@@ -21,14 +18,11 @@ def test_sin_token_esta_desactivado(monkeypatch):
     assert c.get("/diag/resumen", headers={"Authorization": "Bearer corto"}).status_code == 503
 
 
-def test_token_incorrecto_y_consultas_contra_postgres(monkeypatch):
-    try:
-        admin = psycopg.connect(ADMIN, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+def test_token_incorrecto_y_consultas_contra_postgres(admin_dsn, monkeypatch):
+    admin = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_dg_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE DATABASE {nombre}")
-    dsn = ADMIN.replace("/postgres?", f"/{nombre}?")
+    dsn = admin_dsn.replace("/postgres?", f"/{nombre}?")
     try:
         with psycopg.connect(dsn, autocommit=True) as c:
             c.execute((RAIZ / "db/schema.sql").read_text())

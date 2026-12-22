@@ -1,7 +1,6 @@
 """Acceso por persona: tokens con identidad, códigos, bloqueo inmediato, registro de accesos y rutas de administrador."""
 from __future__ import annotations
 
-import os
 import uuid
 from pathlib import Path
 
@@ -63,14 +62,10 @@ def test_control_cachea_y_frena_latidos():
 
 # ------------------------------------------------------------------ con base de datos
 @pytest.fixture()
-def api_bd(monkeypatch):
+def api_bd(admin_dsn, monkeypatch):
     import psycopg
     from psycopg.rows import dict_row
-    admin_dsn = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
-    try:
-        adm = psycopg.connect(admin_dsn, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+    adm = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_usr_{uuid.uuid4().hex[:8]}"
     adm.execute(f"CREATE DATABASE {nombre}")
     dsn = admin_dsn.replace("/postgres?", f"/{nombre}?")
