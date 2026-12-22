@@ -36,16 +36,23 @@ Un cierre que falla o no encuentra cuota se reintenta en la vuelta siguiente, si
 
 ## Los candados
 Son candados consultivos de PostgreSQL. **Hay uno por tipo de trabajo**, con número fijo. Uno nuevo se anota aquí.
+`db.py::bloqueo` toma el que se le pida (sin clave, el del fútbol) y avisa `Ocupado` si ya lo tiene otra sesión, del mismo
+contenedor o de otro. Dura lo que la sesión: si el proceso muere, la base lo suelta.
 
-| Número | Trabajo | Estado |
-|---|---|---|
-| 727100 | Pipeline de fútbol, todos sus tipos (`db.py::bloqueo`) | en uso |
-| 727101 | Migraciones (`migraciones.py::aplicar`) | en uso |
-| 727110 | NFL | (objetivo) |
-| 727111 | NBA | (objetivo) |
-| 727112 | Tenis, incluido su calendario | (objetivo) |
-| 727113 | Registro de parlays | (objetivo) |
-| 727120 | Cuotas de cierre | (objetivo) |
+| Número | Trabajo | Tipos en `ejecuciones` | Estado |
+|---|---|---|---|
+| 727100 | Pipeline de fútbol (`db.py::bloqueo`) | `actualizar_todo`, `solo_cuotas`, `solo_alineaciones`, `recalcular`, `previa_partido` | en uso |
+| 727101 | Migraciones (`migraciones.py::aplicar`) | — | en uso |
+| 727110 | NFL | `nfl` | (objetivo) |
+| 727111 | NBA | `nba` | (objetivo) |
+| 727112 | Tenis, incluido su calendario | `tenis`, `tenis_calendario` | (objetivo) |
+| 727113 | Registro de parlays | `parlays_registro` | (objetivo) |
+| 727120 | Cuotas de cierre | — | (objetivo) |
+
+La base ya acepta todos esos tipos (`db/migraciones/026_ejecuciones_trabajos.sql`), aunque los del (objetivo) todavía no
+dejan fila. El índice `ux_una_ejecucion_manual` admite un solo botón en curso **por grupo**, y cada grupo es un candado: el de
+la NFL no bloquea el del fútbol. `snapshot_cierre` y `backtest` se aceptan desde `db/schema.sql`, cuentan como fútbol en ese
+índice y hoy nadie los usa. Un tipo nuevo se agrega con una migración al `CHECK` y, si comparte candado, también al índice.
 
 ## Las reglas
 

@@ -1,4 +1,4 @@
-"""Conexión a PostgreSQL y bloqueo de actualizaciones."""
+"""Conexión a PostgreSQL y candados de los trabajos de fondo."""
 from __future__ import annotations
 
 import contextlib
@@ -8,7 +8,7 @@ from collections.abc import Iterator
 import psycopg
 from psycopg.rows import dict_row
 
-CLAVE_BLOQUEO = 727_100   # advisory lock: una sola actualización a la vez
+CLAVE_BLOQUEO = 727_100   # advisory lock del fútbol. Cada trabajo tiene el suyo: docs/arquitectura/04_procesos.md
 
 
 class Ocupado(Exception):
@@ -30,16 +30,17 @@ def conectar(dsn: str | None = None, *, autocommit: bool = False) -> psycopg.Con
 
 
 @contextlib.contextmanager
-def bloqueo(dsn: str | None = None) -> Iterator[psycopg.Connection]:
-    """Conexión dedicada que mantiene el advisory lock durante toda la ejecución."""
+def bloqueo(dsn: str | None = None, clave: int = CLAVE_BLOQUEO) -> Iterator[psycopg.Connection]:
+    """Conexión dedicada que mantiene el advisory lock `clave` durante toda la ejecución; `Ocupado` si ya lo tiene otra sesión, de este proceso
+    o de otro. Es de la sesión: si el proceso muere, la base lo suelta."""
     conn = conectar(dsn, autocommit=True)
     try:
-        ok = conn.execute("SELECT pg_try_advisory_lock(%s) AS ok", (CLAVE_BLOQUEO,)).fetchone()["ok"]
+        ok = conn.execute("SELECT pg_try_advisory_lock(%s) AS ok", (clave,)).fetchone()["ok"]
         if not ok:
             raise Ocupado("Ya hay una actualización en curso")
         try:
             yield conn
         finally:
-            conn.execute("SELECT pg_advisory_unlock(%s)", (CLAVE_BLOQUEO,))
+            conn.execute("SELECT pg_advisory_unlock(%s)", (clave,))
     finally:
         conn.close()
