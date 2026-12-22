@@ -160,7 +160,7 @@ docker compose run --rm api python scripts/cargar_historico.py --temporadas 5 --
 - **Histórico:** football-data.co.uk no la publica. La primera vez que corre **Actualizar datos**, si la liga tiene menos de 100 partidos jugados, se carga por temporada desde **API-Football** (1 request por temporada: Apertura N + Clausura N+1; respaldo TheSportsDB). Se intenta como máximo una vez al día. A mano: `python scripts/cargar_historico.py --temporadas 5 --ligas MXF`. El resumen queda en la etapa «Resultados y xG» (`historico_api`) y en `/diag/etapas`.
 - **Nombres:** todo equipo de esta liga se guarda con el sufijo «Femenil» («Monterrey Femenil»), venga como venga de cada fuente («Monterrey W», «CF Monterrey Women» o «Monterrey» a secas). Así nunca se une al club varonil. Tabla explícita en `config/alias_equipos.yaml → MXF`.
 - **Cuotas:** la clave de The Odds API se busca sola en `GET /v4/sports` (gratis). Si la liga no aparece ahí, se usa API-Football; si tampoco hay cuotas, se capturan a mano (Draftea).
-- **Sin xG** (solo goles). Objetivo del CRS: liguilla de 8.
+- **Sin xG** (solo goles). El CRS no mide la motivación: desde el Apertura 2026 la fase regular se juega en dos grupos, sin tabla general.
 - *Pendiente de verificar con tu llave:* que el id 673 de API-Football sea la Femenil y que el plan gratuito dé acceso a sus temporadas.
 
 ## 12. Diario y Qué meter

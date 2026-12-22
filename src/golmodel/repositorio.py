@@ -86,30 +86,54 @@ def buscar_partido(conn, liga_id: int, local_id: int, visitante_id: int, inicio:
           inicio)).fetchone()
 
 
+def fijar_fase(conn, partido_id: int, fase: str) -> None:
+    conn.execute("UPDATE partidos SET fase = %s WHERE id = %s", (fase, partido_id))
+
+
+def _fase(conn, liga: dict, ext: PartidoExterno, local_id: int, visitante_id: int, jornadas: int | None) -> str | None:
+    """La fase que dice la fuente. Si no la dice, en los torneos cortos (Apertura y Clausura: un partido contra cada rival) es de Liguilla
+    el partido entre dos equipos que ya jugaron sus `jornadas`. None = no se sabe: el partido se queda como está."""
+    if ext.fase or not jornadas or liga["temporadas_por_anio"] != 2:
+        return ext.fase
+    completos = conn.execute("""
+        SELECT count(*) AS n FROM unnest(%s::int[]) AS eq(id) WHERE %s <= (
+            SELECT count(DISTINCT CASE WHEN p.local_id = eq.id THEN p.visitante_id ELSE p.local_id END) FROM partidos p
+            WHERE p.liga_id = %s AND p.temporada = %s AND eq.id IN (p.local_id, p.visitante_id) AND p.fase = 'regular'
+              AND p.goles_local IS NOT NULL AND p.inicio < %s)
+    """, ([local_id, visitante_id], jornadas, liga["id"], temporada_de(liga, ext.inicio), ext.inicio)).fetchone()["n"]
+    return "liguilla" if completos == 2 else None
+
+
 _COL_ID = {"api_football": "api_football_id", "odds_api": "odds_api_id", "understat": "understat_id"}
 
 
 def upsert_partido(conn, liga: dict, ext: PartidoExterno, local_id: int, visitante_id: int, *,
-                   equivalente: bool = True) -> tuple[int, str]:
+                   equivalente: bool = True, jornadas: int | None = None) -> tuple[int, str]:
     """Inserta o actualiza. Nunca sobrescribe un resultado distinto: registra conflicto.
 
     equivalente=False (p. ej. TheSportsDB): el resultado queda sin confirmar hasta que otra
     fuente coincida.
+
+    La fase se decide mientras el partido no tiene resultado; uno terminado conserva la suya.
+    jornadas: partidos por equipo en la fase regular de la liga (`crs.jornadas`).
     """
     fin = ext.estado == "finalizado" and ext.goles_local is not None
     p = buscar_partido(conn, liga["id"], local_id, visitante_id, ext.inicio)
+    fase = _fase(conn, liga, ext, local_id, visitante_id, jornadas) if p is None or p["goles_local"] is None else None
     if p is None:
         pid = conn.execute("""
             INSERT INTO partidos (liga_id, temporada, inicio, local_id, visitante_id, estado,
-                                  goles_local, goles_visitante, resultado_fuente, resultado_confirmado)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id
+                                  goles_local, goles_visitante, resultado_fuente, resultado_confirmado, fase)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id
         """, (liga["id"], temporada_de(liga, ext.inicio), ext.inicio, local_id, visitante_id,
               ext.estado if (fin or ext.estado != "finalizado") else "programado",
               ext.goles_local if fin else None, ext.goles_visitante if fin else None,
-              ext.fuente if fin else None, fin and equivalente)).fetchone()["id"]
+              ext.fuente if fin else None, fin and equivalente, fase or "regular")).fetchone()["id"]
         accion = "nuevo"
     else:
         pid, accion = p["id"], "sin_cambios"
+        if fase and fase != p["fase"]:
+            fijar_fase(conn, pid, fase)
         if fin:
             if p["goles_local"] is None:
                 conn.execute("""UPDATE partidos SET estado='finalizado', goles_local=%s, goles_visitante=%s,
@@ -171,7 +195,7 @@ def historial(conn, hasta: datetime | None = None) -> pd.DataFrame:
     filas = conn.execute(("""
         SELECT p.id AS partido_id, p.inicio, l.codigo AS liga, p.temporada, p.local_id::text AS local,
                p.visitante_id::text AS visitante, p.goles_local, p.goles_visitante,
-               p.xg_local::float8 AS xg_local, p.xg_visitante::float8 AS xg_visitante, p.estado
+               p.xg_local::float8 AS xg_local, p.xg_visitante::float8 AS xg_visitante, p.estado, p.fase
         FROM partidos p JOIN ligas l ON l.id = p.liga_id
         WHERE l.activa AND NOT l.solo_mercado AND p.estado NOT IN ('cancelado','abandonado') AND (%(h)s::timestamptz IS NULL OR p.inicio < %(h)s)
         ORDER BY p.inicio""" if sin_est else """
@@ -179,7 +203,7 @@ def historial(conn, hasta: datetime | None = None) -> pd.DataFrame:
                p.visitante_id::text AS visitante, p.goles_local, p.goles_visitante,
                COALESCE(p.xg_local::float8, %(a)s * e.tiros_arco_local + %(b)s * greatest(e.tiros_local - e.tiros_arco_local, 0))::float8 AS xg_local,
                COALESCE(p.xg_visitante::float8, %(a)s * e.tiros_arco_visitante
-                        + %(b)s * greatest(e.tiros_visitante - e.tiros_arco_visitante, 0))::float8 AS xg_visitante, p.estado
+                        + %(b)s * greatest(e.tiros_visitante - e.tiros_arco_visitante, 0))::float8 AS xg_visitante, p.estado, p.fase
         FROM partidos p JOIN ligas l ON l.id = p.liga_id
         LEFT JOIN estadisticas_partido e ON e.partido_id = p.id
         WHERE l.activa AND NOT l.solo_mercado AND p.estado NOT IN ('cancelado','abandonado') AND (%(h)s::timestamptz IS NULL OR p.inicio < %(h)s)
@@ -188,7 +212,7 @@ def historial(conn, hasta: datetime | None = None) -> pd.DataFrame:
     df = pd.DataFrame(filas)
     if df.empty:
         return pd.DataFrame(columns=["partido_id", "inicio", "liga", "temporada", "local", "visitante",
-                                     "goles_local", "goles_visitante", "xg_local", "xg_visitante", "estado"])
+                                     "goles_local", "goles_visitante", "xg_local", "xg_visitante", "estado", "fase"])
     df["inicio"] = pd.to_datetime(df["inicio"], utc=True)
     for c in ("goles_local", "goles_visitante"):
         df[c] = pd.to_numeric(df[c], errors="coerce")

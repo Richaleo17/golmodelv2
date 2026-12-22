@@ -56,6 +56,7 @@ class PartidoExterno:
     goles_local: int | None = None
     goles_visitante: int | None = None
     id_externo: str | None = None
+    fase: str | None = None                    # valor de partidos.fase (ver `fase_de`); None = la fuente no lo dice
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,20 @@ class CalendarioExterno:
     competicion: str
     id_competicion_externa: str | None
     es_local: bool
+
+
+# ---------------------------------------------------------------- fase del partido
+_ELIMINATORIA = re.compile(r"play ?(off|in)|final|\bplace vs\b|\bseed game\b|\bround of \d+|\bmls cup\b")
+_REGULAR = re.compile(r"(regular|sprint) season|league phase|(torneo )?(apertura|clausura)( \d+)?$|\d{4} ")
+
+
+def fase_de(texto: str | None) -> str | None:
+    """`partidos.fase` según lo que escribe la fuente: «apertura---quarterfinals» (ESPN), «Apertura - 5» (API-Football)…
+    None si no se reconoce: no se adivina."""
+    t = " ".join(re.sub(r"[-_]+", " ", (texto or "").lower()).split())
+    if _ELIMINATORIA.search(t):
+        return "liguilla" if t.startswith(("apertura", "clausura")) else "playoff"
+    return "regular" if _REGULAR.match(t) else None
 
 
 # ---------------------------------------------------------------- ligas femeniles

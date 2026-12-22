@@ -89,6 +89,16 @@ def test_api_football_fixtures_usa_marcador_a_90_en_prorroga():
     assert p.inicio == datetime(2026, 11, 9, 2, tzinfo=timezone.utc)
 
 
+@pytest.mark.parametrize("ronda,fase", [
+    ("Regular Season - 12", "regular"), ("Apertura - 5", "regular"), ("Clausura - 17", "regular"),
+    ("Apertura - Quarter-finals", "liguilla"), ("Clausura - Final", "liguilla"), ("Relegation Play-offs", "playoff"),
+    ("Ronda desconocida", None), (None, None)])
+def test_api_football_fase_del_partido(ronda, fase):
+    item = {"fixture": {"id": 1, "date": "2026-11-09T02:00:00+00:00", "status": {"short": "NS"}}, "league": {"season": 2026, "round": ronda},
+            "teams": {"home": {"name": "Cruz Azul"}, "away": {"name": "América"}}, "goals": {"home": None, "away": None}}
+    assert [p.fase for p in af.parse_fixtures({"errors": [], "response": [item]}, "MX1")] == [fase]
+
+
 def test_api_football_cuotas():
     cuerpo = {"errors": [], "response": [{"fixture": {"id": 7}, "bookmakers": [{"name": "Pinnacle", "bets": [
         {"name": "Match Winner", "values": [{"value": "Home", "odd": "2.10"}, {"value": "Draw", "odd": "3.40"},

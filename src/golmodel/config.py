@@ -36,6 +36,8 @@ def cargar(ruta: Path | str = RUTA_DEFECTO) -> dict[str, Any]:
         raise ValueError("crs.pesos: deben ser los 5 parámetros y sumar 100")
     if c["ajuste_favorito"]["modo"] not in ("sombra", "activo"):
         raise ValueError("crs.ajuste_favorito.modo debe ser 'sombra' o 'activo'")
+    if any(j is not None and (type(j) is not int or j <= 0) for j in c["jornadas"].values()):
+        raise ValueError("crs.jornadas: cada liga lleva un entero mayor que 0, o null si no hay dato")
     n = cfg["acceso"]["proxies_confiables"]
     if n is not None and (type(n) is not int or not 0 <= n <= 10):
         raise ValueError("acceso.proxies_confiables debe ser un entero de 0 a 10, o null si aún no se mide")

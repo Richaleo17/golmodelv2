@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 from scipy.optimize import minimize_scalar
 
+from golmodel.backtest.sintetico import calendario
 from golmodel.config import cargar
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos.matriz import matriz_marcadores
@@ -145,6 +146,134 @@ def test_tabla_temporada_sin_partidos():
         t = crs_mod.tabla(hist, "EPL", "S2", T)
         assert t.empty and list(t.columns) == ["equipo", "pj", "pts", "dg", "gf", "restantes", "pos"]
         assert crs_mod.estado_motivacion(t, "A", CFG["crs"]["objetivos"]["EPL"], 3)[0] == "normal"
+
+
+# ---- motivación con las jornadas reales de cada liga
+
+# (liga, equipos, partidos por equipo en la última temporada cerrada): tablas públicas de ESPN, consultadas el 21-12-2026
+CON_JORNADAS = [("EPL", 20, 38), ("LL", 20, 38), ("SA", 20, 38), ("BR1", 20, 38), ("L1", 18, 34), ("POR", 18, 34), ("BUN", 18, 34),
+                ("ERE", 18, 34), ("MX1", 18, 17)]
+
+
+def _torneo(liga, n, jugadas, temporada="S", fin=T, fase="regular"):
+    """`jugadas` jornadas de todos contra todos, una por semana hasta `fin`. Gana siempre el de número más bajo: la tabla más abierta."""
+    filas = []
+    for k, ronda in enumerate(calendario([f"{i:02d}" for i in range(n)])[:jugadas]):
+        for a, b in ronda:
+            filas.append({"inicio": pd.Timestamp(fin - timedelta(days=7 * (jugadas - k))), "liga": liga, "temporada": temporada,
+                          "local": a, "visitante": b, "goles_local": int(a < b), "goles_visitante": int(b < a), "fase": fase})
+    return pd.DataFrame(filas)
+
+
+def _estados(h, liga, jornadas):
+    t = crs_mod.tabla(h, liga, "S", T, jornadas=jornadas)
+    return {e: crs_mod.estado_motivacion(t, e, CFG["crs"]["objetivos"][liga], 3) for e in t.equipo}
+
+
+@pytest.mark.parametrize("liga,n,jornadas", CON_JORNADAS)
+def test_motivacion_no_decide_a_media_temporada(liga, n, jornadas):
+    for jugadas in (1, jornadas // 3, jornadas // 2):
+        t = crs_mod.tabla(_torneo(liga, n, jugadas), liga, "S", T, jornadas=jornadas)
+        assert set(t.pj) == {jugadas} and set(t.restantes) == {jornadas - jugadas}
+        assert not [e for e, (estado, _) in _estados(_torneo(liga, n, jugadas), liga, jornadas).items() if estado == "sin_objetivos"]
+
+
+@pytest.mark.parametrize("liga,n,jornadas", CON_JORNADAS)
+def test_motivacion_si_decide_al_final(liga, n, jornadas):
+    textos = [txt for estado, txt in _estados(_torneo(liga, n, jornadas - 1), liga, jornadas).values() if estado == "sin_objetivos"]
+    assert textos and all("con 1 jornadas restantes" in x for x in textos)
+
+
+@pytest.mark.parametrize("jugados", [1, 2, 3])
+def test_motivacion_al_abrir_la_primera_jornada(jugados):
+    """Con 2 a 6 equipos en la tabla aún no existe la posición de corte (6.ª y 10.ª en Liga MX): no hay nada decidido."""
+    estados = _estados(_torneo("MX1", 18, 1).head(jugados), "MX1", 17)
+    assert len(estados) == 2 * jugados and {e for e, _ in estados.values()} == {"normal"}
+
+
+def test_partidos_aplazados_cuentan_como_jornadas_restantes():
+    h = _torneo("EPL", 20, 36)
+    aplazado = h.index[(h.local == "09") | (h.visitante == "09")][4]
+    rival = (set(h.loc[aplazado, ["local", "visitante"]]) - {"09"}).pop()
+    h.loc[aplazado, ["goles_local", "goles_visitante"]] = np.nan
+    t = crs_mod.tabla(h, "EPL", "S", T, jornadas=38).set_index("equipo")
+    assert t.loc["09", "pj"] == t.loc[rival, "pj"] == 35 and t.loc["09", "restantes"] == t.loc[rival, "restantes"] == 3
+    assert set(t.drop(index=["09", rival]).restantes) == {2}
+    t = t.reset_index()
+
+    def decididos(tab):
+        return {(e, b) for e in tab.equipo for b in range(1, 20)
+                if crs_mod.estado_motivacion(tab, e, [{"tipo": "titulo", "ultima_posicion": b}], 3)[0] == "sin_objetivos"}
+    assert decididos(t) < decididos(t.assign(restantes=2))          # con un partido pendiente hay menos cosas decididas
+
+
+def test_liguilla_no_entra_a_la_tabla_general():
+    h = _torneo("MX1", 18, 17, fin=T - timedelta(days=14))
+    fase_regular = crs_mod.tabla(h, "MX1", "S", T, jornadas=17)
+    ida = pd.DataFrame([{"inicio": pd.Timestamp(T - timedelta(days=3)), "liga": "MX1", "temporada": "S", "local": "07", "visitante": "00",
+                         "goles_local": 4, "goles_visitante": 0, "fase": "liguilla"}])
+    con_liguilla = crs_mod.tabla(pd.concat([h, ida]), "MX1", "S", T, jornadas=17)
+    pd.testing.assert_frame_equal(con_liguilla, fase_regular)
+    assert set(con_liguilla.pj) == {17} and set(con_liguilla.restantes) == {0}
+    sin_jornadas = crs_mod.tabla(pd.concat([h, ida]), "MX1", "S", T)
+    assert set(sin_jornadas.pj) == {17}
+
+
+def test_apertura_y_clausura_son_dos_tablas():
+    h = pd.concat([_torneo("MX1", 18, 17, "2026-Apertura", fin=T - timedelta(days=90)), _torneo("MX1", 18, 3, "2027-Clausura")])
+    t = crs_mod.tabla(h, "MX1", "2027-Clausura", T, jornadas=17)
+    assert set(t.pj) == {3} and set(t.restantes) == {14}
+
+
+def _motivacion(liga, h, jornadas, local="FAV", visitante="RIV", fase="regular"):
+    tab, motivo = crs_mod.tabla_motivacion(h, liga, "S", T, jornadas, local, visitante, fase)
+    e = _entrada(tabla=tab, motivo_sin_tabla=motivo, fronteras=CFG["crs"]["objetivos"]["EPL"], local=local, visitante=visitante)
+    return crs_mod.calcular(e, CFG).componentes["motivacion"]
+
+
+def test_liga_sin_jornadas_deja_el_componente_no_disponible():
+    h = _torneo("EPL", 20, 12)
+    assert _motivacion("EPL", h, 38, "09", "17").disponible
+    c = _motivacion("EPL", h, None, "09", "17")
+    assert not c.disponible and not c.activado and c.puntos == 0 and "jornadas" in c.detalle
+
+
+def test_motivacion_no_aplica_en_eliminatorias():
+    h = _torneo("MX1", 18, 17)
+    assert not _motivacion("MX1", _torneo("MX1", 18, 16), 17, "00", "07", fase="liguilla").disponible
+    assert _motivacion("MX1", _torneo("MX1", 18, 16), 17, "00", "07").disponible                   # última jornada: sí se mide
+    assert not _motivacion("MX1", h, 17, "00", "07").disponible                                    # los dos ya completaron sus 17
+
+
+def test_mas_partidos_que_jornadas_deja_el_componente_no_disponible():
+    """Una eliminatoria guardada como 'regular', un partido repetido o un número de jornadas que ya no es el de la liga."""
+    h = _torneo("EPL", 20, 35)
+    assert not _motivacion("EPL", h, 34, "09", "17").disponible
+    assert _motivacion("EPL", h, 38, "09", "17").disponible
+    # basta con que a un tercero le sobren partidos: la tabla con la que se mide ya no es la de la fase regular
+    otros = pd.concat([_torneo("EPL", 20, 30)] + [_torneo("EPL", 2, 2)] * 5)
+    assert dict(zip((t := crs_mod.tabla(otros, "EPL", "S", T, jornadas=38)).equipo, t.pj))["09"] == 30 and t.pj.max() == 40
+    assert not _motivacion("EPL", otros, 38, "09", "17").disponible
+
+
+def test_jornadas_de_cada_liga():
+    """Toda liga declara su número o null; el número es el de los partidos jugados en la temporada cerrada y el de su formato."""
+    jornadas = CFG["crs"]["jornadas"]
+    assert set(CFG["ligas_activas"]) <= set(jornadas) and set(CFG["crs"]["objetivos"]) == set(jornadas)
+    assert {k: v for k, v in jornadas.items() if v is not None} == {liga: j for liga, _, j in CON_JORNADAS}
+    for liga, n, j in CON_JORNADAS:
+        assert j == (n - 1) * (1 if liga == "MX1" else 2)
+
+
+@pytest.mark.parametrize("valor", [0, -1, 38.0, "38", True])
+def test_jornadas_invalidas_no_cargan(tmp_path, valor):
+    import yaml
+    cfg = cargar()
+    cfg["crs"]["jornadas"]["EPL"] = valor
+    ruta = tmp_path / "config.yaml"
+    ruta.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+    with pytest.raises(ValueError, match="crs.jornadas"):
+        cargar(ruta)
 
 
 def test_matriz_ajustada_y_sugerencia_handicap():

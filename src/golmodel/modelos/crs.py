@@ -86,9 +86,12 @@ def ultimos_partidos(hist: pd.DataFrame, equipo: str, antes_de: datetime, n: int
 
 
 def tabla(hist: pd.DataFrame, liga: str, temporada: str, antes_de: datetime,
-          calendario_temporada: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Clasificación al momento `antes_de`. `restantes` cuenta partidos de liga pendientes."""
+          calendario_temporada: pd.DataFrame | None = None, jornadas: int | None = None) -> pd.DataFrame:
+    """Clasificación de la fase regular al momento `antes_de`. `restantes` = `jornadas` − jugados, que incluye los aplazados;
+    sin `jornadas`, los partidos pendientes que traiga el calendario recibido."""
     t = hist[(hist["liga"] == liga) & (hist["temporada"] == temporada)]
+    if "fase" in t:
+        t = t[t["fase"] == "regular"]
     jug = t[(t["inicio"] < pd.Timestamp(antes_de)) & t["goles_local"].notna()]
     filas = {}
     for r in jug.itertuples(index=False):
@@ -105,10 +108,24 @@ def tabla(hist: pd.DataFrame, liga: str, temporada: str, antes_de: datetime,
     if not filas:                                        # primera jornada: la temporada aún no tiene partidos en el historial
         return pd.DataFrame(columns=["equipo", "pj", "pts", "dg", "gf", "restantes", "pos"])
     df = pd.DataFrame(filas.values())
-    df["restantes"] = df["equipo"].map(total).fillna(0).astype(int) - df["pj"]
+    df["restantes"] = (jornadas - df["pj"]).clip(lower=0) if jornadas else df["equipo"].map(total).fillna(0).astype(int) - df["pj"]
     df = df.sort_values(["pts", "dg", "gf"], ascending=False).reset_index(drop=True)
     df["pos"] = np.arange(1, len(df) + 1)
     return df
+
+
+def tabla_motivacion(hist: pd.DataFrame, liga: str, temporada: str, inicio: datetime, jornadas: int | None, local: str, visitante: str,
+                     fase: str = "regular") -> tuple[pd.DataFrame | None, str]:
+    """(tabla para medir la motivación, "") o (None, por qué no se puede medir)."""
+    if not jornadas:
+        return None, "liga sin número de jornadas"
+    if fase != "regular":
+        return None, "eliminatoria: la tabla general ya no cuenta"
+    t = tabla(hist, liga, temporada, inicio, jornadas=jornadas)
+    pj = dict(zip(t["equipo"], t["pj"]))
+    if max(pj.values(), default=0) > jornadas or max(pj.get(local, 0), pj.get(visitante, 0)) >= jornadas:
+        return None, f"las {jornadas} jornadas ya se jugaron o la tabla no corresponde a la fase regular"
+    return t, ""
 
 
 def estado_motivacion(tab: pd.DataFrame, equipo: str, fronteras: list[dict], puntos_lucha: int) -> tuple[str, str]:
@@ -126,11 +143,10 @@ def estado_motivacion(tab: pd.DataFrame, equipo: str, fronteras: list[dict], pun
     pos, pts = int(fila["pos"]), int(fila["pts"])
     r_max = int(tab["restantes"].max())
     pts_en = dict(zip(tab["pos"], tab["pts"]))
-    decidido, lucha = True, []
-    for f in fronteras:
+    evaluables = [f for f in fronteras if int(f["ultima_posicion"]) + 1 in pts_en]     # al abrir el torneo la tabla está incompleta
+    decidido, lucha = bool(evaluables), []
+    for f in evaluables:
         b = int(f["ultima_posicion"])
-        if b + 1 not in pts_en:
-            continue
         brecha = pts - pts_en[b + 1] if pos <= b else pts_en[b] - pts
         if brecha <= 3 * r_max:
             decidido = False
@@ -189,8 +205,9 @@ class EntradaCRS:
     historial: pd.DataFrame | None = None          # partidos de liga (con xG si hay)
     calendario: pd.DataFrame | None = None         # todas las competiciones: equipo, inicio, competicion, es_local, es_liga
     calendario_completo: bool = False              # True solo si incluye copas/internacional
-    tabla: pd.DataFrame | None = None
+    tabla: pd.DataFrame | None = None              # None = la motivación no se mide (ver `tabla_motivacion`)
     fronteras: list[dict] | None = None
+    motivo_sin_tabla: str = ""
 
 
 def calcular(e: EntradaCRS, cfg: dict) -> ResultadoCRS:
@@ -257,7 +274,8 @@ def calcular(e: EntradaCRS, cfg: dict) -> ResultadoCRS:
                                         f"{est_fav} vs {est_riv}", "sin_objetivos vs en_lucha",
                                         f"favorito: {txt_fav or '-'}; rival: {txt_riv or '-'}")
     else:
-        comp["motivacion"] = Componente(False, False, 0, pesos["motivacion"], None, None, "sin tabla/objetivos")
+        comp["motivacion"] = Componente(False, False, 0, pesos["motivacion"], None, None,
+                                        e.motivo_sin_tabla or "sin tabla/objetivos")
 
     # 5. Fragilidad defensiva: xG concedido reciente alto
     uf2 = u["fragilidad_defensiva"]

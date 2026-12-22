@@ -24,6 +24,7 @@ from golmodel.ingesta.tipos import (
     CuotaExterna,
     PartidoExterno,
     Solicitud,
+    fase_de,
 )
 
 BASE_URL = "https://v3.football.api-sports.io"
@@ -113,7 +114,7 @@ def parse_fixtures(cuerpo: dict, liga: str) -> list[PartidoExterno]:
             fuente="api_football", liga=liga, inicio=_parse_iso(fx["date"]),
             local=equipos["home"]["name"], visitante=equipos["away"]["name"],
             estado=estado, temporada=str(item.get("league", {}).get("season", "")) or None,
-            goles_local=gl, goles_visitante=gv, id_externo=str(fx["id"]),
+            goles_local=gl, goles_visitante=gv, id_externo=str(fx["id"]), fase=fase_de(item.get("league", {}).get("round")),
         ))
     return salida
 

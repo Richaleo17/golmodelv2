@@ -277,13 +277,14 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
     # --- CRS antes de las cuotas justas finales
     cal, cal_ok = _calendario_crs(conn, [partido["local_id"], partido["visitante_id"]], partido["inicio"])
     h_liga = hist[hist["liga"] == partido["liga"]]
+    tab, sin_tabla = crs_mod.tabla_motivacion(h_liga, partido["liga"], partido["temporada"], partido["inicio"],
+                                              cfg["crs"]["jornadas"].get(partido["liga"]), kl, kv, partido["fase"])
     entrada = crs_mod.EntradaCRS(
         inicio=partido["inicio"], local=kl, visitante=kv,
         p_modelo_local=probabilidad(m, "1X2:1"), p_modelo_visitante=probabilidad(m, "1X2:2"),
         p_mercado_local=p_mk.get("1X2:1"), p_mercado_visitante=p_mk.get("1X2:2"),
         historial=h_liga, calendario=cal, calendario_completo=cal_ok,
-        tabla=crs_mod.tabla(h_liga, partido["liga"], partido["temporada"], partido["inicio"]),
-        fronteras=cfg["crs"]["objetivos"].get(partido["liga"], []))
+        tabla=tab, motivo_sin_tabla=sin_tabla, fronteras=cfg["crs"]["objetivos"].get(partido["liga"], []))
     res = crs_mod.calcular(entrada, cfg)
     m_crs = crs_mod.matriz_ajustada(m, res, cfg, gmax) if res.veto else None
     modo = cfg["crs"]["ajuste_favorito"]["modo"]

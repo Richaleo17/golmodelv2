@@ -213,7 +213,8 @@ class Pipeline:
                     if lid is None or vid is None:
                         res["sin_resolver"] += 1
                         continue
-                    _, accion = repo.upsert_partido(st.conn, liga, ext, lid, vid, equivalente=eq)
+                    _, accion = repo.upsert_partido(st.conn, liga, ext, lid, vid, equivalente=eq,
+                                                    jornadas=self.cfg["crs"]["jornadas"].get(codigo))
                     res["partidos"][accion] += 1
                 if cap is Capacidad.FIXTURES and r.calidad is Calidad.OPTIMA:
                     break           # el principal ya trae resultados; RESULTADOS solo si hubo respaldo

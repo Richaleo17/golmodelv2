@@ -598,3 +598,30 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Dónde vive:** `motor/valor.py` (`umbral_efectivo`, `p_suficiente`, `clasificar`, `cuota_minima`). El fútbol no calcula la cuota mínima
   en ningún otro lado.
 * **Datos ya guardados:** no se tocan. Las predicciones anteriores conservan su `alpha_calibrado` hasta el siguiente recálculo.
+
+### 2026-12-21 (d) · Motivación del CRS: jornadas de cada liga y solo fase regular
+
+* **Motivo:** un equipo queda «sin objetivos» solo si, con los puntos que faltan por jugar, ya no puede cruzar ninguna frontera de su tabla.
+* **Jornadas restantes:** `crs.jornadas` − partidos jugados por cada equipo. Un aplazado sigue contando como pendiente. La cuenta usa el mayor
+  número de restantes de la tabla: ante la duda, nada está decidido. Apertura y Clausura son dos torneos y dos tablas.
+* **Cuándo no se mide** (componente «no disponible»: sale de la suma y también del máximo con que se normaliza el CRS): la liga no tiene número en `crs.jornadas`; el partido es de
+  eliminatoria; alguno de los dos ya completó sus jornadas; o algún equipo aparece con más partidos que jornadas. Lo dice su `detalle`.
+* **De dónde sale cada número:** partidos por equipo de la temporada cerrada en las tablas públicas de ESPN, consultadas el 21-12-2026.
+
+| Liga | Equipos | Jornadas | Nota |
+|---|---|---|---|
+| EPL, LL, SA | 20 | 38 | temporada 2025-26 |
+| BR1 | 20 | 38 | temporada 2026, por año calendario |
+| L1, POR, BUN | 18 | 34 | temporada 2025-26 (en L1 un partido no se jugó); la promoción de descenso no cuenta |
+| ERE | 18 | 34 | temporada 2025-26; la eliminatoria por la Conference League no cuenta |
+| MX1 | 18 | 17 | Clausura y Apertura 2026, y el calendario del Clausura 2027 publicado en la prensa; la Liguilla no cuenta |
+| MXF | 18 | sin dato | [desde el Apertura 2026](https://www.tudn.com/futbol-femenino/liga-mx-femenil/liga-mx-femenil-revela-su-nuevo-formato-de-competencia-para-el-apertura-2026) son 14 partidos en dos grupos de 9, sin tabla general: la 8.ª posición ya no es una frontera |
+| MLS | 30 | sin dato | 34 en 2026, pero 2027 trae un torneo corto; se clasifica por conferencia |
+| BEL | 18 | sin dato | fuera del sistema; formato en cambio |
+
+* **Fase de cada partido (`partidos.fase`):** la pone la ingesta mientras el partido no tiene resultado. Manda lo que diga la fuente (ESPN y
+  API-Football). Si no la dice, en Liga MX es Liguilla el partido entre dos equipos que ya jugaron sus 17. La tabla cuenta solo `regular`; el
+  modelo de goles sigue usando todos los partidos.
+* **Datos ya guardados:** no se tocan. Los partidos terminados conservan su fase y las predicciones su CRS. La tabla es por torneo, así que los
+  torneos cerrados no entran a ninguna predicción nueva. Si en el torneo en curso quedó una eliminatoria guardada como `regular`, sus equipos
+  pasan de las jornadas de la liga y la motivación no se mide. Las predicciones nuevas llevan `crs_version = crs_v2`.

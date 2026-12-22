@@ -142,7 +142,7 @@ mercado:
 
 # CRS · Casinazo Risk Score (heurística de dominio; pesos y umbrales NO calibrados)
 crs:
-  version: crs_v1
+  version: crs_v2                   # v2 (2026-12-21): la motivación usa las jornadas de cada liga y solo la fase regular
   factor_credibilidad: {MEDIA: 0.96, ALTA: 0.88}   # solo ordena combinaciones (la p mostrada no cambia)
   pesos: {divergencia_xpts: 20, brecha_probabilidad: 25, fatiga: 20, motivacion: 20, fragilidad_defensiva: 15}
   umbrales:
@@ -162,6 +162,10 @@ crs:
     modo: sombra                   # sombra = se calcula y guarda, NO entra a p_adj; activo tras validarlo
     reduccion_lambda: 0.10         # λ_favorito × (1 − 0.10) si CRS >= umbral de veto
     criterio_activacion: "walk-forward: log-loss con ajuste < sin ajuste en partidos con CRS ALTA (n >= 200)"
+  # Partidos por equipo en la fase regular de UN torneo (Apertura y Clausura cuentan aparte): de aquí salen las jornadas restantes de la
+  # motivación. null = no se mide: la liga no tiene una sola tabla o el número cambia de un año a otro. Nunca se pone un número supuesto.
+  # Fuente de cada número: docs/decisiones.md, 2026-12-21 (d). Se revisa al cambiar el formato de una liga.
+  jornadas: {EPL: 38, LL: 38, SA: 38, BR1: 38, L1: 34, POR: 34, BUN: 34, ERE: 34, MX1: 17, MXF: null, MLS: null, BEL: null}
   # Fronteras de la tabla por liga: la posición b separa b de b+1.  VERIFICAR formatos 2026.
   objetivos:
     EPL: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: descenso, ultima_posicion: 17}]
