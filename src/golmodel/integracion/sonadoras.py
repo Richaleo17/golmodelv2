@@ -44,7 +44,7 @@ def resolver_stake(cfg_v3: dict, stake_u: float | None = None) -> float:
     if stake_u is None:
         return float(sc["stake_pct_banca"]) / float(cfg_v3["bankroll"]["unidad_pct_banca"])
     if not (isinstance(stake_u, (int, float)) and math.isfinite(stake_u) and 0 < stake_u <= float(sc["stake_max_u"])):
-        raise ValueError(f"stake_u debe estar en (0, {sc['stake_max_u']}] unidades; recibido {stake_u!r}")
+        raise ValueError(f"stake_u debe estar en (0, {sc['stake_max_u']}] unidades")
     return float(stake_u)
 
 

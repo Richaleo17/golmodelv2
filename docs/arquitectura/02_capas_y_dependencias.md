@@ -9,7 +9,7 @@ Una «unidad» es el primer nombre bajo `src/golmodel/`: un paquete (`servicios`
 
 | Capa | Unidades | Para qué es | Qué NO puede hacer |
 |---|---|---|---|
-| 0 · Base | `config`, `db`, `momios`, `acceso` (y `migraciones`, `usuarios`, que solo usan `db`) | Cargar configuración, abrir conexiones, convertir momios, firmar tokens | Importar cualquier otra unidad del proyecto |
+| 0 · Base | `config`, `db`, `momios`, `acceso`, `limites` (y `migraciones`, `usuarios`, que solo usan `db`) | Cargar configuración, abrir conexiones, convertir momios, firmar tokens, validar y acotar lo que llega en una petición | Importar cualquier otra unidad del proyecto |
 | 1 · Cálculo puro | `modelos`, `motor`, `backtest` | Matemática: Dixon-Coles, mercados, quitar margen, valor, Kelly, tickets, walk-forward | Tocar la base, la red, el reloj o cualquier capa de arriba |
 | 2 · Datos del fútbol | `ingesta` (red: proveedores, cadenas, normalización), `repositorio` (base: partidos, cuotas, ejecuciones) | Traer datos de fuera y guardarlos | Importar `servicios`, `integracion`, `cerebro2`, deportes o entradas |
 | 2b · Deportes | `motor_nfl`, `motor_nba`, `motor_tenis` | Un deporte completo cada uno (ver [06](06_deportes.md)) | Importar a otro deporte, o del núcleo algo que no esté en su fila de R1 |
@@ -34,7 +34,7 @@ La tabla exacta vivirá en la prueba (`PUEDE_IMPORTAR`). En resumen:
 
 | Unidad | Puede importar |
 |---|---|
-| `config`, `db`, `momios`, `acceso` | nada del proyecto |
+| `config`, `db`, `momios`, `acceso`, `limites` | nada del proyecto |
 | `migraciones`, `usuarios` | `db` |
 | `casas` (objetivo) | `config` |
 | `modelos`, `motor`, `backtest` | entre ellas; `config`, `momios`, `casas` (objetivo) |
@@ -101,6 +101,11 @@ candado y llama a un servicio: tampoco lleva SQL.
 
 `api/main.py` tiene 49 rutas y ese es su tope; baja a 34. **(objetivo)** Las rutas nuevas van en `api/rutas/<tema>.py`,
 carpeta que hoy no existe, y `api/main.py` queda con el arranque, el middleware y el registro de rutas.
+
+**Lo común de las dos apps vive en `limites.py`**, en la capa base, para que `api` y `diag` lo usen sin importarse: el tope
+de tamaño del cuerpo, las respuestas de error y `Ruta`, la clase de todas las rutas, que valida los textos y enteros
+recibidos. Un `APIRouter` nuevo se crea con `APIRouter(route_class=limites.Ruta)`; `tests/test_api_limites.py` falla si una
+ruta no usa esa clase. `api/lector.py` arma, con funciones puras, la vista del estado para el rol lector.
 
 ## R0 · Nada sin capa
 Un paquete o módulo nuevo en `src/golmodel/` sin capa declarada no se acepta. Crear un paquete requiere ADR (ver

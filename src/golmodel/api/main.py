@@ -5,23 +5,25 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
 from pathlib import Path
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date, datetime, timezone
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
-from golmodel import acceso, db, migraciones, repositorio as repo, usuarios
-from golmodel.api import seguridad
-from golmodel.config import cargar_v3
-from golmodel.config import cargar
+from golmodel import acceso, db, limites, migraciones, repositorio as repo, usuarios
+from golmodel.api import lector, seguridad
+from golmodel.config import cargar, cargar_v3, config
 from golmodel.ingesta.pipeline import ETAPAS, Pipeline
 from golmodel.ingesta.proveedores.cadena import Interruptor
 from golmodel.ingesta.proveedores.registro import construir_cadenas, construir_presupuestos, construir_proveedores
@@ -75,8 +77,14 @@ class Servicio:
 
 
 app = FastAPI(title="golmodelv2", version="0.1.0")
+app.router.route_class = limites.Ruta                           # antes de declarar rutas: revisan lo que reciben. Un APIRouter lleva la misma clase (limites.py)
 _servicio: Servicio | None = None
 RUTA_WEB = Path(__file__).resolve().parents[3] / "web"          # la PWA estática (celular); en Docker: /app/web
+
+app.add_exception_handler(RequestValidationError, limites.error_validacion)
+app.add_exception_handler(Exception, limites.error_interno)
+_KB = config()["api"]["max_cuerpo_kb"]
+app.add_middleware(limites.LimiteCuerpo, general_kb=_KB["general"], por_ruta_kb={"/boleto/leer": _KB["boleto"]})   # antes de `proteger`: queda por dentro
 
 
 @app.middleware("http")
@@ -108,42 +116,6 @@ async def proteger(request: Request, call_next):
     if ruta == "/app" or ruta.startswith("/app/"):
         respuesta.headers["Cache-Control"] = "no-cache"                     # revalidar siempre: nunca un app.js viejo tras desplegar
     return respuesta
-
-
-MAX_CUERPO_LOGIN = 64 * 1024                                                # bytes; el login solo trae una clave de hasta 200 caracteres
-
-
-class LimiteCuerpoLogin:
-    """Tope de tamaño para `/auth/login`: cuenta los bytes recibidos (no lo que diga Content-Length) y al pasarse responde 413 sin leer más.
-    Si el cuerpo cabe, la app lo recibe entero. Las demás rutas pasan intactas."""
-
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"] != "/auth/login":
-            return await self.app(scope, receive, send)
-        cuerpo, pendiente = bytearray(), None
-        while pendiente is None:
-            m = await receive()
-            if m["type"] != "http.request":                                 # el cliente se desconectó: que lo resuelva la app
-                pendiente = m
-                continue
-            cuerpo += m.get("body", b"")
-            if len(cuerpo) > MAX_CUERPO_LOGIN:
-                return await JSONResponse({"detail": "La petición es demasiado grande."}, status_code=413)(scope, receive, send)
-            if not m.get("more_body", False):
-                pendiente = {"type": "http.request", "body": bytes(cuerpo), "more_body": False}
-
-        async def repetir():
-            nonlocal pendiente
-            m, pendiente = pendiente, None
-            return m if m is not None else await receive()
-
-        await self.app(scope, repetir, send)
-
-
-app.add_middleware(LimiteCuerpoLogin)                                       # se agrega después de `proteger`: corre antes que todo
 
 
 _control: usuarios.Control | None = None
@@ -268,7 +240,8 @@ def conexion(s: Servicio = Depends(servicio)) -> Iterator[psycopg.Connection]:
         pista = ("La contraseña de la base de datos no coincide: POSTGRES_PASSWORD en .env debe ser la misma "
                  "que tenía la primera vez que levantaste Docker." if "password authentication failed" in texto
                  else "Revisa que el contenedor 'db' esté corriendo (docker compose ps).")
-        raise HTTPException(503, f"No se pudo conectar a la base de datos. {pista} Detalle: {texto.strip()[:200]}")
+        logging.getLogger(__name__).warning("No se pudo conectar a la base de datos: %s", texto.strip())
+        raise HTTPException(503, f"No se pudo conectar a la base de datos. {pista}")
     try:
         yield conn
         conn.commit()
@@ -314,12 +287,12 @@ ADVERTENCIA_INDEPENDENCIA = ("parlays generados bajo independencia; probabilidad
 
 
 def _dia(fecha: str, s: Servicio) -> date:
-    if fecha == "hoy":
-        return s.reloj().astimezone(ZoneInfo(s.cfg["zona_horaria"])).date()
-    try:
-        return date.fromisoformat(fecha)
-    except ValueError:
-        raise HTTPException(422, "fecha debe ser YYYY-MM-DD o 'hoy'")
+    return limites.fecha_consultable(fecha, s.reloj().astimezone(ZoneInfo(s.cfg["zona_horaria"])).date())
+
+
+def _para_rol(request: Request, dato: dict, vista: Callable[[dict], dict]) -> dict:
+    """El administrador recibe `dato` completo; los demás, lo que deja pasar su `vista` (api/lector.py)."""
+    return dato if request.state.rol == acceso.ADMIN else vista(dato)
 
 
 @app.get("/salud")
@@ -328,12 +301,12 @@ def salud():
 
 
 @app.get("/estado")
-def get_estado(s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def get_estado(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado())
     # Solo si cada llave está presente (nunca su valor)
     e["llaves"] = {k: bool(os.environ.get(k, "").strip())
                    for k in ("API_FOOTBALL_KEY", "ODDS_API_KEY", "FOOTBALL_DATA_ORG_KEY", "ANTHROPIC_API_KEY")}
-    return e
+    return _para_rol(request, e, lector.estado)
 
 
 @app.get("/costo/{tipo}")
@@ -371,11 +344,11 @@ def post_actualizar(tipo: str, s: Servicio = Depends(servicio), conn=Depends(con
 
 
 @app.get("/ejecuciones/{eid}")
-def get_ejecucion(eid: int, conn=Depends(conexion)):
+def get_ejecucion(eid: int, request: Request, conn=Depends(conexion)):
     e = vistas.ejecucion(conn, eid)
     if e is None:
         raise HTTPException(404, "ejecución no encontrada")
-    return e
+    return _para_rol(request, e, lector.ejecucion)
 
 
 @app.get("/dia/{fecha}")
@@ -398,10 +371,10 @@ def get_panel(fecha: str, s: Servicio = Depends(servicio), conn=Depends(conexion
 
 
 @app.get("/parlays_usuario/{fecha}")
-def get_parlays_usuario(fecha: str, s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def get_parlays_usuario(fecha: str, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """Qué meter (2-3 parlays de 3-5 partidos) y Soñadoras (2-3 de 6-10), piernas «Gana» o «PA(1)», hasta 3 días."""
     from golmodel.servicios import parlays_usuario
-    return parlays_usuario.armar(conn, s.cfg, _dia(fecha, s), s.reloj())
+    return _para_rol(request, parlays_usuario.armar(conn, s.cfg, _dia(fecha, s), s.reloj()), lector.parlays)
 
 
 @app.get("/dashboard")
@@ -511,9 +484,9 @@ def post_sgp(body: SgpIn, s: Servicio = Depends(servicio), conn=Depends(conexion
     try:
         r, marg = dm.probabilidad_conjunta([m["partido_ext"]], [dm.PiernaExt(body.partido_id, x) for x in body.selecciones],
                                            FactorSamplerJerarquico(), cfg, semilla=body.partido_id)
-    except ValueError as e:
-        raise HTTPException(422, str(e))
-    return {"p_conjunta": r.p_media, "p_conservadora": r.p_conservadora, "p_independencia": r.p_independencia, "lift": r.lift,
+    except ValueError:
+        raise HTTPException(422, "No se puede calcular esa combinación: revisa que cada selección sea del catálogo, tenga datos en este partido y no se repita.")
+    return {"p_conjunta": r.p_media, "p_conservadora": r.p_conservadora, "p_independencia": r.p_independencia, "lift": r.lift if math.isfinite(r.lift) else None,
             "marginales": {k.split("|", 1)[1]: v for k, v in marg.items()}, "cuota_justa": (1 / r.p_media) if r.p_media > 0 else None}
 
 
@@ -532,11 +505,16 @@ def get_sonadoras_analiticas(fecha: str, cuota_min: float | None = None, cuota_m
         raise HTTPException(422, str(e))
 
 
+def _actualizacion(request: Request, a: dict) -> dict:
+    """La última actualización de otro deporte, como la ve quien pregunta."""
+    return _para_rol(request, {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in a.items()}, lector.actualizacion)
+
+
 _NFL = {"estado": "inactivo", "resumen": None, "error": None, "inicio": None}
 
 
 @app.get("/nfl/semana")
-def get_nfl_semana(semana: int | None = Query(default=None, ge=1, le=25), s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def get_nfl_semana(request: Request, semana: int | None = Query(default=None, ge=1, le=25), s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """NFL: juegos por jugar de una semana (la más próxima por omisión) con moneyline, spread y totales (modelo Elo + EPA, Normal)
     frente a la cuota de una casa. `semanas` = las que quedan, para el filtro."""
     from golmodel.motor_nfl import servicio as nfl
@@ -545,7 +523,7 @@ def get_nfl_semana(semana: int | None = Query(default=None, ge=1, le=25), s: Ser
     except psycopg.errors.UndefinedTable:
         conn.rollback()
         raise HTTPException(503, "Faltan las tablas NFL: reinicia la API para aplicar la migración 007.")
-    out["actualizacion"] = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in _NFL.items()}
+    out["actualizacion"] = _actualizacion(request, _NFL)
     return out
 
 
@@ -596,11 +574,11 @@ def _tablas_tenis(fn):
 
 
 @app.get("/tenis/semana")
-def get_tenis_semana(s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def get_tenis_semana(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """Tenis: próximos partidos (Elo por superficie mezclado con el mercado), ranking Elo y efectividad de la temporada."""
     from golmodel.motor_tenis import servicio as tenis
     out = _tablas_tenis(lambda: tenis.semana(conn, s.cfg, s.reloj()))
-    out["actualizacion"] = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in _TENIS.items()}
+    out["actualizacion"] = _actualizacion(request, _TENIS)
     return out
 
 
@@ -646,12 +624,12 @@ def _tablas_nba(fn):
 
 
 @app.get("/nba/semana")
-def get_nba_semana(s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def get_nba_semana(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """NBA «mercado primero»: próximos juegos con la línea de DraftKings, probabilidades (moneyline, spreads y totales alternativos),
     lesiones y descanso. El modelo propio no mejoró al mercado en el backtest, por eso no se usa."""
     from golmodel.motor_nba import servicio as nba
     out = _tablas_nba(lambda: nba.semana(conn, s.cfg, s.reloj()))
-    out["actualizacion"] = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in _NBA.items()}
+    out["actualizacion"] = _actualizacion(request, _NBA)
     return out
 
 
@@ -698,18 +676,26 @@ def get_clv(s: Servicio = Depends(servicio), conn=Depends(conexion)):
     return vistas.clv(conn, s.cfg)
 
 
+def _cuota_guardable(c: float) -> float:
+    if round(c, 3) <= 1.0:                  # la base guarda 3 decimales y exige cuota > 1
+        raise ValueError("la cuota debe ser de al menos 1.001")
+    return c
+
+
+CuotaGuardable = Annotated[float, Field(gt=1.0, lt=1000, allow_inf_nan=False), AfterValidator(_cuota_guardable)]
+
+
 class CuotaManual(BaseModel):
     partido_id: int
     seleccion: str
     seleccion_b: str | None = None          # si viene, es la cuota de un SGP
-    cuota: float = Field(gt=1.0, lt=1000)
+    cuota: CuotaGuardable
 
 
 @app.post("/cuotas/manual", status_code=201)
 def post_cuota_manual(c: CuotaManual, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    for sel in filter(None, (c.seleccion, c.seleccion_b)):
-        if sel not in CONDICIONES:
-            raise HTTPException(422, f"selección fuera de catálogo: {sel}")
+    if c.seleccion not in CONDICIONES or (c.seleccion_b and c.seleccion_b not in CONDICIONES):
+        raise HTTPException(422, "selección fuera de catálogo")
     if conn.execute("SELECT 1 FROM partidos WHERE id = %s", (c.partido_id,)).fetchone() is None:
         raise HTTPException(404, "partido no encontrado")
     casa = repo.casa_id(conn, "manual")
@@ -729,7 +715,7 @@ def post_cuota_manual(c: CuotaManual, s: Servicio = Depends(servicio), conn=Depe
 class ItemCuota(BaseModel):
     partido_id: int
     seleccion: str
-    cuota: float = Field(gt=1.0, lt=1000)
+    cuota: CuotaGuardable
 
 
 class LoteCuotas(BaseModel):
@@ -741,7 +727,7 @@ def post_cuotas_lote(lote: LoteCuotas, s: Servicio = Depends(servicio), conn=Dep
     """Guarda muchas cuotas de tu casa de una vez (tabla del día)."""
     for it in lote.items:
         if it.seleccion not in CONDICIONES:
-            raise HTTPException(422, f"selección fuera de catálogo: {it.seleccion}")
+            raise HTTPException(422, "selección fuera de catálogo")
     ids = {it.partido_id for it in lote.items}
     hallados = {r["id"] for r in conn.execute("SELECT id FROM partidos WHERE id = ANY(%s) AND estado = 'programado'",
                                               (list(ids),))}
@@ -775,14 +761,14 @@ class LeerBoleto(BaseModel):
 class LegBoleto(BaseModel):
     partido_id: int
     seleccion: str
-    cuota: float | None = Field(default=None, gt=1.0, lt=1000)
+    cuota: float | None = Field(default=None, gt=1.0, lt=1000, allow_inf_nan=False)
     texto: str | None = Field(default=None, max_length=300)
 
 
 class AnalizarBoleto(BaseModel):
     legs: list[LegBoleto] = Field(min_length=1, max_length=40)          # un boleto de Draftea llega a ~25 selecciones
-    cuota_total: float | None = Field(default=None, gt=1.0, lt=100000)
-    monto: float | None = Field(default=None, gt=0, lt=10_000_000)
+    cuota_total: float | None = Field(default=None, gt=1.0, lt=100000, allow_inf_nan=False)
+    monto: float | None = Field(default=None, gt=0, lt=10_000_000, allow_inf_nan=False)
 
 
 @app.get("/catalogo/equipos")
@@ -825,7 +811,6 @@ def post_catalogo_alias(a: AliasManual, conn=Depends(conexion)):
 def post_boleto_leer(b: LeerBoleto, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """Lee la captura de un boleto (Anthropic) y la empareja con los partidos programados. Devuelve lo leído para que el usuario lo CONFIRME antes de analizar."""
     import base64
-    import binascii
     crudas = b.imagenes_base64 if b.imagenes_base64 else ([b.imagen_base64] if b.imagen_base64 else [])
     if not crudas:
         raise HTTPException(422, "Falta la imagen del boleto.")
@@ -833,9 +818,10 @@ def post_boleto_leer(b: LeerBoleto, s: Servicio = Depends(servicio), conn=Depend
         raise HTTPException(422, "Un tramo de la imagen es demasiado grande (máx. ~6 MB por tramo).")
     try:
         imagenes = [base64.b64decode(x, validate=True) for x in crudas]
-        lectura = boleto.leer_captura(imagenes, b.media_type)
-    except binascii.Error:
+    except ValueError:                                                           # incluye binascii.Error
         raise HTTPException(422, "La imagen no llegó bien codificada.")
+    try:
+        lectura = boleto.leer_captura(imagenes, b.media_type)
     except boleto.ErrorBoleto as e:
         raise HTTPException(e.codigo, str(e))
     return {"lectura": lectura, **boleto.resolver(conn, s.reloj(), ZoneInfo(s.cfg["zona_horaria"]), lectura)}
@@ -856,7 +842,7 @@ def post_boleto_analizar(a: AnalizarBoleto, s: Servicio = Depends(servicio), con
 
 class EventoPick(BaseModel):
     tipo: str = Field(pattern="^(apostado_real|descartado_usuario)$")
-    cuota_real: float | None = Field(default=None, gt=1.0)
+    cuota_real: float | None = Field(default=None, gt=1.0, allow_inf_nan=False)
 
 
 @app.post("/picks/{pick_id}/evento", status_code=201)
@@ -897,11 +883,17 @@ def post_alias(aid: int, r: ResolverAlias, conn=Depends(conexion)):
         raise HTTPException(409, "Esta liga aún no tiene histórico cargado: carga el histórico primero "
                                  "(crear el equipo ahora lo duplicaría).")
     if r.crear_nuevo:
-        eid = conn.execute("INSERT INTO equipos (nombre, pais) VALUES (%s, %s) RETURNING id",
-                           (a["nombre_externo"], a["pais"])).fetchone()["id"]
-    conn.execute("""INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo) VALUES (%s, %s, %s)
-                    ON CONFLICT (fuente, nombre_externo) DO UPDATE SET equipo_id = EXCLUDED.equipo_id,
-                    automatico = false""", (eid, a["fuente"], a["nombre_externo"]))
+        nuevo = conn.execute("INSERT INTO equipos (nombre, pais) VALUES (%s, %s) ON CONFLICT (nombre, pais) DO NOTHING RETURNING id",
+                             (a["nombre_externo"], a["pais"])).fetchone()
+        if nuevo is None:
+            raise HTTPException(409, f"Ya existe el equipo «{a['nombre_externo']}» en ese país: elígelo en lugar de crearlo.")
+        eid = nuevo["id"]
+    try:
+        conn.execute("""INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo) VALUES (%s, %s, %s)
+                        ON CONFLICT (fuente, nombre_externo) DO UPDATE SET equipo_id = EXCLUDED.equipo_id,
+                        automatico = false""", (eid, a["fuente"], a["nombre_externo"]))
+    except psycopg.errors.ForeignKeyViolation:
+        raise HTTPException(404, "Ese equipo no existe.")
     conn.execute("UPDATE alias_pendientes SET resuelto = true WHERE id = %s", (aid,))
     return {"equipo_id": eid}
 

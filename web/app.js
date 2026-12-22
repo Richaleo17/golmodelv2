@@ -51,7 +51,7 @@ async function api(metodo, ruta, cuerpo) {
   }
   if (!r.ok) {
     const det = d && d.detail;
-    return { ok: false, status: r.status, error: det ? (typeof det === "string" ? det : JSON.stringify(det)) : "Error " + r.status };
+    return { ok: false, status: r.status, error: det ? (Array.isArray(det) ? det.map((x) => `${(x.loc || []).slice(1).join(".")}: ${x.msg}`).join(" · ") : String(det)) : "Error " + r.status };
   }
   return { ok: true, data: d };
 }

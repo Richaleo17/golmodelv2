@@ -23,6 +23,8 @@ from tests.test_integracion_candidatas import _dia, poblada  # noqa: E402,F401
 
 APP = str(Path(__file__).resolve().parents[1] / "ui" / "app.py")
 
+DIA_VACIO = (pd.Timestamp(JORNADA) + pd.Timedelta(days=300)).date().isoformat()          # sin partidos ni decisión, dentro de las fechas que acepta la API
+
 
 @pytest.fixture
 def entorno(bd, cfg, mundo, monkeypatch):  # noqa: F811
@@ -71,7 +73,7 @@ def test_la_ui_muestra_la_abstencion_v3_con_su_motivo_y_ningun_parlay(entorno, b
 
 
 def test_sin_decision_v3_la_ui_lo_dice_y_no_inventa(entorno, bd, monkeypatch):  # noqa: F811
-    monkeypatch.setenv("GOLMODEL_FECHA", "2030-01-01")                         # día sin ninguna decisión
+    monkeypatch.setenv("GOLMODEL_FECHA", DIA_VACIO)                         # día sin ninguna decisión
     at = _ir_a_parlay(AppTest.from_file(APP, default_timeout=60))
     assert not at.exception, [e.value for e in at.exception]
     assert "Todavía no hay decisión V3" in _textos(at) and "Ticket V3" not in _textos(at)
@@ -153,7 +155,7 @@ def test_el_panel_muestra_la_abstencion_con_su_motivo(entorno, bd):  # noqa: F81
 
 
 def test_el_panel_sin_decision_v3_lo_dice_y_no_inventa(entorno, bd, monkeypatch):  # noqa: F811
-    monkeypatch.setenv("GOLMODEL_FECHA", "2030-01-01")
+    monkeypatch.setenv("GOLMODEL_FECHA", DIA_VACIO)
     at = _ir_a_panel(AppTest.from_file(APP, default_timeout=60))
     assert not at.exception, [e.value for e in at.exception]
     assert "Todavía no hay decisión V3" in _todo(at)

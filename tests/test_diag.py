@@ -1,4 +1,7 @@
 """El diagnóstico es de solo lectura, falla cerrado y cuenta partidos, no recálculos."""
+import ast
+import asyncio
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -179,3 +182,95 @@ def test_fechas_de_diag_en_zona_local(bd, monkeypatch):
 def test_validar_prior_ya_no_existe(monkeypatch):
     monkeypatch.setenv("DIAG_TOKEN", "x" * 24)
     assert TestClient(diag.app).get("/diag/validar_prior", headers=PERMISO).status_code == 404
+
+
+# ------------------------------------------------------------------ entradas y errores
+MARCA = "valor-que-mando-el-usuario"
+ENTRADAS_MALAS = ["/diag/panel?fecha=abc", "/diag/panel?fecha=28-11-2026", "/diag/panel?fecha=2026-02-30", "/diag/panel?fecha=9999-12-31", "/diag/panel?fecha=0001-01-01",
+                  "/diag/panel?fecha=" + MARCA, "/diag/aciertos?dias=" + MARCA, "/diag/aciertos?dias=1e999", "/diag/dashboard?dias=NaN", "/diag/dashboard?dias=" + "9" * 5000,
+                  "/diag/partido", "/diag/partido?q=ab", "/diag/partido?q=" + MARCA * 3, "/diag/partido?q=" + MARCA + "%00"]
+
+
+@pytest.mark.parametrize("ruta", ENTRADAS_MALAS)
+def test_una_entrada_no_valida_da_422_sin_repetirla(bd, ruta):
+    cli = TestClient(diag.app, raise_server_exceptions=False)
+    r = cli.get(ruta, headers=PERMISO)
+    assert r.status_code == 422 and MARCA not in r.text and "9999" not in r.text
+    d = r.json()["detail"]
+    assert d if isinstance(d, str) else d and all(set(e) == {"type", "loc", "msg"} for e in d)
+    assert cli.get(ruta).status_code == 401                                 # sin permiso contesta el candado
+
+
+def test_las_entradas_validas_siguen_igual(bd):
+    hoy = diag._hoy(diag.cargar())
+    for dias in (-400, 0, 400):
+        d = (hoy + timedelta(days=dias)).isoformat()
+        assert _pedir(f"/diag/panel?fecha={d}")["fecha"] == d
+        assert _pedir(f"/diag/panel?fecha={d.replace('-', '')}")["fecha"] == d
+    assert _pedir("/diag/panel?fecha=")["fecha"] == _pedir("/diag/panel?fecha=hoy")["fecha"] == hoy.isoformat()
+    assert _pedir("/diag/partido?q=100%25") == {"coincidencias": []}
+    for dias in ("-5", "0", "99999"):                                       # fuera de rango se ajusta, como siempre
+        _pedir(f"/diag/aciertos?dias={dias}")
+        _pedir(f"/diag/dashboard?dias={dias}")
+
+
+def _error_generico(r, caplog, *internos):
+    assert r.status_code == 500 and set(r.json()) == {"detail", "incidente"}
+    assert not any(x in r.text for x in (*internos, "Traceback", ".py", "psycopg"))
+    assert [x for x in caplog.records if r.json()["incidente"] in x.getMessage() and x.exc_info]
+
+
+def test_un_error_interno_da_un_incidente_sin_detalle(bd, monkeypatch, caplog):
+    from golmodel.servicios import sugerencias
+
+    def truena(*a, **k):
+        raise RuntimeError("detalle-interno")
+    monkeypatch.setattr(sugerencias, "panel", truena)
+    with caplog.at_level(logging.ERROR):
+        _error_generico(TestClient(diag.app, raise_server_exceptions=False).get("/diag/panel", headers=PERMISO), caplog, "detalle-interno", "RuntimeError")
+
+
+def test_sin_base_el_error_no_dice_a_donde_se_conecta(monkeypatch, caplog):
+    monkeypatch.setenv("DIAG_TOKEN", "x" * 24)
+    monkeypatch.setenv("DATABASE_URL", "postgresql:///x?host=/nonexistent&port=1")
+    with caplog.at_level(logging.ERROR):
+        _error_generico(TestClient(diag.app, raise_server_exceptions=False).get("/diag/resumen", headers=PERMISO), caplog, "nonexistent", "connection")
+
+
+def _importa(archivo: str) -> set[str]:
+    """Unidades del proyecto que importa un archivo de `src/golmodel`, también dentro de sus funciones."""
+    modulos = set()
+    for n in ast.walk(ast.parse((RAIZ / "src/golmodel" / archivo).read_text())):
+        if isinstance(n, ast.Import):
+            modulos |= {a.name for a in n.names}
+        elif isinstance(n, ast.ImportFrom):
+            assert n.level == 0, "sin imports relativos"
+            modulos |= {f"{n.module}.{a.name}" for a in n.names}
+    return {m.split(".")[1] for m in modulos if m.startswith("golmodel.")}
+
+
+def test_diag_no_depende_de_otra_entrada_y_lo_comun_es_de_la_capa_base():
+    """R1 y R2 (docs/arquitectura/02_capas_y_dependencias.md): lo que comparten la API y diag vive en `limites`, que no importa nada del proyecto."""
+    assert "limites" in _importa("diag.py") and not _importa("diag.py") & {"api", "jobs"}
+    assert _importa("limites.py") == set()
+
+
+def test_ninguna_ruta_lee_el_cuerpo(monkeypatch):
+    """Por eso esta app no lleva tope de tamaño. Si algún día una ruta recibe cuerpo, esta prueba lo avisa."""
+    monkeypatch.delenv("DIAG_TOKEN", raising=False)
+    rutas = [r for r in diag.app.routes]
+    assert rutas and all(r.methods <= {"GET", "HEAD"} and r.body_field is None for r in rutas)
+    leidas, enviados = 0, []
+
+    async def receive():
+        nonlocal leidas
+        leidas += 1
+        return {"type": "http.request", "body": b"A" * 1024, "more_body": True}
+
+    async def send(m):
+        enviados.append(m)
+    for metodo, esperado in (("GET", 200), ("POST", 405)):
+        enviados.clear()
+        asyncio.run(diag.app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": metodo, "scheme": "http", "path": "/salud",
+                              "raw_path": b"/salud", "root_path": "", "query_string": b"", "headers": [], "client": None, "server": ("prueba", 80)}, receive, send))
+        assert enviados[0]["status"] == esperado and leidas == 0

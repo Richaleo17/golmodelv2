@@ -2,7 +2,8 @@
 
 * Falla cerrado: sin DIAG_TOKEN en el entorno, todo responde 503.
 * Solo consultas fijas, en una sesión que PostgreSQL mantiene en solo lectura y con tope de tiempo. No acepta SQL.
-* No expone llaves, contraseñas ni la configuración de entorno.
+* No expone llaves, contraseñas ni la configuración de entorno. Los errores, como en la API: 422 sin la entrada y 500 con número de incidente.
+* Sin tope de tamaño a propósito: todas las rutas son GET sin cuerpo, así que nunca se lee lo que venga en él.
 """
 from __future__ import annotations
 
@@ -14,9 +15,10 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
 from psycopg.rows import dict_row
 
-from golmodel import db
+from golmodel import db, limites
 from golmodel.config import cargar
 
 # Opciones de la SESIÓN: valen para todas sus transacciones, también después de un rollback o un commit.
@@ -24,6 +26,9 @@ OPCIONES = ("-c default_transaction_read_only=on -c statement_timeout=15s "
             "-c search_path=golmodel,public -c timezone=UTC")
 
 app = FastAPI(title="golmodelv2-diag", docs_url=None, redoc_url=None, openapi_url=None)
+app.router.route_class = limites.Ruta
+app.add_exception_handler(RequestValidationError, limites.error_validacion)
+app.add_exception_handler(Exception, limites.error_interno)
 
 
 def autorizar(authorization: str = Header(default="")) -> None:
@@ -142,13 +147,13 @@ def alpha(conn=Depends(conexion)):
 
 
 @app.get("/diag/panel", dependencies=[Depends(autorizar)])
-def panel_real(fecha: str | None = None, conn=Depends(conexion)):
+def panel_real(fecha: str = "hoy", conn=Depends(conexion)):
     """Lo mismo que ve la UI en Diario / Qué meter, para revisarlo con datos reales."""
     from golmodel.servicios import sugerencias
 
     cfg = cargar()
     ahora = datetime.now(timezone.utc)
-    d = date.fromisoformat(fecha) if fecha else _hoy(cfg)
+    d = limites.fecha_consultable(fecha or "hoy", _hoy(cfg))
     pan = sugerencias.panel(conn, cfg, d, ahora)
     pan.pop("texto", None)
     for p in pan["partidos"]:

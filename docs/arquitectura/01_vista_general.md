@@ -56,7 +56,7 @@ El orden de arranque está en `scripts/arranque_nube.sh` y el despliegue en `ren
 ```mermaid
 flowchart BT
   subgraph L0["Base (sin imports internos)"]
-    base["config · db · momios · acceso"]
+    base["config · db · momios · acceso · limites"]
   end
   subgraph L1["Cálculo puro (sin base ni red)"]
     calc["modelos · motor · backtest"]

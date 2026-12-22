@@ -533,3 +533,10 @@ nba:
   activo: true
   dias: 3                    # ayer (descanso/resultados) … +2 días
   max_jugadores: 80          # promedios de lesionados que se piden por actualización (una vez al día cada uno)
+
+# API: tamaño máximo del cuerpo de una petición, en KB (limites.py). Al pasarse responde 413. `boleto` es solo para POST /boleto/leer
+# (hasta 10 tramos de una captura, o una imagen de 5 MB, en base64); todo lo demás usa `general`.
+api:
+  max_cuerpo_kb:
+    general: 64
+    boleto: 8192

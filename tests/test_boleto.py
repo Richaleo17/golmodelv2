@@ -3,6 +3,8 @@ con el motor de dependencia del V3. Datos SINTÉTICOS; PostgreSQL real. Nunca se
 from __future__ import annotations
 
 import base64
+import json
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -126,6 +128,29 @@ def test_resolver_empareja_los_partidos_reales_y_marca_lo_que_no(con, cfg):  # n
     assert fantasma["partido_id"] is None and "No encontré" in fantasma["motivo"]
 
 
+@pytest.mark.parametrize("decimal,americana,total", [
+    (None, 249900, 2500), (2500, 249900, 2500), (2500, None, 2500), (999.5, None, 999.5), (1000, None, 1000), (None, 99900, 1000), (1000, 99900, 1000),
+    (99_999.5, None, 99_999.5), (None, 9_999_800, 99_999), (150_000, None, 150_000), (None, 14_999_900, 150_000), (150_000, 14_999_900, 150_000),
+    (90.51, None, 90.51), (None, 350, 4.5), (None, -600, 7 / 6), (4.5, -600, 4.5),
+])
+def test_el_momio_total_leido_se_conserva_y_se_verifica(monkeypatch, decimal, americana, total):
+    """El tope de 1000 es de cada selección: el momio de todo el boleto es el producto y puede pasarlo."""
+    monkeypatch.setattr(bo.repo, "partidos_de_dias", lambda *a: [])
+    ganan = [{"mercado_texto": "GANA", "seleccion_texto": x, "cuota": total ** (1 / 3)} for x in ("A", "B", "Empate")]
+    r = bo.resolver(None, _momento(), ZoneInfo("America/Mexico_City"), {"partidos": [{"local": "A", "visita": "B", "selecciones": ganan}],
+                                                                        "cuota_total": decimal, "cuota_total_americana": americana})
+    assert r["cuota_total"] == pytest.approx(total)
+    assert r["verificacion"]["coincide"] and r["verificacion"]["cuota_total"] == pytest.approx(total)
+
+
+@pytest.mark.parametrize("decimal,americana", [(None, None), (None, 20), (1.0, None), (float("nan"), float("nan")), (None, float("inf"))])
+def test_un_momio_total_que_no_se_entiende_no_se_verifica(monkeypatch, decimal, americana):
+    monkeypatch.setattr(bo.repo, "partidos_de_dias", lambda *a: [])
+    lect = {"partidos": [{"local": "A", "visita": "B", "selecciones": [{"mercado_texto": "GANA", "seleccion_texto": "A", "cuota": 1.8}]}],
+            "cuota_total": decimal, "cuota_total_americana": americana}
+    assert bo.resolver(None, _momento(), ZoneInfo("America/Mexico_City"), lect)["verificacion"] is None
+
+
 def _legs(ps, n, sel="OU:1.5:over", cuota=1.3):
     return [{"partido_id": p["id"], "seleccion": sel, "cuota": cuota} for p in ps[:n]]
 
@@ -198,6 +223,15 @@ def test_analizar_valida_la_entrada(con, cfg):  # noqa: F811
             bo.analizar(con, cfg, _cfg(), _momento(), malo)
 
 
+@pytest.mark.parametrize("a,b", [("1X2:1", "1X2:2"), ("1X2:1", "DC:X2"), ("OU:2.5:over", "OU:1.5:under"), ("OU:4.5:over", "OU:1.5:under")])
+def test_analizar_explica_que_dos_selecciones_no_pueden_cumplirse_a_la_vez(con, cfg, a, b):  # noqa: F811
+    ps = _partidos(con, _dia(con))
+    legs = [{"partido_id": ps[0]["id"], "seleccion": a}, {"partido_id": ps[0]["id"], "seleccion": b}, {"partido_id": ps[1]["id"], "seleccion": "OU:1.5:over"}]
+    with pytest.raises(bo.ErrorBoleto, match="no pueden cumplirse a la vez") as e:
+        bo.analizar(con, cfg, _cfg(), _momento(), legs, cuota_total=3.0)
+    assert e.value.codigo == 422 and ps[0]["local"] in str(e.value)                                            # dice cuál partido corregir
+
+
 # ------------------------------------------------------------------ API
 @pytest.fixture
 def api(bd, cfg, mundo, monkeypatch):  # noqa: F811
@@ -235,8 +269,27 @@ def test_api_leer_y_analizar_de_punta_a_punta(api, monkeypatch):
     j = a.json()
     assert j["conjunta"]["n_partidos"] == 3 and 0 < j["conjunta"]["p_conservadora"] <= j["conjunta"]["p_media"] < 1 and len(j["piernas"]) == 3 and j["avisos"]
     assert cli.post("/boleto/analizar", json={"legs": []}).status_code == 422
+    contrarias = cli.post("/boleto/analizar", json={"legs": [{"partido_id": legs[0]["partido_id"], "seleccion": x} for x in ("1X2:1", "1X2:2")]})
+    assert contrarias.status_code == 422 and "a la vez" in contrarias.json()["detail"]
     assert cli.post("/boleto/analizar", json={"legs": [{"partido_id": 1, "seleccion": "ZZZ"}]}).status_code == 422
     assert cli.post("/boleto/analizar", json={"legs": [{"partido_id": 1, "seleccion": "BTTS:si", "cuota": 0.5}]}).status_code == 422
+
+
+@pytest.mark.parametrize("leido,total", [({"cuota_total_americana": 249900}, 2500), ({"cuota_total": 2500, "cuota_total_americana": 249900}, 2500),
+                                         ({"cuota_total": 99_999.5}, 99_999.5)])
+def test_api_un_boleto_con_momio_total_de_miles_llega_hasta_el_ev(api, monkeypatch, leido, total):
+    cli, bd_ = api
+    with db.conectar(bd_) as c:
+        ps = _partidos(c, _dia(c))[:3]
+    texto = json.dumps({**_lectura(ps), "cuota_total": None, **leido})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-x")
+    monkeypatch.setattr(bo, "_enviar_anthropic", lambda payload, llave: _respuesta(texto))
+    r = cli.post("/boleto/leer", json={"imagen_base64": _b64(), "media_type": "image/png"}).json()
+    assert r["cuota_total"] == total and r["verificacion"]["cuota_total"] == total
+    legs = [{k: g[k] for k in ("partido_id", "seleccion", "cuota")} for g in r["legs"]]
+    a = cli.post("/boleto/analizar", json={"legs": legs, "cuota_total": r["cuota_total"]})
+    assert a.status_code == 200 and a.json()["conjunta"]["cuota_total"] == total
+    assert a.json()["conjunta"]["ev_media"] == pytest.approx(a.json()["conjunta"]["p_media"] * total - 1)
 
 
 def test_api_errores_de_anthropic_se_muestran_como_502(api, monkeypatch):
