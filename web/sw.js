@@ -1,6 +1,6 @@
 /* Service worker de GolModel: guarda SOLO la cáscara estática de la app (HTML/CSS/JS/iconos) para que abra rápido y sin red.
    NUNCA guarda respuestas de la API ni nada con datos: lo que no es de /app/ pasa directo a la red. */
-const VERSION = "golmodel-pwa-v2";
+const VERSION = "golmodel-pwa-v3";          // al subirla, el celular guarda de nuevo toda la cáscara (con sus cabeceras) y borra la anterior
 const CASCARA = ["./", "index.html", "app.css", "app.js", "icon.svg", "icon-192.png", "icon-512.png", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

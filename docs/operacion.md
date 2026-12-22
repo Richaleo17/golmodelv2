@@ -79,8 +79,8 @@ Cambia `TuClaveAdmin` y `ClaveParaTuAmigo` por claves largas, **solo letras y n�
 - **Llave de las sesiones** (`APP_SECRET`, la crea el segundo comando): la pantalla completa (8501) y la API la comparten para reconocerse; si falta, la pantalla te dice cómo crearla. No la escribes al entrar ni se la das a nadie.
 - **Administrador** (`APP_PASSWORD`): todo, incluido actualizar, capturar cuotas y resolver nombres.
 - **Consulta** (`APP_VIEWER_PASSWORD`): ve todo, no puede cambiar nada. Es la que le das a tu amigo.
-- En el login puedes marcar **"Recordarme en este dispositivo (30 días)"**: el enlace de esa pestaña queda como llave; agrégala a la pantalla de inicio de tu celular. No compartas ese enlace.
-- 5 intentos fallidos en 10 minutos bloquean el acceso 5 minutos; entrar bien no borra los fallos anteriores. Cambiar cualquier contraseña o `APP_SECRET` cierra **todas** las sesiones y los enlaces "recordados", también los de quien no cambió de clave: cada quien vuelve a entrar.
+- La pantalla completa (8501) no recuerda la sesión: pide la contraseña cada vez que la abres o la recargas. La app del celular (`:8000/app/`) sí te recuerda 30 días en ese dispositivo. Un enlace guardado de antes, con `?s=`, sigue abriendo la pantalla completa hasta que venza (30 días desde que se creó): es una llave, así que no lo compartas y bórralo de tus favoritos. Si lo compartiste, cambia `APP_SECRET`.
+- 5 intentos fallidos en 10 minutos bloquean el acceso 5 minutos; entrar bien no borra los fallos anteriores. Cambiar cualquier contraseña o `APP_SECRET` cierra **todas** las sesiones y los enlaces guardados, también los de quien no cambió de clave: cada quien vuelve a entrar.
 
 **En tu WiFi (casa):**
 ```bash
