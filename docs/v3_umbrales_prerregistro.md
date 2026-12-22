@@ -1,7 +1,8 @@
 # Pre-registro consolidado de umbrales V3 · Diseño V3
 
-- Estado: aprobado · política provisional (pendiente de validación OOS)
-- Versión: v0.15.2
+- Estado: aprobado · política provisional (pendiente de validación OOS). **Excepción:** el criterio nuevo de §2.15 (v0.16) es una propuesta
+  pendiente de aprobación del dueño; mientras tanto rige el anterior
+- Versión: v0.15.2 (aprobada) · v0.16 (propuesta en §2.15)
 - Fecha: 2026-11-10
 - Autor(es): equipo V3
 - Depende de: `v3_dependencia_diseno.md`, `v3_incertidumbre_diseno.md`, `v3_tickets_objetivo_diseno.md`, `v3_cerebro2_diseno.md`
@@ -536,6 +537,68 @@ Texto del banner (aprobado por el responsable): «⚠️ MODO BETA. La probabili
 
 **Lo que este modo NO resuelve (honestidad):** A y B son condición necesaria, no suficiente. La incertidumbre idiosincrática (τ) **no está validada**; `p_conservadora` ≈ 52 % de `p_media`; A solo descarta sesgos grandes (sesgo mínimo detectable ≈ 30-40 %); la corrida abarca 522 días (σ_g sin evaluar) y solo cestas con `p_media` ≥ 1 %. Activar el modo es **una decisión de riesgo del responsable**, no una validación. Nota de proceso: al registrar esta enmienda el reporte completo de la corrida (control negativo y sesgo mínimo detectable) **no había sido compartido**; se recomienda revisarlo antes de activar el modo.
 
+### 2.15 CRS: partidos sin favorito y criterio para activar el ajuste (v0.16, 2026-12-21) — nota; ningún umbral de pierna cambia
+
+**Sin favorito no es un dato que falte.** Si ningún equipo llega a `crs.min_prob_favorito`, no hay favorito que pueda tropezar y el CRS **no
+aplica**. Es distinto de «CRS no disponible», que es un favorito con menos de 3 componentes medidos.
+- En Cerebro 2 el gate `crs` es `NO_APLICABLE` (neutro, con la razón `sin_favorito_claro`). Un CRS que falta sigue siendo dato incompleto y
+  produce `ABSTENCION`.
+- El filtro de pierna de §2.8 («CRS disponible y `< 40` y sin veto») y el de «Soñadoras» (§2.10) **no se relajan**: una pierna sin favorito se
+  sigue rechazando, con el motivo propio `crs_no_aplica`. Abrir el filtro a esos partidos sería otra versión de la política y lo decide el
+  responsable.
+
+**Criterio para pasar `crs.ajuste_favorito` de sombra a activo.** Rige el de siempre (`criterio_activacion` en la config):
+> walk-forward: log-loss con ajuste < sin ajuste en partidos con CRS ALTA (n >= 200)
+
+Con los partidos de CRS ALTA que hay, ese criterio no se podría evaluar en más de diez años. Se propone otro.
+
+#### Propuesta (v0.16, 2026-12-21) — pendiente de aprobación del dueño
+
+No decide nada mientras no se apruebe por escrito; en la config está aparte, como `criterio_propuesto`. Se cambia por el número de casos que
+exige y por lo que distingue con ellos, no por un resultado: no se ha evaluado con datos reales.
+
+| | Vigente | Propuesto |
+|---|---|---|
+| Partidos que cuentan | CRS ALTA (≥ 70) | CRS ≥ 40 (`crs_min`: alerta MEDIA o ALTA) con p de mercado, terminados; última predicción previa al inicio; `crs_version` = `crs_v3` o posterior |
+| Qué se mide | log-loss 1X2 con y sin el ajuste | veces que gana el favorito − p media del mercado sin margen |
+| Se cumple si | IC95 de la diferencia < 0 | IC95 de la diferencia < 0 **y**, en los de CRS ≥ 70, la diferencia también es negativa |
+| `n_min` | 200 | 200 |
+| Plazo | sin plazo | 31-dic-2028 |
+
+*Cuándo se juntan 200 casos.* Se parte de producción, del 8 al 28-nov-2026 (20 días): 33 partidos de CRS ≥ 40, de ellos 3 de CRS ALTA, y se
+descuenta:
+- **La motivación que ya no se da** (decisiones, 2026-12-21 (d)). De los 96 vetos guardados quedan 33 (× 0.34); de las 977 predicciones con
+  CRS ≥ 40 quedan 432 (× 0.44). Da de 0.57 a 0.73 casos por día.
+- **El total de v3.** Cuando la fatiga se mide, el CRS se divide entre 100 y no entre 80, y baja de 40 en parte de los partidos. Si se conociera
+  el calendario de todas las ligas quedarían 7 de cada 10 (× 0.71, simulado). Con las copas que hoy se siguen no baja: el favorito descansado
+  solo se mide en LaLiga y Liga MX, y un partido conocido hace menos de 72 h suma puntos (× 1.05 a × 1.12, simulado).
+- **El verano.** Casi todos los casos son de ligas europeas, que juegan de mediados de agosto a fines de mayo: unos 285 días al año, no 365.
+
+| Ritmo | Casos por día | Al 25-may-2027 | Al 25-may-2028 | Al 31-dic-2028 |
+|---|---|---|---|---|
+| Más bajo (× 0.34 y × 0.71) | 0.40 | 58 | 173 | 228 |
+| Probable (× 0.34) | 0.57 | 82 | 243 | 321 |
+| Más alto (× 0.44 y × 1.1) | 0.80 | 116 | 343 | 454 |
+
+Un plazo de un año no alcanza con el ritmo más bajo ni con el probable; el 31-dic-2028 alcanza con los tres. Con el criterio vigente, a razón de
+unos 15 partidos de CRS ALTA al año, no se llegaría.
+
+*Qué distingue con 200 casos* (200,000 simulaciones por celda; favorito con 60% de mercado; 3 de cada 33 casos son de CRS ≥ 70, como en
+noviembre. Con 20% de efecto va de 59% a 67% según cuántos salgan):
+
+| Lo que rinde de menos el favorito (λ) | 0% | 10% | 15% | 20% | 25% |
+|---|---|---|---|---|---|
+| Se cumple con 200 casos | 2% | 21% | 41% | 63% | 79% |
+| Se cumple con 400 casos | 2% | 35% | 65% | 84% | 92% |
+
+Solo ve efectos grandes. Con uno del tamaño del ajuste (10%) lo más probable es que no se cumpla: entonces el ajuste se queda en sombra, que es
+lo prudente. La población incluye CRS de 40 a 69, donde el ajuste no se aplicaría; por eso se pide además el signo en los de CRS alto.
+
+*Reglas propuestas.* Se mira **una vez, al llegar a 200**; si no se cumple, una segunda y última vez al llegar a 400, siempre que sea antes del
+31-dic-2030. Si al 31-dic-2028 no hay 200 casos, el ajuste se declara no evaluable y se queda en sombra. Cumplirlo no activa nada: autoriza a
+proponer el cambio, que aprueba el dueño. El veto con CRS ≥ 70 no depende de este criterio. El vigente lo calcula
+`backtest/crs_eval.py::evaluar`; el propuesto, `evaluar_senal`.
+
 ## 3. Alternativas descartadas
 
 - **Presentar estos números como finales:** no hay datos para validarlos en esta sesión; son provisionales.
@@ -584,3 +647,4 @@ Texto del banner (aprobado por el responsable): «⚠️ MODO BETA. La probabili
 | v0.15 | 2026-11-10 | §2.13 ENMIENDA POSTERIOR al resultado real (declarada): la prueba A agrupa por igual número de EVENTOS ESPERADOS (≈ 80 por grupo) en lugar de igual número de cestas (el grupo bajo tenía 4.3 eventos esperados → `no_evaluable`); filtro de relevancia `p_media` ≥ 0.01 (instrucción del responsable; por predicción, no por resultado; lo descartado se reporta); sesgo mínimo detectable y control negativo (× 1.5, × 0.6667) en cada reporte. Reglas de decisión de A y prueba B sin cambios. Validado por simulación. El modo «Operativo (Beta)» queda NO implementado (condicionado y en conflicto con la regla de decisión humana; ver §2.13). |
 | v0.15.1 | 2026-11-10 | §2.14: modo «Operativo (Beta)» (interruptor manual, apagado por defecto): sin techo `CON_RESERVAS` solo con calibración `oos_real` vigente, `modo_experimental` de la config intacto, Kelly fraccional ≤ 0.10 sobre `p_conservadora` con tope, sello BETA y banner en la auditoría y en la UI. No toca `tickets.py`, `dependencia.py` ni `cerebro2/`. Ningún umbral estadístico cambia. |
 | v0.15.2 | 2026-11-10 | §2.14: el responsable ENCIENDE el modo Beta (`modo_operativo_beta.activo: true`). Efectivo solo con la calibración `oos_real` vigente (versión 5); `modo_experimental` de la config sigue en `true`. Sin cambios estadísticos. |
+| v0.16 | 2026-12-21 | §2.15: «sin favorito» se distingue de «CRS no disponible» (Cerebro 2: `NO_APLICABLE`; los filtros de pierna no se relajan). **Propuesta, pendiente de aprobación del dueño:** otro criterio, con un número de casos alcanzable al 31-dic-2028, para activar el ajuste del CRS; mientras no se apruebe rige el anterior. Escrita antes de evaluarla con datos reales. Ningún umbral de pierna ni de ticket cambia. |

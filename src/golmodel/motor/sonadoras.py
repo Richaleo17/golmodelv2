@@ -103,7 +103,7 @@ def generar_sonadoras(candidatas: list[Candidata], version_cal, cfg: dict, *, se
         elif c.crs_veto:
             razones["crs_veto"] += 1
         elif c.crs_total is None:
-            razones["crs_no_disponible"] += 1
+            razones["crs_no_disponible" if c.crs_aplica else "crs_no_aplica"] += 1
         elif not c.crs_total < int(sc["crs_max"]):
             razones["crs_alto"] += 1
         else:
@@ -152,7 +152,7 @@ def generar_sonadoras(candidatas: list[Candidata], version_cal, cfg: dict, *, se
     C = float(np.prod([e[0].cuota for e in elegida]))
     piernas = tuple(PiernaTicket(c.partido_id, c.liga, tuple(c.selecciones), float(c.cuota), float(c.calibrada.p_calibrada), pc, pi,
                                  float(pc * c.cuota - 1.0), c.crs_total, c.calibrada.calibrador_version, bool(c.calibrada.calibrado),
-                                 tuple(c.calibrada.segmento), c.info_hasta.isoformat()) for c, pc, _, pi in elegida)
+                                 tuple(c.calibrada.segmento), c.info_hasta.isoformat(), c.crs_aplica) for c, pc, _, pi in elegida)
     s = Sonadora(n=len(elegida), piernas=piernas, cuota_combinada=C, p_media=res.p_media, p_conservadora=res.p_conservadora,
                  p_independencia=res.p_independencia, lift=res.lift, ic=(float(res.ic[0]), float(res.ic[1])), error_mc=res.error_mc,
                  ev_real=float(res.p_media * C - 1.0), ev_cons=float(res.p_conservadora * C - 1.0), stake_u=float(stake_u),

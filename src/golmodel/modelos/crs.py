@@ -16,13 +16,15 @@ la literatura ni de un ajuste estadístico. Por eso:
 * Parámetros sin datos (p. ej. xG en Liga MX) se marcan 'no disponible'.
   El total se normaliza sobre los puntos disponibles (0-100) y se reporta
   como parcial; con menos de `min_parametros` disponibles no hay CRS.
+  La regla vale también para el veto: con menos puntos medidos, las mismas
+  señales pesan más.
 
 Todo cálculo usa solo partidos con inicio < inicio del partido evaluado.
 """
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import numpy as np
 import pandas as pd
@@ -170,6 +172,34 @@ def descanso_horas(calendario: pd.DataFrame, equipo: str, inicio: datetime) -> t
                           "es_liga": bool(prev.get("es_liga", False))}
 
 
+def calendario_medible(partidos: pd.DataFrame, equipos: list[str], inicio: datetime, ahora: datetime, umbral: dict,
+                       incompleto: dict[str, str] | None = None) -> tuple[pd.DataFrame, dict[str, str]]:
+    """(partidos ya jugados en `ahora`, {equipo cuya fatiga no se puede medir: por qué}).
+
+    partidos: una fila por equipo y partido anterior a `inicio`, de cualquier competición: equipo, inicio, jugado, ... `umbral` es
+    `crs.umbrales.fatiga`. Cuenta como jugado solo lo que empezó antes de `ahora`. `incompleto`: equipo que pudo jugar algo que no se
+    conoce -> por qué.
+
+    Un partido jugado dentro de las `horas_descanso` previas basta para medir: en ese plazo no cabe otro después. Decir que descansó, en cambio,
+    exige conocer todo lo que jugó: no se mide si su calendario está incompleto o si no tiene ningún partido en los últimos `dias_calendario`
+    días. Tampoco si tiene uno sin jugar o sin confirmar dentro del plazo: de ese depende la respuesta y todavía no se sabe."""
+    ini = pd.Timestamp(inicio)
+    plazo = ini - timedelta(hours=umbral["horas_descanso"])
+    jugados = partidos[partidos["jugado"].astype(bool) & (partidos["inicio"] < pd.Timestamp(ahora))]
+    otros = partidos.drop(jugados.index)
+    motivos = {}
+    for eq in equipos:
+        ultimo = jugados.loc[jugados["equipo"] == eq, "inicio"].max()
+        pendiente = otros.loc[otros["equipo"] == eq, "inicio"].max()
+        if pd.notna(pendiente) and pendiente > plazo and not ultimo >= pendiente:
+            motivos[eq] = "el partido anterior no se ha jugado o no está confirmado"
+        elif pd.isna(ultimo) or ultimo < ini - timedelta(days=umbral["dias_calendario"]):
+            motivos[eq] = f"sin partidos jugados en los últimos {umbral['dias_calendario']} días: no se conoce su calendario"
+        elif ultimo <= plazo and eq in (incompleto or {}):
+            motivos[eq] = incompleto[eq]
+    return jugados, motivos
+
+
 # ---------------------------------------------------------------- favorito
 
 def determinar_favorito(p_local: float, p_visit: float, minimo: float) -> str | None:
@@ -204,7 +234,8 @@ class EntradaCRS:
     p_mercado_visitante: float | None = None
     historial: pd.DataFrame | None = None          # partidos de liga (con xG si hay)
     calendario: pd.DataFrame | None = None         # todas las competiciones: equipo, inicio, competicion, es_local, es_liga
-    calendario_completo: bool = False              # True solo si incluye copas/internacional
+    calendario_completo: bool = False              # False = la fatiga no se mide; lo que falte de cada equipo va en `sin_calendario`
+    sin_calendario: dict[str, str] = field(default_factory=dict)       # equipo cuya fatiga no se mide -> por qué (ver `calendario_medible`)
     tabla: pd.DataFrame | None = None              # None = la motivación no se mide (ver `tabla_motivacion`)
     fronteras: list[dict] | None = None
     motivo_sin_tabla: str = ""
@@ -252,18 +283,20 @@ def calcular(e: EntradaCRS, cfg: dict) -> ResultadoCRS:
         comp["brecha_probabilidad"] = Componente(False, False, 0, pesos["brecha_probabilidad"], None,
                                                  u["brecha_probabilidad"], "sin cuotas")
 
-    # 3. Fatiga: poco descanso tras partido de copa o de visita
+    # 3. Fatiga: poco descanso tras partido de copa o de visita. Descansado (se mide y vale 0) no es lo mismo que desconocido (no se mide)
     uf = u["fatiga"]
-    if e.calendario is not None and e.calendario_completo:
+    if e.calendario is not None and e.calendario_completo and eq_fav not in e.sin_calendario:
         horas, prev = descanso_horas(e.calendario, eq_fav, e.inicio)
-        if horas is not None:
+        if horas is None:
+            comp["fatiga"] = Componente(True, False, 0, pesos["fatiga"], None, uf["horas_descanso"], "sin partido reciente")
+        else:
             exigente = (not prev["es_liga"]) or (not prev["es_local"])
             act = horas < uf["horas_descanso"] and (exigente or not uf["solo_si_previo_copa_o_fuera"])
             comp["fatiga"] = Componente(True, act, pesos["fatiga"] if act else 0, pesos["fatiga"],
                                         round(horas, 1), uf["horas_descanso"],
                                         f"previo: {prev['competicion']}, {'local' if prev['es_local'] else 'visita'}")
     comp.setdefault("fatiga", Componente(False, False, 0, pesos["fatiga"], None, uf["horas_descanso"],
-                                         "calendario sin copas/internacional"))
+                                         e.sin_calendario.get(eq_fav, "sin calendario")))
 
     # 4. Motivación: favorito sin objetivos vs. rival en lucha
     if e.tabla is not None and e.fronteras:

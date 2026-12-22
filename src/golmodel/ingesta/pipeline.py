@@ -248,8 +248,8 @@ class Pipeline:
         d0 = st.ahora.date() - timedelta(days=4)
         d1 = st.ahora.date() + timedelta(days=1)
         r = self._obtener(Capacidad.CALENDARIO, Solicitud(Capacidad.CALENDARIO, "EPL", desde=d0, hasta=d1))
-        if r is None or r.calidad is Calidad.SIN_DATOS:
-            return {"estado": "sin datos: la fatiga del CRS queda no disponible"}
+        if r is None or not r.datos:                          # seis días sin un partido en el mundo no son un calendario
+            return {"estado": "sin datos: la fatiga del CRS usa solo los partidos ya guardados"}
         ids_liga = {str(l["api_football_id"]) for l in st.ligas.values() if l["api_football_id"]}
         n = 0
         for c in r.datos:
@@ -257,7 +257,7 @@ class Pipeline:
             if eid is None:
                 continue            # equipo fuera de nuestras ligas: no interesa
             st.conn.execute("""INSERT INTO calendario_equipos (equipo_id, inicio, competicion, es_liga, es_local, fuente)
-                               VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (equipo_id, inicio) DO NOTHING""",
+                               VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (equipo_id, inicio) DO UPDATE SET capturado_en = now()""",
                             (eid, c.inicio, c.competicion, c.id_competicion_externa in ids_liga, c.es_local, r.proveedor))
             n += 1
         d = d0

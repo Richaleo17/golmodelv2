@@ -197,3 +197,19 @@ def test_solo_mercado_nunca_se_recalibra():
     antes = copy.deepcopy(info["mercados"])
     _calibrar_tarjetas(info, subramas, CFG)
     assert info["mercados"] == antes and antes[0]["p"] == pytest.approx(0.50)
+
+
+# ------------------------------------------------------------------ CRS y orden
+
+def test_el_crs_solo_cambia_el_orden_por_la_confianza():
+    """El CRS baja la confianza y con ella el puntaje; la p mostrada es la misma y ningún texto promete otro descuento."""
+    por_alerta = {}
+    for alerta, total in (("BAJA", 10), ("MEDIA", 50), ("ALTA", 80)):
+        r = _analizar({OVER: 0.55}, crs_total=total, crs_alerta=alerta)
+        por_alerta[alerta] = r["1X2:1"]
+        assert not any("credibilidad" in x or "ordenar" in x for pierna in r["_info"]["_piernas"] for x in pierna.porque)
+        assert "crs_factor" not in asdict(r["1X2:1"])
+        assert any(x.startswith(f"CRS {total}") for x in r["1X2:1"].porque)
+    assert {x.p for x in por_alerta.values()} == {0.50}
+    assert por_alerta["BAJA"].puntaje > por_alerta["MEDIA"].puntaje > por_alerta["ALTA"].puntaje
+    assert "factor_credibilidad" not in CFG["crs"]

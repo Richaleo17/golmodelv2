@@ -1,5 +1,6 @@
 """Fase 4: CRS y bankroll (el Módulo 2 se eliminó: los parlays son el ticket V3, tests/test_tickets.py)."""
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -93,6 +94,66 @@ def test_crs_fatiga_requiere_previo_exigente_y_calendario_completo():
     assert not r.componentes["fatiga"].activado                    # previo de liga en casa
     r = crs_mod.calcular(_entrada(calendario_completo=False), CFG)
     assert not r.componentes["fatiga"].disponible                  # sin copas no se puede medir
+
+
+def test_fatiga_disponible_con_calendario():
+    """Descansado no es lo mismo que desconocido: sin partido reciente la fatiga se mide y vale 0."""
+    vacio = _calendario().iloc[0:0]
+    for cal, valor in ((_calendario(horas_previo=11 * 24), 264.0), (vacio, None)):
+        r = crs_mod.calcular(_entrada(calendario=cal), CFG)
+        c = r.componentes["fatiga"]
+        assert (c.disponible, c.activado, c.puntos, c.maximo, c.valor) == (True, False, 0, 20, valor)
+        assert r.completo and r.maximo_disponible == 100 and r.total == 80
+
+
+def test_fatiga_no_disponible_si_no_se_conoce_el_calendario_del_favorito():
+    r = crs_mod.calcular(_entrada(sin_calendario={"FAV": "sin partidos jugados que se conozcan"}), CFG)
+    c = r.componentes["fatiga"]
+    assert not c.disponible and not c.activado and c.detalle == "sin partidos jugados que se conozcan"
+    assert r.maximo_disponible == 80 and not r.completo
+    r = crs_mod.calcular(_entrada(sin_calendario={"RIV": "x"}), CFG)                 # solo cuenta el del favorito
+    assert r.componentes["fatiga"].activado and r.completo
+
+
+def _con_senales(activas, faltan=()):
+    """Entrada con la configuración real en la que se activan justo las señales `activas` y no se miden las de `faltan`."""
+    from golmodel.modelos.crs import PARAMETROS
+    frag, div = "fragilidad_defensiva" in activas, "divergencia_xpts" in activas
+    h = _historial(gf=2 if div else 1, gc=0 if div else 1, xgf=0.9 if div else 1.6, xgc=1.8 if frag else 0.7)
+    if div and not frag:
+        h = _historial(xgf=0.2, xgc=1.4)
+    if "divergencia_xpts" in faltan:                                                  # queda xG para los últimos 3 y no para los 5
+        h.loc[h.index[:2], ["xg_local", "xg_visitante"]] = np.nan
+    if "fragilidad_defensiva" in faltan:
+        h[["xg_local", "xg_visitante"]] = np.nan
+    e = _entrada(historial=h, p_mercado_local=0.64 if "brecha_probabilidad" in activas else 0.55,
+                 calendario=_calendario(60 if "fatiga" in activas else 150), calendario_completo="fatiga" not in faltan,
+                 tabla=None if "motivacion" in faltan else _tabla_fin_de_temporada().assign(restantes=2 if "motivacion" in activas else 20))
+    r = crs_mod.calcular(e, CFG)
+    assert {k for k in PARAMETROS if r.componentes[k].activado} == set(activas)
+    return r
+
+
+def test_crs_veta_en_70_y_no_en_69_con_la_config_real():
+    assert CFG["crs"]["veto"]["umbral"] == CFG["crs"]["alerta"]["alta"] == 70
+    r = _con_senales({"divergencia_xpts", "motivacion", "fragilidad_defensiva"}, faltan={"fatiga"})      # 55 de 80 puntos
+    assert (r.total, r.alerta, r.veto, r.selecciones_vetadas) == (69, "MEDIA", False, ())
+    # Con los pesos reales ninguna combinación da 70 justos: la frontera se fija moviendo solo los pesos.
+    for total, veto in ((69, False), (70, True)):
+        cfg = CFG | {"crs": CFG["crs"] | {"pesos": {"divergencia_xpts": total - 50, "brecha_probabilidad": 50, "fatiga": 100 - total,
+                                                    "motivacion": 0, "fragilidad_defensiva": 0}}}
+        r = crs_mod.calcular(_entrada(calendario=_calendario(150)), cfg)
+        assert (r.total, r.alerta, r.veto) == (total, "ALTA" if veto else "MEDIA", veto)
+        assert set(r.selecciones_vetadas) == ({"1X2:1", "AH:local:-1.5", "AH:local:-1.0", "DC:1X"} if veto else set())
+
+
+def test_un_componente_que_no_se_mide_sale_de_la_suma_y_del_maximo():
+    """Regla vigente: el CRS es el porcentaje de los puntos que sí se pudieron medir, también para el veto."""
+    dos = {"divergencia_xpts", "brecha_probabilidad"}
+    assert (_con_senales(dos).total, _con_senales(dos).veto) == (45, False)                                 # 45 de 100
+    assert (_con_senales(dos, {"fatiga"}).total, _con_senales(dos, {"fatiga"}).veto) == (56, False)          # 45 de 80
+    r = _con_senales(dos, {"fatiga", "motivacion"})
+    assert (r.puntos_brutos, r.maximo_disponible, r.total, r.veto) == (45, 60, 75, True) and not r.completo
 
 
 def test_crs_liga_sin_xg_se_normaliza_y_marca_parcial():
@@ -189,6 +250,31 @@ def test_motivacion_al_abrir_la_primera_jornada(jugados):
     """Con 2 a 6 equipos en la tabla aún no existe la posición de corte (6.ª y 10.ª en Liga MX): no hay nada decidido."""
     estados = _estados(_torneo("MX1", 18, 1).head(jugados), "MX1", 17)
     assert len(estados) == 2 * jugados and {e for e, _ in estados.values()} == {"normal"}
+
+
+# Última posición de cada competición europea por la vía de la liga: tablas de la temporada 2026-27, consultadas el 21-12-2026
+EUROPA = [("EPL", (4, 5)), ("LL", (4, 5, 6)), ("SA", (4, 5, 6)), ("BUN", (4, 5, 6)), ("L1", (3, 4, 5, 6)), ("ERE", (1, 2, 3, 7)),
+          ("POR", (2, 3, 4, 5))]
+
+
+@pytest.mark.parametrize("liga,cortes", EUROPA)
+def test_los_puestos_europeos_son_un_objetivo(liga, cortes):
+    objetivos = CFG["crs"]["objetivos"][liga]
+    assert set(cortes) <= {o["ultima_posicion"] for o in objetivos if o["tipo"] != "descenso"}
+    b = cortes[-1]                                                      # el último puesto europeo y el primero que se queda fuera
+    n = next(n for l, n, _ in CON_JORNADAS if l == liga)
+    pts = [100 - 7 * k for k in range(n)]                               # todos separados por más de lo que falta por jugar
+    pts[b] = pts[b - 1] - 4
+    t = pd.DataFrame({"equipo": [f"{k:02d}" for k in range(1, n + 1)], "pts": pts, "pos": range(1, n + 1), "restantes": 2})
+    estados = {e: crs_mod.estado_motivacion(t, e, objetivos, 3)[0] for e in t.equipo}
+    assert estados[f"{b:02d}"] == estados[f"{b + 1:02d}"] == "normal"
+    assert estados[f"{b + 3:02d}"] == "sin_objetivos"
+    t.loc[b, "pts"] = pts[b - 1] - 2
+    assert crs_mod.estado_motivacion(t, f"{b + 1:02d}", objetivos, 3)[0] == "en_lucha"
+
+
+def test_la_liguilla_de_liga_mx_es_de_ocho_sin_play_in():
+    assert CFG["crs"]["objetivos"]["MX1"] == [{"tipo": "clasificacion", "ultima_posicion": 8}]
 
 
 def test_partidos_aplazados_cuentan_como_jornadas_restantes():
@@ -349,3 +435,73 @@ def test_activacion_crs():
     assert not r.activable and r.diferencia > 0
     # Con poca muestra, nunca
     assert "insuficiente" in evaluar_crs(_simular_alta(50, 0.15)).motivo
+
+
+# ---- criterio propuesto para activar el ajuste (docs/v3_umbrales_prerregistro.md §2.15)
+
+# Producción, 8 al 28-nov-2026, con el CRS anterior: partidos de alerta MEDIA o ALTA y, de ellos, los de alerta ALTA.
+DIAS_OBSERVADOS, MEDIA_O_ALTA, SOLO_ALTA = 20, 33, 3
+# 63 de los 96 vetos guardados dependían de los puntos de motivación que ya no se dan: el ritmo se descuenta en esa proporción.
+DESCUENTO = 1 - 63 / 96
+# Si se conociera el calendario completo de todas las ligas, el CRS se dividiría entre 100 y no entre 80: quedarían 500 de cada 703.
+MENOR_TOTAL = 500 / 703
+# Días con ligas europeas (15-ago a 25-may) desde enero de 2027 hasta la fecha límite del criterio.
+TEMPORADAS = [(date(2027, 1, 1), date(2027, 5, 25)), (date(2027, 8, 15), date(2028, 5, 25)), (date(2028, 8, 15), date(2028, 12, 31))]
+
+
+def _favoritos(n, efecto, semilla, crs=50):
+    """`n` favoritos con el mismo pronóstico del mercado que ganan como si su λ fuera (1 − efecto) veces la del mercado."""
+    rng = np.random.default_rng(semilla)
+    p, real = (probabilidad(matriz_marcadores(1.9 * f, 0.9, -0.05), "1X2:1") for f in (1.0, 1 - efecto))
+    return pd.DataFrame({"crs_total": crs, "p_fav_mercado": p, "fav_gana": (rng.random(n) < real).astype(int)})
+
+
+def test_criterio_de_activacion_del_crs_es_alcanzable():
+    from golmodel.backtest.crs_eval import evaluar_senal
+    c = CFG["crs"]["ajuste_favorito"]["criterio_propuesto"]
+    assert c["crs_min"] == CFG["crs"]["alerta"]["media"] and c["n_min"] == 200
+    dias = [(b - a).days for a, b in TEMPORADAS]
+    por_dia = MEDIA_O_ALTA / DIAS_OBSERVADOS * DESCUENTO                                   # partidos de CRS >= 40, ya sin la motivación de más
+    assert c["n_min"] <= por_dia * MENOR_TOTAL * sum(dias)                                 # llega antes del plazo hasta con el ritmo más bajo
+    assert c["n_min"] > por_dia * MENOR_TOTAL * sum(dias[:2])                              # y un plazo de una temporada menos no bastaría
+    assert c["n_min"] > 5 * SOLO_ALTA / MEDIA_O_ALTA * por_dia * sum(dias)                 # solo con alerta ALTA, ni al quíntuple de ritmo
+
+    def activa(efecto, altos=0):
+        n = c["n_min"]
+        return np.mean([evaluar_senal(pd.concat([_favoritos(n - altos, efecto, s), _favoritos(altos, efecto, 10_000 + s, crs=80)]), CFG).activable
+                        for s in range(300)])
+    assert activa(0.0) <= 0.05 and activa(0.20) >= 0.75               # casi nunca por azar; casi siempre si el favorito rinde 20% menos
+    altos = round(c["n_min"] * SOLO_ALTA / MEDIA_O_ALTA)                                    # con la parte de CRS alto que se observó, 63%
+    assert activa(0.0, altos) <= 0.05 and 0.55 <= np.mean([activa(0.20, altos), activa(0.20, altos + 2)]) <= 0.72
+
+
+def test_el_criterio_nuevo_es_una_propuesta_y_el_anterior_sigue_vigente():
+    aj = CFG["crs"]["ajuste_favorito"]
+    assert aj["modo"] == "sombra" and "CRS ALTA (n >= 200)" in aj["criterio_activacion"] and "log-loss" in aj["criterio_activacion"]
+    doc = (Path(__file__).resolve().parents[1] / "docs/v3_umbrales_prerregistro.md").read_text(encoding="utf-8")
+    estado, seccion = doc[:doc.index("## 1.")], doc[doc.index("### 2.15"):doc.index("## 3.")]
+    assert "§2.15" in estado and "pendiente de aprobación" in estado
+    assert "pendiente de aprobación" in seccion and aj["criterio_activacion"] in seccion
+    assert f"{TEMPORADAS[-1][1]:%d}-dic-{TEMPORADAS[-1][1].year}" in seccion                # la fecha límite de la cuenta es la del documento
+
+
+def test_evaluar_senal_cuenta_solo_los_partidos_del_criterio():
+    from golmodel.backtest.crs_eval import evaluar_senal
+    malos = _favoritos(200, 0.4, 1)
+    assert evaluar_senal(malos, CFG).activable
+    r = evaluar_senal(malos.iloc[:199], CFG)
+    assert not r.activable and "insuficiente" in r.motivo and r.n == 199
+    r = evaluar_senal(pd.concat([malos.iloc[:199], _favoritos(500, 0.4, 2, crs=39)]), CFG)
+    assert r.n == 199 and not r.activable                                             # por debajo de 40 no cuentan
+    sin_mercado = malos.assign(p_fav_mercado=np.nan)
+    assert evaluar_senal(sin_mercado, CFG).n == 0 and evaluar_senal(malos.iloc[0:0], CFG).n == 0
+    buenos = _favoritos(200, 0.0, 3).assign(fav_gana=1)
+    assert not evaluar_senal(buenos, CFG).activable
+
+
+def test_evaluar_senal_no_mezcla_un_efecto_que_solo_esta_en_la_alerta_media():
+    """El ajuste se aplicaría a los de CRS alto: si ahí el favorito no rinde menos, el grupo entero no alcanza."""
+    from golmodel.backtest.crs_eval import evaluar_senal
+    altos = _favoritos(20, 0.0, 4, crs=80).assign(fav_gana=1)
+    r = evaluar_senal(pd.concat([_favoritos(300, 0.4, 5), altos]), CFG)
+    assert not r.activable and "CRS alto" in r.motivo

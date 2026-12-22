@@ -181,7 +181,7 @@ En **🎯 Qué meter → 🎫 Tickets**: las 3 combinaciones MÁS probables de 5
 - **CRS** del partido y la forma del favorito.
 - Arriba: «acierta X% → 1 de cada N». Un ticket de 22x acierta ~4-5 de cada 100. Es varianza, no un sistema.
 
-**CRS en el modelo:** sigue vetando las selecciones del favorito con CRS ≥ 70 y baja la confianza. Además, en los tickets y parlays las piernas del favorito con CRS medio/alto pesan menos al **ordenar** combinaciones (`crs.factor_credibilidad`: ×0.96 / ×0.88). La probabilidad mostrada NO se altera hasta que `backtest/crs_eval.py` demuestre mejora (modo sombra).
+**CRS en el modelo:** sigue vetando las selecciones del favorito con CRS ≥ 70 y baja la confianza, y con ella el lugar de sus jugadas en la lista. La probabilidad mostrada NO se altera (modo sombra); el criterio para proponer ese cambio, y otro que espera la aprobación del dueño, están en `docs/v3_umbrales_prerregistro.md` §2.15. La **fatiga** se mide con los partidos guardados del equipo en su liga y en sus copas. Si la app no sigue todas las copas de esa liga (hoy solo LaLiga y, buena parte del año, Liga MX están completas), un partido conocido puede sumar fatiga, pero no se da por descansado al favorito: la señal queda sin medir. La lista de copas (`crs.copas` en la config) se revisa cada temporada.
 
 ## 14. Desplegar en la nube (Render) para consultarlo fuera de casa
 Render sirve **la PWA y la API** (`https://<tu-servicio>.onrender.com/app/`, y `/` redirige ahí) con contraseña; el worker de cierre corre en el mismo contenedor. Streamlit ya no se expone en Render (sigue en tu computadora con `docker compose`).

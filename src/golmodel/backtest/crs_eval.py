@@ -1,11 +1,14 @@
 """¿Se puede activar el ajuste de probabilidad del CRS?
 
-Criterio (config: crs.ajuste_favorito.criterio_activacion): en los partidos
-con CRS ALTA, el log-loss 1X2 CON ajuste debe ser menor que SIN ajuste,
-con la cota superior del intervalo bootstrap al 95% de la diferencia < 0 y
-al menos `n_min` partidos. Si no se cumple, el ajuste se queda en 'sombra'.
-También reporta si el veto tuvo sentido: frecuencia real de victoria del
-favorito frente a lo que decía el mercado sin margen.
+`evaluar` es el criterio vigente (config: crs.ajuste_favorito.criterio_activacion): en los partidos con CRS ALTA, el log-loss 1X2 CON
+ajuste debe ser menor que SIN ajuste, con la cota superior del intervalo bootstrap al 95% de la diferencia < 0 y al menos `n_min`
+partidos. Si no se cumple, el ajuste se queda en 'sombra'.
+
+`evaluar_senal` es el criterio propuesto para sustituirlo (config: crs.ajuste_favorito.criterio_propuesto; pendiente de aprobación del
+dueño, docs/v3_umbrales_prerregistro.md §2.15): con al menos `n_min` partidos de CRS >= `crs_min`, el favorito gana menos veces de lo que
+decía el mercado sin margen, con el IC del 95% por debajo de 0, y los de CRS alto van en la misma dirección. Mientras no se apruebe, informa.
+
+Cumplir cualquiera de los dos no activa nada solo: autoriza a proponer el cambio.
 """
 from __future__ import annotations
 
@@ -54,3 +57,43 @@ def evaluar(df: pd.DataFrame, *, n_min: int = 200, n_boot: int = 2000, semilla: 
                          float(d.mean()) if n else float("nan"), (lo, hi),
                          float(df["fav_gana"].mean()) if n else float("nan"),
                          float(df["p_fav_mercado"].mean()) if n else float("nan"), activable, motivo)
+
+
+@dataclass(frozen=True)
+class EvaluacionSenal:
+    n: int
+    frecuencia_fav_gana: float
+    p_fav_mercado_media: float
+    diferencia: float                 # frecuencia − mercado (negativo = el favorito gana menos de lo que decía el mercado)
+    ic95: tuple[float, float]
+    n_alto: int
+    diferencia_alto: float            # lo mismo, solo con CRS >= umbral de veto
+    activable: bool
+    motivo: str
+
+
+def evaluar_senal(df: pd.DataFrame, cfg: dict) -> EvaluacionSenal:
+    """df: una fila por partido terminado, con la última predicción previa al inicio. Columnas: crs_total, fav_gana (0/1),
+    p_fav_mercado (sin margen). No cuentan los partidos sin CRS, sin mercado o con CRS < `crs_min`.
+
+    El error estándar es el de n favoritos independientes que ganan con la probabilidad que da el mercado a cada uno."""
+    c, veto = cfg["crs"]["ajuste_favorito"]["criterio_propuesto"], cfg["crs"]["veto"]["umbral"]
+    d = df[(df["crs_total"] >= c["crs_min"]) & df["p_fav_mercado"].notna()]
+    n, alto = len(d), d[d["crs_total"] >= veto]
+    if not n:
+        nan = float("nan")
+        return EvaluacionSenal(0, nan, nan, nan, (nan, nan), 0, nan, False, f"muestra insuficiente (0 < {c['n_min']})")
+    p = d["p_fav_mercado"].to_numpy(float)
+    dif = float(d["fav_gana"].mean() - p.mean())
+    ee = float(np.sqrt((p * (1 - p)).sum())) / n
+    lo, hi = dif - 1.96 * ee, dif + 1.96 * ee
+    dif_alto = float((alto["fav_gana"] - alto["p_fav_mercado"]).mean()) if len(alto) else float("nan")
+    if n < c["n_min"]:
+        activable, motivo = False, f"muestra insuficiente ({n} < {c['n_min']})"
+    elif hi >= 0:
+        activable, motivo = False, "el favorito no gana significativamente menos de lo que dice el mercado"
+    elif len(alto) and dif_alto >= 0:
+        activable, motivo = False, "en los partidos de CRS alto el favorito no gana menos de lo que dice el mercado"
+    else:
+        activable, motivo = True, "el favorito gana menos de lo que dice el mercado (IC95 < 0)"
+    return EvaluacionSenal(n, float(d["fav_gana"].mean()), float(p.mean()), dif, (lo, hi), len(alto), dif_alto, activable, motivo)

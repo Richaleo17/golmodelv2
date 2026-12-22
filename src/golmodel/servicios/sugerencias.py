@@ -144,7 +144,6 @@ class Pierna:
     p_mercado: float | None = None         # lo que dice el mercado sin margen (None si no hay)
     crs_total: float | None = None
     crs_alerta: str | None = None
-    crs_factor: float = 1.0                # credibilidad por CRS: solo ordena combinaciones, NO cambia p
     porque: list[str] = field(default_factory=list)
     cuota_min_estimada: bool = False       # la selección no tiene p de mercado propia: sale de las λ de mercado y nunca es «valor»
 
@@ -212,7 +211,7 @@ def _categoria(p: float, confianza: float, cfg_s: dict) -> str:
 
 
 def _porque(jugada: str, p: float, p_mod: float | None, p_mk: float | None, alpha_cal: bool, conf: float,
-            razones: list[str], alerta: str, crs_total: float | None, factor: float, forma: dict, nom: dict,
+            razones: list[str], alerta: str, crs_total: float | None, forma: dict, nom: dict,
             fav: str) -> list[str]:
     """Razones reales de por qué esta jugada es (o no es) más segura. Sin adornos: si el modelo y el
     mercado difieren, o el CRS avisa, se dice."""
@@ -234,7 +233,7 @@ def _porque(jugada: str, p: float, p_mod: float | None, p_mk: float | None, alph
     if alerta == "ALTA":
         out.append(f"CRS {crs_total}: riesgo ALTO de que el favorito tropiece")
     elif alerta == "MEDIA":
-        out.append(f"CRS {crs_total}: riesgo medio en el favorito" + (f" (credibilidad ×{factor:.2f} al ordenar)" if factor < 1 else ""))
+        out.append(f"CRS {crs_total}: riesgo medio en el favorito")
     elif alerta == "BAJA":
         out.append(f"CRS {crs_total}: riesgo bajo en el favorito")
     f_fav = forma.get(fav) or ""
@@ -348,9 +347,6 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
         _mercado("primer_gol", "Primer gol", nom[fav], pg_fav, aprox=True)]
 
     vetadas = set(f["crs_selecciones_vetadas"] or [])
-    lado_fav = "1" if fav == "local" else "2"
-    del_favorito = {f"1X2:{lado_fav}", "DC:1X" if fav == "local" else "DC:X2", f"AH:{fav}:-1.5", f"AH:{fav}:+1.5"}
-    fcrs = cfg["crs"].get("factor_credibilidad", {})
     alerta = f["crs_alerta"] or "INSUFICIENTE"
     piernas: list[Pierna] = []
     for s in SUGERIBLES:
@@ -369,8 +365,7 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
         p_mod, p_mk = p_modelo_mercado(s)
         if solo:
             p_mod = None
-        factor = float(fcrs.get(alerta, 1.0)) if s in del_favorito else 1.0
-        porque = _porque(jugada, p, p_mod, p_mk, cal and not derivada, conf, razones, alerta, f["crs_total"], factor,
+        porque = _porque(jugada, p, p_mod, p_mk, cal and not derivada, conf, razones, alerta, f["crs_total"],
                          info["forma"], nom, fav)
         piernas.append(Pierna(
             partido_id=f["partido_id"], liga=f["liga"], partido=f"{f['local']} vs {f['visitante']}", hora=info["hora"],
@@ -379,7 +374,7 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
             puntaje=_puntaje(p, conf), cuota_casa=q["cuota"] if q else None, casa=q["casa_nombre"] if q else None,
             ev=ev_, valor=bool(q and propia(s) and clasificar(ev_, u, p_ok=p_suficiente(cfg, p)) == "valor"),
             ev_sospechoso=bool(ev_ is not None and ev_ > cs["valor_ev_sospechoso"]), razones=razones,
-            p_modelo=p_mod, p_mercado=p_mk, crs_total=f["crs_total"], crs_alerta=f["crs_alerta"], crs_factor=factor,
+            p_modelo=p_mod, p_mercado=p_mk, crs_total=f["crs_total"], crs_alerta=f["crs_alerta"],
             porque=porque, cuota_min_estimada=not propia(s)))
     piernas.sort(key=lambda x: -x.puntaje)
     info["_piernas"] = piernas

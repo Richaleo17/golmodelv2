@@ -120,9 +120,11 @@ def parse_fixtures(cuerpo: dict, liga: str) -> list[PartidoExterno]:
 
 
 def parse_calendario(cuerpo: dict) -> list[CalendarioExterno]:
-    """Un registro por equipo y partido, de cualquier competición."""
+    """Un registro por equipo y partido, de cualquier competición. Sin los que no se jugaron en esa fecha (aplazados, cancelados, suspendidos)."""
     salida = []
     for item in cuerpo["response"]:
+        if ESTADOS.get(((item["fixture"].get("status") or {}).get("short")), "programado") in ("pospuesto", "cancelado", "abandonado"):
+            continue
         inicio = _parse_iso(item["fixture"]["date"])
         liga = item.get("league") or {}
         comp, cid = liga.get("name", "desconocida"), str(liga.get("id")) if liga.get("id") else None

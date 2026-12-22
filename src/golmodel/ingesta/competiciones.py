@@ -6,6 +6,10 @@ las competiciones solo-mercado, no tienen histórico ni modelo: el sistema no ge
 """
 from __future__ import annotations
 
+from datetime import date
+
+from golmodel.ingesta.tipos import LIGAS_FEMENILES
+
 TOKENS_FEMENIL = ("women", "womens", "femenil")
 
 
@@ -33,6 +37,31 @@ def elegir_competiciones(deportes: list[dict], modeladas: set[str], cm: dict) ->
     # tendría prioridad 99 y sería la primera en caerse con el tope de créditos: se le da la del primer patrón.
     elegidos.sort(key=lambda d: min((i for i, x in enumerate(pats) if x in d["key"].lower()), default=0 if fem_de.get(d["key"]) else 99))
     return elegidos
+
+
+def compiten(clave: str, liga: str, copas: dict[str, list[dict]]) -> bool:
+    """¿Es de los clubes de `liga` un partido de la competición solo-mercado `clave`? The Odds API usa el mismo nombre para el club femenil y para
+    los homónimos de otro país: no es suyo si la competición es de la otra rama o si, según `copas` (config: crs.copas.ligas), solo la juegan
+    clubes de otras ligas. Una competición que no está en ninguna lista sí cuenta."""
+    if any(t in clave.lower() for t in TOKENS_FEMENIL) != (liga in LIGAS_FEMENILES):
+        return False
+    juegan = {l for l, cs in copas.items() if any(clave.startswith(c["clave"]) for c in cs if "clave" in c)}
+    return not juegan or liga in juegan or liga not in copas
+
+
+def copas_sin_seguir(liga: str, cfg: dict, dias: list[date], inactivas: set[str] = frozenset()) -> list[str]:
+    """Por qué no se conocen todos los partidos de los clubes de `liga` en `dias`: las copas que juegan entonces y no entran al sistema.
+    Vacío = se siguen todas. `inactivas`: claves de las competiciones apagadas en la base."""
+    copas, cm = cfg["crs"]["copas"], cfg["competiciones_mercado"]
+    if liga not in copas["ligas"]:
+        return [f"sin lista de copas para {liga}"]
+    if max(dias) > date.fromisoformat(copas["vigente_hasta"]):
+        return [f"la lista de copas es de otra temporada (vigente_hasta: {copas['vigente_hasta']})"]
+    claves = [{"key": c["clave"]} for c in copas["ligas"][liga] if "clave" in c]
+    seguidas = {d["key"] for d in elegir_competiciones(claves, set(), cm)} - set(inactivas) if cm["activo"] else set()
+    meses = {d.month for d in dias}
+    return [c["nombre"] for c in copas["ligas"][liga]
+            if (c["clave"] not in seguidas if "clave" in c else "meses" not in c or meses & set(c["meses"]))]
 
 
 def diagnostico(deportes: list[dict], modeladas: set[str], cm: dict) -> dict:

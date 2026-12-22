@@ -640,3 +640,67 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Línea 0, 90 o «null»** en un mercado que no lleva línea: se ignora. Un hándicap se reconoce por el nombre del mercado o por cualquier otra línea.
 * **Hándicap de línea entera (±1.0):** `analizar` lo rechaza con aviso, igual que los tickets: la casa puede devolver la apuesta.
 * **Consecuencia:** más filas fuera del análisis. Un nombre legítimo que falte se agrega a la lista y a la tabla de `tests/test_boleto_normalizar.py`.
+
+### 2026-12-21 (f) · CRS v3: fatiga con el calendario propio y puestos europeos
+
+* **De dónde sale la fatiga:** de los partidos guardados de cada equipo (su liga y las copas que juegan los clubes de esa liga), más lo que haya
+  en `calendario_equipos`. La regla no cambia: 20 puntos si el favorito jugó hace menos de 72 h una copa o de visita.
+* **Solo cuentan los partidos del propio club.** The Odds API llama igual al club femenil y a los homónimos de otro país. `crs.copas` dice qué
+  competiciones juegan los clubes de cada liga: una de la otra rama, o que solo juegan clubes de otras ligas, no cuenta. Una que no está en
+  ninguna lista sí cuenta.
+* **Solo cuenta lo jugado antes de la predicción.** Los aplazados, los cancelados y la fecha tentativa repetida del mismo partido no cuentan. Si
+  el partido está en `partidos` y en `calendario_equipos`, manda el estado de `partidos`. Uno anotado antes de jugarse queda por confirmar hasta
+  que una descarga posterior lo vuelva a traer.
+* **Descansado no es desconocido:**
+  * Hay un partido conocido en las últimas 72 h: la fatiga se mide con él, en cualquier liga. En ese plazo no cabe otro después.
+  * No lo hay y se conoce todo lo que jugó en ese plazo: se mide y vale 0.
+  * No lo hay y pudo jugar algo que el sistema no trae: **no se mide**. Un 0 supuesto podría quitar un veto.
+  * Tiene un partido dentro del plazo que aún no se juega o no está confirmado, o ninguno en los últimos 60 días (`dias_calendario`): no se mide.
+* **Cuándo se conoce todo lo que jugó un equipo** (basta una):
+  * Se descargó el calendario completo de esos días (`calendario_cobertura`), de una fuente que trae a ese equipo.
+  * El sistema sigue todas las copas que esa liga juega en esas fechas, ninguna está apagada, y ningún día del plazo quedó fuera de las revisiones
+    de The Odds API. Cuenta como revisión la que terminó sin avisos.
+* **Qué ligas tienen el calendario completo** (temporada 2026-27; The Odds API ofrece las competiciones de
+  [su lista](https://the-odds-api.com/sports-odds-data/sports-apis.html), consultada el 21-12-2026):
+
+| Liga | ¿Completo? | Por qué |
+|---|---|---|
+| LL | Sí, salvo febrero, julio y agosto | Se siguen la Copa del Rey y las tres copas de la UEFA. No la [Supercopa de España](https://en.wikipedia.org/wiki/2027_Supercopa_de_Espa%C3%B1a) (2 al 6-feb-2027) ni las previas y supercopas de verano |
+| MX1 | Solo octubre, noviembre, enero y agosto | Se sigue la Leagues Cup. The Odds API no ofrece la [Concacaf Champions Cup](https://en.wikipedia.org/wiki/2027_CONCACAF_Champions_Cup) (2-feb al 5-jun-2027), el Campeón de Campeones (julio), la [Campeones Cup](https://en.wikipedia.org/wiki/2026_Campeones_Cup) (septiembre) ni la [Intercontinental](https://en.wikipedia.org/wiki/2026_FIFA_Intercontinental_Cup) (diciembre) |
+| EPL | No | FA Cup y Copa de la Liga: The Odds API las ofrece, pero `competiciones_mercado` no las consulta |
+| SA | No | Coppa Italia: igual. Supercoppa: no se ofrece |
+| L1 | No | Coupe de France: igual. Trophée des Champions: no se ofrece |
+| POR | No | Taça de Portugal y Taça da Liga: no se ofrecen |
+| BR1 | No | Copa do Brasil y campeonatos estatales: no se ofrecen. Libertadores y Sudamericana sí se siguen |
+| MLS | No | U.S. Open Cup, Canadian Championship y Concacaf Champions Cup: no se ofrecen |
+| MXF | No | Concacaf W Champions Cup: no se ofrece |
+
+* **La lista se revisa cada temporada:** pasado el 30-jun-2027 (`vigente_hasta`) ninguna liga cuenta como completa hasta ponerla al día. Si una
+  copa entra a `competiciones_mercado.patrones`, su liga la cuenta como seguida sin otro cambio.
+* **Límites:** un partido de copa que ninguna casa cotiza no entra a `partidos`. Los partidos de la selección no cuentan para el club.
+* **Efecto en el total:** cuando la fatiga se mide entra al máximo con que se normaliza. Un favorito que descansó y tiene 60 puntos queda en 60
+  de 100 (alerta media); si no se conoce su calendario, en 60 de 80 (75, veto), como antes.
+* **Ligas sin xG:** MX1 llega a los 3 componentes que pide el CRS cuando su calendario está completo o hay un partido conocido en las últimas
+  72 h; BR1, solo en este último caso. MLS y MXF siguen sin CRS: tampoco se mide su motivación y como mucho tienen 2.
+* **Partidos sin CRS** (simulado, 12 temporadas; 12 a 14% de los partidos no tiene favorito y nunca lleva CRS). En las siete ligas con
+  tabla, 22% de octubre a noviembre. De febrero a mayo, con MX1 incompleta, alrededor de 35%: por encima de la meta de 30%, que solo se
+  alcanza trayendo más copas. BR1 queda en 82% y MLS y MXF en 100%.
+* **Un componente que no se mide** sigue saliendo de la suma y del máximo, también para el veto.
+* **`factor_credibilidad` se retira:** ningún orden lo usaba. El CRS pesa en el orden por la confianza (ALTA −2, MEDIA −1, BAJA +0.5). La p mostrada
+  no cambia.
+* **Objetivos de la tabla:** se agregan los puestos de Europa League y Conference League que da la liga por sí sola. Los que dependen de quién
+  gane una copa, o de la plaza extra por coeficiente, no se ponen. Tablas de la temporada en curso, consultadas el 21-12-2026:
+
+| Liga | Cortes | Fuente y nota |
+|---|---|---|
+| EPL | 4, 5 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Premier_League). El 6.º depende de las copas |
+| LL | 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_La_Liga). El 7.º depende de la Copa del Rey |
+| SA | 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Serie_A) |
+| L1 | 3, 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Ligue_1). El 4.º va a la previa de Champions |
+| POR | 2, 3, 4, 5 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Primeira_Liga) |
+| BUN | 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Bundesliga). Fuera del sistema |
+| ERE | 2, 3, 7 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Eredivisie). Del 4.º al 7.º juegan la eliminatoria europea. Fuera del sistema |
+| MX1 | 8 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Liga_MX_season). Los 8 primeros van directo a la Liguilla; ya no hay play-in |
+| BR1 | 6, sin cambio | [2027](https://en.wikipedia.org/wiki/2027_Campeonato_Brasileiro_S%C3%A9rie_A): la fuente dice 5 plazas en el texto y 6 en la tabla. Por confirmar |
+
+* **Datos ya guardados:** no se tocan. Las predicciones nuevas llevan `crs_version = crs_v3`.

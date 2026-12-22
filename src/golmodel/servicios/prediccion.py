@@ -12,12 +12,14 @@ import json
 import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
 from psycopg.types.json import Jsonb
 
 from golmodel.config import cargar_v3, hash_config
+from golmodel.ingesta.competiciones import compiten, copas_sin_seguir
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos import devig
 from golmodel.modelos.combinacion import matriz_mercado, p_ajustada, p_ajustada_push
@@ -108,16 +110,63 @@ class Contexto:
     sugerencia_ah: dict | None = None
 
 
-def _calendario_crs(conn, ids: list[int], inicio: datetime) -> tuple[pd.DataFrame, bool]:
-    filas = conn.execute("""SELECT equipo_id::text AS equipo, inicio, competicion, es_local, es_liga
-                            FROM calendario_equipos WHERE equipo_id = ANY(%s) AND inicio < %s
-                              AND inicio > %s - interval '10 days'""", (ids, inicio, inicio)).fetchall()
-    dias = [(inicio - timedelta(days=k)).date() for k in range(0, 5)]
-    cub = {r["dia"] for r in conn.execute("SELECT dia FROM calendario_cobertura WHERE dia = ANY(%s)", (dias,))}
-    df = pd.DataFrame(filas, columns=["equipo", "inicio", "competicion", "es_local", "es_liga"])
-    if not df.empty:
-        df["inicio"] = pd.to_datetime(df["inicio"], utc=True)
-    return df, set(dias) <= cub
+def _copas_a_la_vista(conn, cfg: dict, desde: datetime, hasta: datetime, ahora: datetime) -> bool:
+    """¿Todo partido de copa entre `desde` y `hasta` lo tuvo a la vista una revisión de The Odds API anterior a él y a `ahora`? Cada una
+    (`Pipeline._competiciones_mercado`) trae los partidos de los próximos `recalculo.dias`; con avisos o a medias pudo dejar alguno fuera."""
+    zona, dias = ZoneInfo(cfg["zona_horaria"]), max(cfg["recalculo"]["dias"]) + 1
+    for r in conn.execute("""SELECT iniciada_en FROM ejecucion_etapas WHERE etapa = 'cuotas' AND estado = 'ok' AND iniciada_en BETWEEN %s AND %s
+                               AND resumen -> 'mercado' ? 'resultados' AND resumen -> 'mercado' -> 'avisos' = '[]' ORDER BY iniciada_en""",
+                          (desde - timedelta(days=dias), ahora)).fetchall():
+        if r["iniciada_en"] > desde:
+            return False                                                    # hueco: hasta `desde` alcanzaba la anterior
+        alcance = datetime.combine(r["iniciada_en"].astimezone(zona).date() + timedelta(days=dias), datetime.min.time(), timezone.utc)
+        desde = max(desde, alcance)
+    return desde >= hasta
+
+
+def _calendario_crs(conn, cfg: dict, partido: dict, ahora: datetime) -> tuple[pd.DataFrame, dict[str, str]]:
+    """Calendario de los dos equipos antes del partido, en sus competiciones (ver `crs.calendario_medible`).
+
+    Sale de `partidos` (la liga propia y las competiciones solo mercado que juegan sus clubes) más lo que otra fuente haya dejado en
+    `calendario_equipos`. No entran el propio partido, su fecha tentativa repetida ni los aplazados o cancelados.
+
+    Se conoce todo lo que jugó un equipo si se descargó el calendario completo de esos días (`calendario_cobertura`) de una fuente que trae a
+    ese equipo, o si el sistema sigue todas las copas de su liga y las revisó a tiempo."""
+    umbral, liga = cfg["crs"]["umbrales"]["fatiga"], partido["liga"]
+    ids, inicio = [partido["local_id"], partido["visitante_id"]], partido["inicio"].astimezone(timezone.utc)
+    q = {"ids": ids, "pid": partido["id"], "ini": inicio, "dias": umbral["dias_calendario"], "liga": partido["liga_id"], "loc": ids[0], "vis": ids[1]}
+    propios = [f for f in conn.execute("""
+        SELECT eq.id::text AS equipo, p.inicio, l.nombre AS competicion, p.local_id = eq.id AS es_local, NOT l.solo_mercado AS es_liga,
+               p.estado IN ('finalizado', 'en_juego') AS jugado, p.estado, l.odds_api_sport_key AS clave
+        FROM unnest(%(ids)s::int[]) AS eq(id) JOIN partidos p ON eq.id IN (p.local_id, p.visitante_id) JOIN ligas l ON l.id = p.liga_id
+        WHERE p.id <> %(pid)s AND p.inicio < %(ini)s AND p.inicio >= %(ini)s - make_interval(days => %(dias)s) AND (l.solo_mercado OR l.id = %(liga)s)
+          AND NOT (p.estado = 'programado' AND (p.liga_id, p.local_id, p.visitante_id) = (%(liga)s, %(loc)s, %(vis)s))
+        ORDER BY p.inicio, l.nombre""", q).fetchall() if f["es_liga"] or compiten(f["clave"] or "", liga, cfg["crs"]["copas"]["ligas"])]
+    # Un partido anotado antes de jugarse está por confirmar: consta que se jugó cuando la fuente lo siguió trayendo ya pasada su hora.
+    ajenos = conn.execute("""SELECT equipo_id::text AS equipo, inicio, competicion, es_local, es_liga, fuente, capturado_en > inicio + interval '2 hours' AS jugado
+                             FROM calendario_equipos WHERE equipo_id = ANY(%(ids)s) AND inicio < %(ini)s - interval '24 hours'
+                               AND inicio >= %(ini)s - make_interval(days => %(dias)s) ORDER BY inicio, competicion""", q).fetchall()
+
+    desde, hasta = inicio - timedelta(hours=umbral["horas_descanso"]), inicio - timedelta(hours=24)
+    dias = [desde.date() + timedelta(days=k) for k in range((hasta.date() - desde.date()).days + 1)]
+    cubiertos = {r["dia"]: r["fuente"] for r in conn.execute("SELECT dia, fuente FROM calendario_cobertura WHERE dia = ANY(%s)", (dias,))}
+    incompleto = {}
+    for eq in map(str, ids):
+        if len(cubiertos) < len(dias) or not set(cubiertos.values()) <= {f["fuente"] for f in ajenos if f["equipo"] == eq}:
+            incompleto[eq] = "no consta que se revisaran todas las copas en esos días"
+    if incompleto:
+        apagadas = {r["clave"] for r in conn.execute("SELECT odds_api_sport_key AS clave FROM ligas WHERE solo_mercado AND NOT activa")}
+        if faltan := copas_sin_seguir(liga, cfg, dias, apagadas):
+            incompleto = dict.fromkeys(incompleto, f"calendario incompleto: {', '.join(faltan)}")
+        elif _copas_a_la_vista(conn, cfg, desde, hasta, ahora):
+            incompleto = {}
+
+    # El mismo partido en las dos fuentes: manda `partidos`, que sabe si se jugó.
+    ajenos = [f for f in ajenos if not any(p["equipo"] == f["equipo"] and abs(p["inicio"] - f["inicio"]) <= timedelta(hours=6) for p in propios)]
+    filas = [f for f in propios if f["estado"] not in ("pospuesto", "cancelado", "abandonado")] + ajenos
+    df = pd.DataFrame(filas, columns=["equipo", "inicio", "competicion", "es_local", "es_liga", "jugado"])
+    df["inicio"] = pd.to_datetime(df["inicio"], utc=True)
+    return crs_mod.calendario_medible(df, [str(x) for x in ids], inicio, ahora, umbral, incompleto)
 
 
 def _ajuste_bajas(conn, partido: dict, equipo_id: int, cfg: dict) -> tuple[float, dict]:
@@ -275,7 +324,7 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
     mm = mmk.matriz if (mmk and mmk.usable) else None
 
     # --- CRS antes de las cuotas justas finales
-    cal, cal_ok = _calendario_crs(conn, [partido["local_id"], partido["visitante_id"]], partido["inicio"])
+    cal, sin_cal = _calendario_crs(conn, cfg, partido, ahora)
     h_liga = hist[hist["liga"] == partido["liga"]]
     tab, sin_tabla = crs_mod.tabla_motivacion(h_liga, partido["liga"], partido["temporada"], partido["inicio"],
                                               cfg["crs"]["jornadas"].get(partido["liga"]), kl, kv, partido["fase"])
@@ -283,7 +332,7 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
         inicio=partido["inicio"], local=kl, visitante=kv,
         p_modelo_local=probabilidad(m, "1X2:1"), p_modelo_visitante=probabilidad(m, "1X2:2"),
         p_mercado_local=p_mk.get("1X2:1"), p_mercado_visitante=p_mk.get("1X2:2"),
-        historial=h_liga, calendario=cal, calendario_completo=cal_ok,
+        historial=h_liga, calendario=cal, calendario_completo=True, sin_calendario=sin_cal,
         tabla=tab, motivo_sin_tabla=sin_tabla, fronteras=cfg["crs"]["objetivos"].get(partido["liga"], []))
     res = crs_mod.calcular(entrada, cfg)
     m_crs = crs_mod.matriz_ajustada(m, res, cfg, gmax) if res.veto else None
