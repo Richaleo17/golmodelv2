@@ -9,7 +9,7 @@ Una «unidad» es el primer nombre bajo `src/golmodel/`: un paquete (`servicios`
 
 | Capa | Unidades | Para qué es | Qué NO puede hacer |
 |---|---|---|---|
-| 0 · Base | `config`, `db`, `momios`, `acceso`, `limites` (y `migraciones`, `usuarios`, que solo usan `db`) | Cargar configuración, abrir conexiones, convertir momios, firmar tokens, validar y acotar lo que llega en una petición | Importar cualquier otra unidad del proyecto |
+| 0 · Base | `config`, `db`, `momios`, `acceso`, `limites` (y `migraciones`, `usuarios`, que solo usan `db`, y `casas`, que solo puede usar `config`) | Cargar configuración, abrir conexiones, convertir momios, firmar tokens, validar y acotar lo que llega en una petición | Importar cualquier otra unidad del proyecto |
 | 1 · Cálculo puro | `modelos`, `motor`, `backtest` | Matemática: Dixon-Coles, mercados, quitar margen, valor, Kelly, tickets, walk-forward | Tocar la base, la red, el reloj o cualquier capa de arriba |
 | 2 · Datos del fútbol | `ingesta` (red: proveedores, cadenas, normalización), `repositorio` (base: partidos, cuotas, ejecuciones) | Traer datos de fuera y guardarlos | Importar `servicios`, `integracion`, `cerebro2`, deportes o entradas |
 | 2b · Deportes | `motor_nfl`, `motor_nba`, `motor_tenis` | Un deporte completo cada uno (ver [06](06_deportes.md)) | Importar a otro deporte, o del núcleo algo que no esté en su fila de R1 |
@@ -25,8 +25,10 @@ base ← cálculo ← datos ← decisión ← integración ← servicios ← ent
 base para un caso de uso, en `servicios`. Si decide o audita un ticket, en la capa 3. Nunca en una ruta de la API, en un
 job ni en una pantalla.
 
-**(objetivo)** Dos módulos nuevos: `casas.py`, en la capa base (catálogo de casas, casa activa y perfil de impuestos;
-solo usa `config`), y `servicios/actualizacion.py`, donde vivirá el orquestador.
+**`casas.py`**, en la capa base, valida y elige el perfil de impuestos; `motor/valor.py` y `motor/bankroll.py` lo importan.
+Recibe la configuración y el entorno como parámetros. El catálogo de casas y la casa activa también irán ahí (objetivo).
+
+**(objetivo)** Un módulo nuevo: `servicios/actualizacion.py`, donde vivirá el orquestador.
 
 ## R1 · Quién puede importar a quién
 
@@ -36,10 +38,10 @@ La tabla exacta vivirá en la prueba (`PUEDE_IMPORTAR`). En resumen:
 |---|---|
 | `config`, `db`, `momios`, `acceso`, `limites` | nada del proyecto |
 | `migraciones`, `usuarios` | `db` |
-| `casas` (objetivo) | `config` |
-| `modelos`, `motor`, `backtest` | entre ellas; `config`, `momios`, `casas` (objetivo) |
+| `casas` | `config` (hoy no importa nada del proyecto) |
+| `modelos`, `motor`, `backtest` | entre ellas; `config`, `momios`, `casas` |
 | `ingesta`, `repositorio` | entre ellas; `modelos`; base |
-| `motor_<x>` | a sí mismo; `ingesta.proveedores.http`, `modelos.devig`, `motor.valor`, `motor.bankroll`, `momios`, `config`. Cuando existan (objetivo): `casas` y `modelos.lineas` |
+| `motor_<x>` | a sí mismo; `ingesta.proveedores.http`, `modelos.devig`, `motor.valor`, `motor.bankroll`, `momios`, `config`, `casas`. Cuando exista (objetivo): `modelos.lineas` |
 | `cerebro2` | cálculo; base |
 | `integracion` | `cerebro2`, `repositorio`, cálculo; base |
 | `servicios` | `integracion`, `cerebro2`, datos, cálculo, deportes; base |
@@ -95,7 +97,7 @@ candado y llama a un servicio: tampoco lleva SQL.
 
 | Archivo | `.execute(` hoy | Objetivo |
 |---|---|---|
-| `api/main.py` | 18 | 0: cada sentencia pasa a una función del dueño de la tabla |
+| `api/main.py` | 16 | 0: cada sentencia pasa a una función del dueño de la tabla |
 | `jobs/automatico.py` | 8 | 0: la agenda pasa a `servicios/agenda.py` y las escrituras a `repositorio.py` |
 | `jobs/cierre.py` | 3 | 0: la lógica pasa a `servicios/cierre.py` |
 

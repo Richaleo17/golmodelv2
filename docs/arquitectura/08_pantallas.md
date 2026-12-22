@@ -17,8 +17,10 @@ Regla: R8. Decisión: [ADR 0011](adr/0011-la-pwa-es-la-pantalla-oficial.md), pro
 4. Las dos cuentan los mismos partidos del día: `/dia` y `/resumen` (solo Streamlit) dejan fuera del conteo los cancelados,
    abandonados y pospuestos, igual que `/panel` (Diario y Ranking).
    - Un partido fuera del conteo sigue en `/dia` y `/resumen` solo si tiene picks, con el motivo en `fuera_del_conteo` y sin
-     mercados. «Exposición» suma los picks que el servicio marca como abiertos (`abierto`), los mismos que el motor cuenta
-     en el tope diario: un pospuesto no se liquida, así que su pick sigue contando.
+     mercados.
+   - «Exposición» es la cuenta del motor (`exposicion_dia_u`, de `servicios/prediccion.py::stake_comprometido`); la pantalla no
+     la suma. Incluye los picks del día que ocupan el tope diario (`en_tope`), liquidados o no, salvo los anulados o
+     descartados, y el Ticket V3 si lleva stake. El pick de un partido pospuesto sigue contando.
    - Cada día abre como una sesión nueva: los filtros, el texto escrito y el resumen generado no pasan de un día a otro. En
      «Capturar cuotas», la tabla y el formulario de una cuota todavía no lo cumplen (objetivo).
    - `/dia` ordena los partidos como `/panel`: por hora, liga y local. Dos partidos de la misma hora no cambian de lugar.
@@ -61,7 +63,9 @@ Una ruta de la API que ninguna pantalla usa se conecta o se retira.
    casa; un porcentaje dice si es del mercado o del modelo ([07_decision.md](07_decision.md)). (objetivo)
 4. **No guarda estado de negocio en el cliente.** En el navegador solo viven la sesión y preferencias. El service worker
    guarda solo la parte estática (`web/sw.js`).
-5. **Escapa todo texto que no escribió el código** antes de ponerlo en la página.
+5. **Escapa todo texto que no escribió el código** antes de ponerlo en la página. Lo comprueban `tests/test_pwa_escapes.py` y
+   `tests/test_ui_escapes.py`. Un origen externo nuevo en `web/` (imágenes, letras, estilos) se agrega también a
+   `CABECERAS_WEB` (`api/main.py`); si no, el navegador lo bloquea.
 6. **Una vista nueva** sigue el patrón de las existentes en `web/app.js` y se anota en la tabla de arriba. Una pantalla
    nueva pide ADR.
 
@@ -73,3 +77,5 @@ Así debe ser. Estado: reservado.
 - Una ruta que modifica datos usa un método distinto de `GET`; una ruta solo para el administrador va bajo `/admin`.
 - Toda ruta valida lo que recibe y le pone límite. Un error responde un mensaje corto, sin detalles internos.
 - Una credencial nunca viaja en una dirección (URL) ni se escribe en un registro.
+- La pantalla completa (Streamlit) no recuerda la sesión: pide la contraseña cada vez que se abre o se recarga. La PWA sí la
+  recuerda, 30 días.

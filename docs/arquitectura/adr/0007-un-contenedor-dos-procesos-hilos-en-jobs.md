@@ -1,6 +1,7 @@
 # ADR 0007 · Un contenedor, dos procesos, una instancia; los hilos nacen en `jobs/`
 
-- **Estado:** propuesto. El punto 1 describe el código; los demás son objetivo.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  El punto 1 describe el código; los demás son objetivo.
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R12, R14, R20, R22, R23
 

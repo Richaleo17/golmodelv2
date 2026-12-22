@@ -9,11 +9,11 @@ con el mercado y muestra el resultado en una app de celular. Decisión de forma:
 
 | Pieza | Dónde está | Qué hace |
 |---|---|---|
-| Código | `src/golmodel/` (12 paquetes y 8 módulos de raíz) | Todo el backend |
+| Código | `src/golmodel/` (12 paquetes y 10 módulos de raíz) | Todo el backend |
 | Base | PostgreSQL, esquema `golmodel` (`db/schema.sql` + `db/seed.sql` + `db/migraciones/`) | Único estado duradero |
 | App del celular (PWA) | `web/`, servida por la API en `/app/` | La pantalla del producto. Ser la única es (objetivo) |
 | Streamlit | `ui/app.py` | Pantalla local, congelada: no recibe funciones nuevas |
-| Configuración | `config/config.yaml`, `config/v3_umbrales.yaml` y archivos de datos manuales | Reglas y umbrales |
+| Configuración | `config/config.yaml`, `config/v3_umbrales.yaml`, `config/casas.yaml` y archivos de datos manuales | Reglas, umbrales y perfiles de impuestos |
 | Scripts manuales | `scripts/` | Cargas, backtests y arranque |
 | Pruebas | `tests/` y `db/tests/` | `tests/test_arquitectura.py` vigilará esta norma (objetivo) |
 
@@ -56,7 +56,7 @@ El orden de arranque está en `scripts/arranque_nube.sh` y el despliegue en `ren
 ```mermaid
 flowchart BT
   subgraph L0["Base (sin imports internos)"]
-    base["config · db · momios · acceso · limites"]
+    base["config · db · momios · acceso · limites · casas"]
   end
   subgraph L1["Cálculo puro (sin base ni red)"]
     calc["modelos · motor · backtest"]

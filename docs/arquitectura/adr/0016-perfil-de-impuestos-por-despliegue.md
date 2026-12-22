@@ -1,7 +1,7 @@
 # ADR 0016 · Perfil de impuestos por despliegue
 
-- **Estado:** propuesto. Todo es objetivo. El dueño ya eligió el perfil por defecto (`mx_cdmx`, 21-dic-2026); falta su
-  firma en el ADR.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  El punto 1 ya está en el código y las cuentas del 3 ya están escritas en `motor/`, sin uso; lo demás es objetivo.
 - **Fecha:** 2026-12-21
 - **Reglas que toca:** R29 (la parte «neta»), R30 (de dónde sale el perfil)
 

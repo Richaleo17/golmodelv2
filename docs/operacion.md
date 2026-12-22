@@ -55,7 +55,7 @@ Las de integración necesitan PostgreSQL vía `GOLMODEL_TEST_ADMIN_DSN`; sin él
 
 - **Solo las que no usan base:** `pytest $(grep -v '^#' tests/suite_rapida.txt)`, o `pytest -m "not base"`.
 - **En cada pull request y en cada cambio a `main`** corren los jobs `pruebas` (todo, con base) y `rapida` (sin base). `tests/exclusiones_ci.txt` lista las pruebas que ahí no bloquean, con su motivo.
-- **`pruebas` suma seis partes.** La suite corre repartida en `parte 1` a `parte 6`, al mismo tiempo; si `pruebas` sale en rojo, la falla está en la parte en rojo. Para repetir una en tu computadora: `pytest --parte=2/6` (con la misma base de pruebas). Un archivo de prueba nuevo entra solo. Si las partes se acercan a su tope de 30 minutos, se agrega una en `.github/workflows/pruebas.yml`: el número en `matrix` y su línea en `outputs`.
+- **`pruebas` suma seis partes.** La suite corre repartida en `parte 1` a `parte 6`, al mismo tiempo; si `pruebas` sale en rojo, la falla está en la parte en rojo; si ninguna parte está en rojo, falló la suma y el motivo sale en el propio job `pruebas`. GitHub crea ese check cuando terminan las partes. Para repetir una en tu computadora: `pytest --parte=2/6` (con la misma base de pruebas). Un archivo de prueba nuevo entra solo. Si las partes se acercan a su tope de 30 minutos, se agrega una en `.github/workflows/pruebas.yml`: el número en `matrix` y su línea en `outputs`.
 - **Cada noche** corre `nocturna`: todo, también las excluidas. Es informativa: si algo falla lo deja como aviso en la pestaña Actions y no detiene despliegues.
 
 ```bash

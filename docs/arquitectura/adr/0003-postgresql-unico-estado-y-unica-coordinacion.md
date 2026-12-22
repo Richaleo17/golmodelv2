@@ -1,6 +1,7 @@
 # ADR 0003 · PostgreSQL es el único estado duradero y la única coordinación entre procesos
 
-- **Estado:** propuesto. Describe algo que el código ya cumple **en parte**.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  Describe algo que el código ya cumple **en parte**.
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R11, R14, R22
 

@@ -1,6 +1,7 @@
 # ADR 0008 · Un paquete aislado por deporte, con contrato de cuatro funciones
 
-- **Estado:** propuesto. Describe algo que el código ya cumple; el punto 5 es objetivo.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  Describe algo que el código ya cumple; el punto 5 es objetivo.
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R13
 
@@ -14,8 +15,8 @@
 
 ## Decisión
 1. Cada deporte es un paquete `motor_<x>/` aislado: no importa a otro deporte, y del núcleo solo lo que es común a todos:
-   `ingesta.proveedores.http`, `modelos.devig`, `motor.valor`, `motor.bankroll`, `momios`, `config` y, cuando existan
-   (objetivo), `casas` y `modelos.lineas`. El fútbol solo lo conoce en las entradas y en `servicios/parlays_usuario.py`.
+   `ingesta.proveedores.http`, `modelos.devig`, `motor.valor`, `motor.bankroll`, `momios`, `config`, `casas` y, cuando
+   exista (objetivo), `modelos.lineas`. El fútbol solo lo conoce en las entradas y en `servicios/parlays_usuario.py`.
 2. El contrato son las cuatro funciones de `servicio.py` y la clase `Fuente<X>` de `datos.py` (firmas en
    `06_deportes.md`).
 3. Cada deporte escribe solo tablas con su prefijo.

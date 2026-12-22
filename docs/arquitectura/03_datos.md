@@ -59,7 +59,7 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `calibracion_kpi` | `servicios/calibracion_kpi.py` | — |
 | | `versiones_calibrador_tickets` | `integracion/almacen_calibradores.py` | un script manual, fuera de `src/` |
 | Decisión | `auditoria_decisiones`, `evaluaciones_riesgo` | `cerebro2/persistencia.py` | — |
-| Dinero | `picks`, `pick_eventos` | `servicios/prediccion.py` | `api/main.py` (`pick_eventos`) |
+| Dinero | `picks`, `pick_eventos` | `servicios/prediccion.py` | — |
 | | `pick_liquidaciones`, `parlay_liquidaciones` | `servicios/liquidacion.py` | — |
 | | `parlays_registro` | `servicios/parlays_usuario.py` | — |
 | | `dashboard_registro` | `servicios/aciertos.py` | — |
@@ -70,7 +70,7 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `migraciones` | `migraciones.py` | — |
 | Otros deportes | `nfl_*`, `nba_*`, `tenis_*` | el `servicio.py` de su paquete `motor_<x>/` (R13) | — |
 
-**Se cumple hoy: en parte**: 18 escrituras ajenas en 11 tablas. **(objetivo)** Todas pasan por funciones del dueño.
+**Se cumple hoy: en parte**: 17 escrituras ajenas en 10 tablas. **(objetivo)** Todas pasan por funciones del dueño.
 
 **(objetivo)** Las tablas nuevas de la remodelación y su dueño están en el
 [ADR 0018](adr/0018-tablas-nuevas-de-la-remodelacion.md). Cada una entra a la tabla de arriba en el cambio que la crea.
@@ -82,6 +82,8 @@ R10 dice quién ejecuta el SQL; R10b dice quién **decide**. Del resultado depen
   `repositorio.py::upsert_partido`, `servicios/calendario_espn.py` (`_aplicar` y `_actualizar`) y la ruta
   `api/main.py::post_conflicto`. Los demás escritores de `partidos` solo guardan identificadores de proveedor y marcas
   de captura.
+- La fase del partido (`partidos.fase`) la escribe solo el dueño: al crearlo, `repositorio.py::upsert_partido`; después,
+  `repositorio.py::fijar_fase`, que también llama `servicios/calendario_espn.py`.
 - **(objetivo)** `repositorio.py` tiene una función única, `aplicar_resultado`, con una sola política de confirmación:
   la de la invariante 8 ([07_decision.md](07_decision.md)). Nadie más escribe `resultado_confirmado` ni `cancelado`.
 

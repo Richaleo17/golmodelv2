@@ -4,7 +4,8 @@
 > antes de empezar. Si un cambio necesita romper una regla, se detiene y se pide aprobación al dueño con un ADR
 > (ver «Cómo se cambia la arquitectura»). Decisión: [ADR 0001](adr/0001-la-documentacion-de-arquitectura-es-la-norma.md).
 
-Describe la rama `main`, que es la que despliega Render. Estado medido en el commit `99e049e` (21-dic-2026).
+Describe la rama `main`, que es la que despliega Render. Estado medido en el commit `99e049e` (21-dic-2026)
+y puesto al día con cada cambio que se une después.
 
 ## Cómo leer estos documentos
 
@@ -52,7 +53,7 @@ Describe la rama `main`, que es la que despliega Render. Estado medido en el com
 | R2 | Nadie importa a las entradas (`api`, `jobs`, `diag`); solo `api` puede importar `jobs` | en parte (1) |
 | R3 | Cero ciclos de import al cargar módulos | sí |
 | R6 | El cálculo (`modelos`, `motor`, `backtest`) no toca la base ni la red | sí |
-| R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | no (`.execute(`: 18 en `api/main.py`, 8 en `jobs/automatico.py`, 3 en `jobs/cierre.py`) |
+| R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | no (`.execute(`: 16 en `api/main.py`, 8 en `jobs/automatico.py`, 3 en `jobs/cierre.py`) |
 | R18 | `api/main.py` no crece: tope de 49 rutas, que baja a 34; las nuevas van en `api/rutas/<tema>.py` | sí (tope); `api/rutas/` (objetivo) |
 | R21 | La lógica no lee el reloj del sistema: recibe `ahora` como parámetro | en parte (3) |
 
@@ -60,7 +61,7 @@ Describe la rama `main`, que es la que despliega Render. Estado medido en el com
 | # | Regla | Hoy |
 |---|---|---|
 | R9 | Nadie hace `UPDATE`, `DELETE` ni `TRUNCATE` sobre las 18 tablas inmutables. Única excepción: la purga de filas de backtest | sí |
-| R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (18 escrituras ajenas en 11 tablas) |
+| R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (17 escrituras ajenas en 10 tablas) |
 | R10b | Una sola función del dueño de `partidos` decide el resultado confirmado y el cancelado, con una sola política | no (3 archivos) |
 | R11 | `src/` no escribe archivos: todo estado duradero vive en PostgreSQL | sí |
 | R16 | Solo las entradas y el orquestador confirman o deshacen transacciones (`commit` y `rollback`) | en parte (5 archivos) |
@@ -92,7 +93,7 @@ Describe la rama `main`, que es la que despliega Render. Estado medido en el com
 |---|---|---|
 | R8 | Las pantallas solo hablan con la API por HTTP; no calculan probabilidades ni dinero | en parte (imports: sí; `web/app.js` todavía calcula) |
 | R13 | Cada deporte es un paquete aislado `motor_<x>/` con el contrato de cuatro funciones y tablas `<x>_*` | sí |
-| R29 | EV, cuota mínima, stake y ganancia salen solo de `motor/valor.py` y `motor/bankroll.py`, con cuota neta de impuestos | (objetivo); la parte «neta» depende del [ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md), sin firmar |
+| R29 | EV, cuota mínima, stake y ganancia salen solo de `motor/valor.py` y `motor/bankroll.py`, con cuota neta de impuestos | (objetivo); la parte «neta», en el [ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md) |
 | R30 | Toda cuota manual, pick, boleto registrado y liquidación lleva el `casa_id` de una casa real; la casa de referencia nunca es la de ejecución | (objetivo); depende del [ADR 0009](adr/0009-tres-probabilidades-y-casas.md), sin firmar |
 | R32 | Nada que cambie una probabilidad mostrada o un stake se activa por ser el mínimo de una rejilla: exige prueba prerregistrada, histéresis y modo sombra | (objetivo); depende del [ADR 0015](adr/0015-activar-solo-con-prueba-prerregistrada.md), sin firmar |
 
@@ -145,19 +146,19 @@ que el código ya hace.
 |---|---|---|---|
 | [0001](adr/0001-la-documentacion-de-arquitectura-es-la-norma.md) | La documentación de arquitectura es la norma y se vigila con pruebas | **aceptado** 21-dic-2026 | empieza con esta carpeta |
 | [0002](adr/0002-monolito-por-capas-sin-reescribir.md) | Monolito por capas; no se reescribe | **aceptado** 21-dic-2026 | en parte |
-| [0003](adr/0003-postgresql-unico-estado-y-unica-coordinacion.md) | PostgreSQL es el único estado duradero y la única coordinación entre procesos | propuesto | en parte |
+| [0003](adr/0003-postgresql-unico-estado-y-unica-coordinacion.md) | PostgreSQL es el único estado duradero y la única coordinación entre procesos | **aceptado** 22-dic-2026 | en parte |
 | [0004](adr/0004-inmutabilidad-por-triggers.md) | Lo registrado no se modifica: inmutabilidad por triggers | propuesto | sí |
 | [0005](adr/0005-un-dueno-por-tabla.md) | Un dueño por tabla | **aceptado** 21-dic-2026 | en parte |
-| [0006](adr/0006-una-puerta-de-red-cadenas-y-presupuesto.md) | Una puerta de red, cadenas de respaldo y presupuesto | propuesto | en parte |
-| [0007](adr/0007-un-contenedor-dos-procesos-hilos-en-jobs.md) | Un contenedor, dos procesos, una instancia; los hilos nacen en `jobs/` | propuesto | en parte |
-| [0008](adr/0008-un-paquete-por-deporte.md) | Un paquete aislado por deporte con contrato de cuatro funciones | propuesto | en parte |
+| [0006](adr/0006-una-puerta-de-red-cadenas-y-presupuesto.md) | Una puerta de red, cadenas de respaldo y presupuesto | **aceptado** 22-dic-2026 | en parte |
+| [0007](adr/0007-un-contenedor-dos-procesos-hilos-en-jobs.md) | Un contenedor, dos procesos, una instancia; los hilos nacen en `jobs/` | **aceptado** 22-dic-2026 | en parte |
+| [0008](adr/0008-un-paquete-por-deporte.md) | Un paquete aislado por deporte con contrato de cuatro funciones | **aceptado** 22-dic-2026 | en parte |
 | [0009](adr/0009-tres-probabilidades-y-casas.md) | Tres probabilidades por partido; la casa de referencia no es la de ejecución | propuesto | en parte |
-| [0010](adr/0010-dos-auditores-cerebro-2.md) | Dos auditores distintos llamados «Cerebro 2» | propuesto | sí |
+| [0010](adr/0010-dos-auditores-cerebro-2.md) | Dos auditores distintos llamados «Cerebro 2» | **aceptado** 22-dic-2026 | sí |
 | [0011](adr/0011-la-pwa-es-la-pantalla-oficial.md) | La PWA es la única pantalla; Streamlit se congela | propuesto (el dueño ya contestó la pregunta; falta su firma) | en parte |
-| [0012](adr/0012-configuracion-yaml-y-entorno.md) | Reglas en YAML dentro de la imagen; secretos e interruptores en variables de entorno | propuesto | en parte |
-| [0013](adr/0013-migraciones-solo-hacia-adelante.md) | Esquema base más migraciones numeradas, solo hacia adelante | propuesto | sí |
+| [0012](adr/0012-configuracion-yaml-y-entorno.md) | Reglas en YAML dentro de la imagen; secretos e interruptores en variables de entorno | **aceptado** 22-dic-2026 | en parte |
+| [0013](adr/0013-migraciones-solo-hacia-adelante.md) | Esquema base más migraciones numeradas, solo hacia adelante | **aceptado** 22-dic-2026 | sí |
 | [0014](adr/0014-pruebas-antes-de-desplegar.md) | Pruebas antes de desplegar a producción | **aceptado** 21-dic-2026 | en parte |
 | [0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) | Nada que cambie una probabilidad mostrada o un stake se activa sin prueba prerregistrada | propuesto | no |
-| [0016](adr/0016-perfil-de-impuestos-por-despliegue.md) | Perfil de impuestos por despliegue, sobre el pago bruto hasta verificar la base | propuesto | no |
+| [0016](adr/0016-perfil-de-impuestos-por-despliegue.md) | Perfil de impuestos por despliegue, sobre el pago bruto hasta verificar la base | **aceptado** 22-dic-2026 | en parte |
 | [0017](adr/0017-regla-de-dinero-real.md) | La regla de dinero real usa CLV neto, por casa, en hitos fijos y con estado «No» | propuesto | no |
-| [0018](adr/0018-tablas-nuevas-de-la-remodelacion.md) | Tablas nuevas de la remodelación: qué guarda cada una, quién la escribe y si es inmutable | propuesto | no |
+| [0018](adr/0018-tablas-nuevas-de-la-remodelacion.md) | Tablas nuevas de la remodelación: qué guarda cada una, quién la escribe y si es inmutable | **aceptado** 22-dic-2026 | no |

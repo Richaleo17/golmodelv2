@@ -12,6 +12,8 @@ Reglas: R25, R26. Decisiones: [ADR 0001](adr/0001-la-documentacion-de-arquitectu
   `parte 6`), cada una con su PostgreSQL, y `pruebas` queda en verde solo si todas corrieron y pasaron y entre todas suman
   el conjunto completo (`.github/suma_partes.py`). El reparto sale del nombre de cada archivo (`tests/partes.py`): no hay
   lista, y un archivo nuevo entra solo.
+- Si falla una prueba, la falla está en su parte. Si lo que falla es la suma de las partes, el motivo sale en el propio job
+  `pruebas`. GitHub crea ese check cuando terminan las partes.
 - Cada noche corre **`nocturna`** (`.github/workflows/nocturna.yml`), sobre `main`: la suite completa, como aviso.
 - Render espera a que las comprobaciones pasen (`autoDeployTrigger: checksPass` en `render.yaml`).
 - Cada PR llena la plantilla (`.github/pull_request_template.md`). `.github/CODEOWNERS` pide la revisión del dueño para

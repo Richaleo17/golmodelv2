@@ -80,7 +80,7 @@ Estado: reservado. Cómo se vigila: [reglas reservadas en la prueba](09_proceso_
 |---|---|---|
 | `config/config.yaml` | Reglas y umbrales del producto: ligas, cadenas, mercado, valor, banca, CRS, deportes. También los umbrales del auditor de piernas (`parlays_usuario.cerebro2`) | PR y despliegue (va dentro de la imagen) |
 | `config/v3_umbrales.yaml` | Umbrales prerregistrados del Ticket V3 y del auditor de riesgo del ticket | PR y despliegue, y nota en `docs/v3_umbrales_prerregistro.md` |
-| `config/casas.yaml` (objetivo) | Catálogo de casas y perfiles de impuestos | PR y despliegue |
+| `config/casas.yaml` | Perfiles de impuestos. También el catálogo de casas (objetivo) | PR y despliegue |
 | `config/alias_equipos.yaml`, `sedes.yaml`, `bajas.yaml`, `motivacion.yaml`, `selecciones_resultados_extra.csv` | **Datos manuales**, no reglas | PR y despliegue |
 | Variables de entorno | Secretos, interruptores y datos propios de cada despliegue | Panel de Render o `.env` local |
 | Base de datos | Lo que cambia sin desplegar: catálogo, alias, usuarios, versiones de modelo y de calibrador | La propia app |

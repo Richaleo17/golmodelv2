@@ -1,6 +1,7 @@
 # ADR 0013 · Esquema base más migraciones numeradas, solo hacia adelante
 
-- **Estado:** propuesto. Describe el código.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  Describe el código.
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R19
 
