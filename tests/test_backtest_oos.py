@@ -24,6 +24,8 @@ from golmodel.modelos.incertidumbre import ResultadoGateIncert
 from tests.test_integracion_cestas import DF, FECHAS, INICIO, _mundo
 from tests.test_tickets import _cfg
 
+pytestmark = pytest.mark.repartible            # la tercera parte del tiempo de la suite; ninguna prueba depende de otra (tests/partes.py)
+
 RAIZ = Path(__file__).resolve().parents[1]
 PROTO = {"grid": [0.1, 0.2], "min_cestas_entre_ligas": 10, "min_dias_cobertura": 5, "reduccion_logloss_min": 0.01, "ic_nivel": 0.99,
          "bootstrap_n": 500, "folds_estables_min": 2}

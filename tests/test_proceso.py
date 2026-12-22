@@ -84,9 +84,9 @@ def _flujo(nombre: str) -> dict:
 
 
 def test_las_comprobaciones_exigen_la_base():
-    """El job obligatorio se llama «pruebas»; él, la suite rápida y la nocturna fallan, no se saltan, si no hay base."""
+    """Las partes que suma el job obligatorio «pruebas», la suite rápida y la nocturna fallan, no se saltan, si no hay base."""
     pruebas, nocturna = _flujo("pruebas.yml")["jobs"], _flujo("nocturna.yml")["jobs"]
-    for job in (pruebas["pruebas"], pruebas["rapida"], nocturna["nocturna"]):
+    for job in (pruebas["partes"], pruebas["rapida"], nocturna["nocturna"]):
         assert job["env"]["GOLMODEL_REQUIRE_DB"] == "1"
     assert "services" not in pruebas["rapida"]                         # sin base: si un archivo de la lista la usa, sale rojo
     assert "exclusiones_ci" not in (RAIZ / ".github/workflows/nocturna.yml").read_text(encoding="utf-8").split("\njobs:")[1]

@@ -8,6 +8,10 @@ Reglas: R25, R26. Decisiones: [ADR 0001](adr/0001-la-documentacion-de-arquitectu
   Durante la remodelación, las tareas se juntan en `remodelacion`, que llega a `main` por PR ([EN_OBRA.md](EN_OBRA.md)).
 - En cada PR y en cada cambio a `main` corren dos comprobaciones (`.github/workflows/pruebas.yml`): **`pruebas`**, con el
   esquema SQL y la suite completa sobre PostgreSQL, y **`rapida`**, un aviso temprano sin base.
+- `pruebas` no corre las pruebas ella misma. La suite completa se reparte en seis partes que corren a la vez (`parte 1` a
+  `parte 6`), cada una con su PostgreSQL, y `pruebas` queda en verde solo si todas corrieron y pasaron y entre todas suman
+  el conjunto completo (`.github/suma_partes.py`). El reparto sale del nombre de cada archivo (`tests/partes.py`): no hay
+  lista, y un archivo nuevo entra solo.
 - Cada noche corre **`nocturna`** (`.github/workflows/nocturna.yml`), sobre `main`: la suite completa, como aviso.
 - Render espera a que las comprobaciones pasen (`autoDeployTrigger: checksPass` en `render.yaml`).
 - Cada PR llena la plantilla (`.github/pull_request_template.md`). `.github/CODEOWNERS` pide la revisión del dueño para
@@ -22,7 +26,7 @@ Reglas: R25, R26. Decisiones: [ADR 0001](adr/0001-la-documentacion-de-arquitectu
 
 | Comprobación | Qué corre | Cuándo | ¿Bloquea? |
 |---|---|---|---|
-| `pruebas` | el esquema SQL y toda la suite con PostgreSQL, menos las pruebas de `tests/exclusiones_ci.txt`; sin base, falla: no se salta | en cada PR y en cada cambio a `main` | sí: es la obligatoria para unir, y Render la espera |
+| `pruebas` | el esquema SQL y toda la suite con PostgreSQL, menos las pruebas de `tests/exclusiones_ci.txt`, repartido en `parte 1` a `parte 6`; sin base, falla: no se salta | en cada PR y en cada cambio a `main` | sí: es la obligatoria para unir, y Render la espera, igual que a cada parte |
 | `rapida` | los archivos de `tests/suite_rapida.txt`, que no usan base | igual | sí: Render la espera |
 | `nocturna` | toda la suite, también las pruebas excluidas | cada noche, sobre `main` | no: deja un aviso |
 | `arquitectura` (objetivo) | `tests/test_arquitectura.py` | en cada PR | sí |
