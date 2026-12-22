@@ -4,6 +4,7 @@ Sin base de datos: el candado y la PWA estática no la necesitan (las rutas con 
 Se verifica que: sin contraseña y en red NADA se sirve; con contraseña los datos exigen token; el lector no puede escribir; el limitador frena la adivinanza; la PWA nunca cachea la API."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import struct
@@ -11,18 +12,20 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from golmodel import acceso
 from golmodel.api import main, seguridad
 
-WEB = Path(__file__).resolve().parents[1] / "web"
-ADMIN, LECTOR = "clave-admin-1", "clave-lector-2"
+RAIZ = Path(__file__).resolve().parents[1]
+WEB = RAIZ / "web"
+ADMIN, LECTOR, SECRETO = "clave-admin-1", "clave-lector-2", "secreto-de-prueba-3"
 
 
 @pytest.fixture(autouse=True)
 def limpio(monkeypatch):
-    for v in ("APP_PASSWORD", "APP_VIEWER_PASSWORD", "APP_SECRET", "UI_BIND"):
+    for v in ("APP_PASSWORD", "APP_VIEWER_PASSWORD", "APP_SECRET", "UI_BIND", "RENDER"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(seguridad, "limitador", acceso.Limitador())
 
@@ -126,14 +129,13 @@ def test_el_limitador_frena_la_adivinanza_incluso_con_la_clave_buena(cli, monkey
     seguridad.limitador = acceso.Limitador()
 
 
-def test_un_login_exitoso_reinicia_los_fallos(cli, monkeypatch):
+def test_un_login_exitoso_no_cambia_los_fallos_anteriores(cli, monkeypatch):
     con_claves(monkeypatch)
     for _ in range(4):
-        login(cli, "mala")
+        assert login(cli, "mala").status_code == 401
     assert login(cli, ADMIN).status_code == 200
-    for _ in range(4):
-        assert login(cli, "mala").status_code == 401                                            # el contador volvió a cero
-    assert login(cli, ADMIN).status_code == 200
+    assert login(cli, "mala").status_code == 401                                                # quinto fallo en 10 min
+    assert login(cli, ADMIN).status_code == 429
 
 
 def test_modo_abierto_no_pide_nada(cli, monkeypatch):
@@ -159,10 +161,26 @@ def test_en_red_sin_contrasena_o_configuracion_invalida_no_se_sirve_nada(cli, mo
     ({"RENDER": "true", "APP_PASSWORD": "   "}, "sin_clave"),                                 # una clave en blanco no cuenta como clave
     ({"RENDER": "true", "UI_BIND": ""}, "sin_clave"),
     ({"RENDER": "true", "UI_BIND": "0.0.0.0"}, "sin_clave"),
+    ({"RENDER": "true", "UI_BIND": "127.0.0.1"}, "sin_clave"),                                # en Render ningún UI_BIND cuenta como uso local
+    ({"RENDER": "true", "UI_BIND": "localhost", "APP_SECRET": "x"}, "sin_clave"),
+    ({"RENDER": "true", "UI_BIND": "::1"}, "sin_clave"),
     ({"RENDER": "true", "APP_VIEWER_PASSWORD": LECTOR}, "config_invalida"),
-    ({"RENDER": "true", "APP_PASSWORD": ADMIN}, "login"),
+    ({"RENDER": "true", "APP_VIEWER_PASSWORD": LECTOR, "APP_SECRET": "x"}, "config_invalida"),
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN}, "sin_secreto"),                               # en Render, APP_SECRET es obligatoria
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN, "APP_SECRET": "  "}, "sin_secreto"),
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN, "UI_BIND": "127.0.0.1"}, "sin_secreto"),
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN, "APP_SECRET": SECRETO}, "login"),
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN, "APP_VIEWER_PASSWORD": LECTOR, "APP_SECRET": SECRETO, "UI_BIND": "127.0.0.1"}, "login"),
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN, "APP_SECRET": "a" * 15}, "sin_secreto"),       # mínimo 16 caracteres, como DIAG_TOKEN
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN, "APP_SECRET": f"  {'a' * 15}  "}, "sin_secreto"),
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN, "APP_SECRET": "a" * 16}, "login"),
+    ({"APP_PASSWORD": ADMIN, "APP_SECRET": "a" * 15}, "sin_secreto"),                         # si se define, el mínimo vale en todas partes
+    ({"APP_PASSWORD": ADMIN, "APP_SECRET": "a" * 16}, "login"),
+    ({"APP_SECRET": "a" * 15}, "abierto"),                                                    # sin contraseñas y en local no se firma nada
     ({}, "abierto"),                                                                          # en tu computadora: como siempre
+    ({"UI_BIND": "127.0.0.1"}, "abierto"),
     ({"UI_BIND": ""}, "sin_clave"),
+    ({"APP_PASSWORD": ADMIN}, "login"),                                                       # fuera de Render, APP_SECRET no es obligatoria
 ])
 def test_modo_segun_el_entorno(env, esperado):
     assert seguridad.modo(env) == esperado
@@ -181,11 +199,106 @@ def test_render_sin_clave_no_muestra_nada(cli, monkeypatch):
 def test_render_con_clave_pide_login(cli, monkeypatch):
     monkeypatch.setenv("RENDER", "true")
     monkeypatch.setenv("APP_PASSWORD", ADMIN)
+    monkeypatch.setenv("APP_SECRET", SECRETO)
     assert cli.get("/auth/estado").json() == {"modo": "login"}
     assert cli.get("/docs").status_code == 401
     r = login(cli, ADMIN)
     assert r.status_code == 200 and r.json()["rol"] == "admin"
     assert cli.get("/docs", headers=cabecera(r.json()["token"])).status_code == 200
+
+
+def test_render_sin_app_secret_no_deja_entrar_y_dice_que_falta(cli, monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    con_claves(monkeypatch)
+    token = acceso.crear_token(acceso.ADMIN, SEC)
+    assert cli.get("/auth/estado").json() == {"modo": "sin_secreto"}
+    r = login(cli, ADMIN)
+    assert r.status_code == 503 and "APP_SECRET" in r.json()["detail"] and "Render" in r.json()["detail"]      # la PWA enseña este texto
+    for ruta in ("/estado", "/panel/hoy", "/docs"):
+        assert cli.get(ruta, headers=cabecera(token)).status_code == 503
+    for ruta in ("/salud", "/_stcore/health", "/app/"):                                       # el chequeo de salud no tira el despliegue
+        assert cli.get(ruta).status_code == 200
+
+
+def test_cada_modo_cerrado_dice_que_variable_poner_y_donde():
+    esperado = {"sin_clave": "APP_PASSWORD", "config_invalida": "APP_PASSWORD", "sin_secreto": "APP_SECRET"}
+    assert set(seguridad.MENSAJE_MODO) == set(esperado)
+    for modo, variable in esperado.items():
+        assert variable in seguridad.MENSAJE_MODO[modo] and "Environment" in seguridad.MENSAJE_MODO[modo], modo      # así se llama la pestaña en Render
+    assert "16 caracteres" in seguridad.MENSAJE_MODO["sin_secreto"]
+
+
+# ------------------------------------------------------------------ sesiones ligadas a las contraseñas
+@pytest.mark.parametrize("cambio", [{"APP_PASSWORD": "otra-admin-3"}, {"APP_VIEWER_PASSWORD": "otra-lector-4"}, {"APP_VIEWER_PASSWORD": None},
+                                    {"APP_SECRET": "otro-secreto-de-prueba-4"}])
+def test_cambiar_clave_invalida_tokens_con_app_secret(cli, monkeypatch, cambio):
+    con_claves(monkeypatch)
+    monkeypatch.setenv("APP_SECRET", SECRETO)
+    tokens = [login(cli, c).json()["token"] for c in (ADMIN, LECTOR)]
+    tokens.append(acceso.crear_token(acceso.LECTOR, acceso.secreto(ADMIN, LECTOR, {"APP_SECRET": SECRETO}), uid=7))      # persona con código propio
+    assert [cli.get("/docs", headers=cabecera(t)).status_code for t in tokens] == [200, 200, 200]
+    for k, v in cambio.items():
+        monkeypatch.setenv(k, v) if v else monkeypatch.delenv(k)
+    assert [cli.get("/docs", headers=cabecera(t)).status_code for t in tokens] == [401, 401, 401]
+
+
+def test_firma_no_ascii_da_401(cli, monkeypatch):
+    con_claves(monkeypatch)
+    for token in ("admin.9999999999.ñ", "lector.9999999999.7.ñ", "admin.9999999999." + "é" * 32, "ñ"):
+        r = cli.get("/estado", headers={"Authorization": f"Bearer {token}".encode("latin-1")})
+        assert r.status_code == 401 and r.json() == {"detail": "No autenticado: inicia sesión."}
+
+
+@pytest.mark.parametrize("cabecera_", [
+    b"", b"Bearer", b"Bearer ", b"Basic abc", b"\xff\xfe", b"Bearer \xff", "Bearer admin.9999999999.ñ".encode(),
+    b"Bearer admin9999999999", b"Bearer ..", b"Bearer ...", b"Bearer admin.9999999999.", b"Bearer lector.9999999999..x", b"Bearer lector.9999999999.x.y",
+    b"Bearer !!!=.===.%%%", b"Bearer eyJhbGciOi=.eyJ.@@", b"Bearer admin.1e400.x", "Bearer admin.²³.x".encode("latin-1"),
+    b"Bearer " + b"a" * 60_000, b"Bearer " + b"." * 60_000, b"Bearer admin." + b"9" * 5_000 + b".x", b"Bearer lector.9999999999." + b"9" * 5_000 + b".x",
+], ids=range(21))
+def test_un_token_mal_formado_da_401(cli, monkeypatch, cabecera_):
+    con_claves(monkeypatch)
+    r = cli.get("/estado", headers={"Authorization": cabecera_})
+    assert r.status_code == 401 and r.json() == {"detail": "No autenticado: inicia sesión."}
+
+
+# ------------------------------------------------------------------ arranque en la nube
+def _arranque(monkeypatch, capsys, **entorno) -> str:
+    spec = importlib.util.spec_from_file_location("iniciar_nube", RAIZ / "scripts/iniciar_nube.py")
+    iniciar_nube = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(iniciar_nube)
+    monkeypatch.delenv("DATABASE_URL", raising=False)                                         # termina antes de buscar la base
+    for k, v in entorno.items():
+        monkeypatch.setenv(k, v)
+    assert iniciar_nube.main() == 1
+    salida = capsys.readouterr()
+    return salida.out + salida.err
+
+
+@pytest.mark.parametrize("entorno,variable", [
+    ({"APP_PASSWORD": ADMIN, "APP_VIEWER_PASSWORD": LECTOR}, "APP_SECRET"),
+    ({"APP_PASSWORD": ADMIN, "APP_SECRET": "valor-corto-9"}, "APP_SECRET"),
+    ({"APP_SECRET": "valor-secreto-9"}, "APP_PASSWORD"),
+    ({"APP_VIEWER_PASSWORD": LECTOR, "APP_SECRET": "valor-secreto-9"}, "APP_PASSWORD"),
+])
+def test_el_arranque_dice_en_el_log_que_variable_falta_sin_mostrar_valores(monkeypatch, capsys, entorno, variable):
+    log = _arranque(monkeypatch, capsys, RENDER="true", **entorno)
+    assert "ACCESO CERRADO" in log and variable in log
+    assert not any(v in log for v in entorno.values())
+
+
+def test_el_arranque_no_avisa_si_el_acceso_esta_completo(monkeypatch, capsys):
+    log = _arranque(monkeypatch, capsys, RENDER="true", APP_PASSWORD=ADMIN, APP_SECRET=SECRETO)
+    assert "ACCESO" not in log and ADMIN not in log and SECRETO not in log
+
+
+def test_el_despliegue_declara_la_app_en_red_y_pide_las_variables_de_acceso():
+    servicio = next(s for s in yaml.safe_load((RAIZ / "render.yaml").read_text())["services"] if s["name"] == "golmodelv2")
+    variables = {v["key"]: v for v in servicio["envVars"]}
+    assert variables["UI_BIND"] == {"key": "UI_BIND", "value": "0.0.0.0"}
+    assert variables["APP_SECRET"] == {"key": "APP_SECRET", "generateValue": True}            # Render la genera; el valor nunca está en el repo
+    assert variables["APP_PASSWORD"] == {"key": "APP_PASSWORD", "sync": False}
+    lineas = (RAIZ / "scripts/arranque_nube.sh").read_text().splitlines()
+    assert lineas.index("export UI_BIND=0.0.0.0") < lineas.index("python scripts/iniciar_nube.py")
 
 
 def test_la_api_protegida_responde_401_sin_token_y_403_al_lector(cli, monkeypatch):
@@ -308,3 +421,81 @@ def test_la_ui_de_streamlit_funciona_con_la_api_protegida_enviando_su_token(ento
     textos = _textos(at)
     assert "401" not in textos and "No autenticado" not in textos and "La API respondió con un error" not in textos
     assert any(m.value.startswith('<div class="parlay"><h4>🎫 Ticket V3') for m in at.markdown)         # los datos SÍ llegaron a la pantalla
+
+
+def _pantalla(monkeypatch, respuesta=None, enlace=None, **entorno):
+    """Abre la pantalla completa sin API ni base. Devuelve (AppTest, todo el texto, llamadas a la API)."""
+    import httpx
+    llamadas = []
+
+    def request(metodo, url, **kw):
+        llamadas.append(url)
+        return respuesta
+    monkeypatch.setattr(httpx, "request", request)
+    for k, v in entorno.items():
+        monkeypatch.setenv(k, v)
+    at = AppTest.from_file(str(RAIZ / "ui/app.py"), default_timeout=60)
+    if enlace:
+        at.query_params["s"] = enlace
+    at.run(timeout=60)
+    assert not at.exception, [e.value for e in at.exception]
+    return at, "\n".join(str(x.value) for grupo in (at.markdown, at.code, at.caption, at.error) for x in grupo), llamadas
+
+
+@pytest.mark.skipif(AppTest is None, reason="streamlit no disponible")
+@pytest.mark.parametrize("entorno,variable", [
+    ({"UI_BIND": "0.0.0.0"}, "APP_PASSWORD"),
+    ({"RENDER": "true"}, "APP_PASSWORD"),
+    ({"RENDER": "true", "UI_BIND": "127.0.0.1"}, "APP_PASSWORD"),
+    ({"UI_BIND": "0.0.0.0", "APP_VIEWER_PASSWORD": LECTOR}, "APP_PASSWORD"),
+    ({"RENDER": "true", "APP_PASSWORD": ADMIN}, "APP_SECRET"),
+    ({"UI_BIND": "0.0.0.0", "APP_PASSWORD": ADMIN, "APP_SECRET": "valor-corto-9"}, "APP_SECRET"),
+])
+def test_la_pantalla_completa_usa_la_misma_regla_de_acceso_que_la_api(monkeypatch, entorno, variable):
+    at, texto, llamadas = _pantalla(monkeypatch, **entorno)
+    assert seguridad.modo(entorno) not in ("abierto", "login")
+    assert variable in texto and not llamadas and not at.text_input                           # explica qué falta: ni datos ni formulario
+    assert ADMIN not in texto and LECTOR not in texto and "valor-corto-9" not in texto
+
+
+@pytest.mark.skipif(AppTest is None, reason="streamlit no disponible")
+def test_la_pantalla_completa_pide_la_clave_si_el_enlace_guardado_no_es_valido(monkeypatch):
+    for enlace in ("admin.9999999999.ñ", "lector.9999999999.7.ñ", "basura"):
+        at, _, llamadas = _pantalla(monkeypatch, enlace=enlace, UI_BIND="0.0.0.0", APP_PASSWORD=ADMIN, APP_SECRET=SECRETO)
+        assert [t.label for t in at.text_input] == ["Contraseña"] and not llamadas
+
+
+@pytest.mark.skipif(AppTest is None, reason="streamlit no disponible")
+@pytest.mark.parametrize("entorno,avisa", [({}, True), ({"APP_SECRET": SECRETO}, False)])
+def test_si_la_api_no_reconoce_a_la_pantalla_se_explica_que_comparten_app_secret(monkeypatch, entorno, avisa):
+    import httpx
+    enlace = acceso.crear_token(acceso.ADMIN, acceso.secreto(ADMIN, "", entorno))
+    _, texto, llamadas = _pantalla(monkeypatch, httpx.Response(401, json={"detail": "No autenticado: inicia sesión."}), enlace,
+                                   UI_BIND="0.0.0.0", APP_PASSWORD=ADMIN, **entorno)
+    assert len(llamadas) == 1 and "401" in texto
+    assert ("APP_SECRET" in texto) is avisa and SECRETO not in texto
+
+
+@pytest.mark.skipif(AppTest is None, reason="streamlit no disponible")
+def test_la_pantalla_completa_frena_a_los_5_fallos_y_entrar_no_los_cambia(monkeypatch):
+    import httpx
+    import streamlit as st
+    st.cache_resource.clear()
+    respuesta = httpx.Response(500, json={"detail": "sin base"})
+
+    def pantalla():
+        return _pantalla(monkeypatch, respuesta, UI_BIND="0.0.0.0", APP_PASSWORD=ADMIN, APP_SECRET=SECRETO)[0]
+
+    def enviar(at, clave):
+        at.text_input[0].input(clave)
+        at.button[0].click().run(timeout=60)
+        return " ".join(e.value for e in at.error)
+    at = pantalla()
+    for _ in range(4):
+        assert "incorrecta" in enviar(at, "mala")
+    otra = pantalla()
+    enviar(otra, ADMIN)
+    assert otra.session_state["rol"] == acceso.ADMIN
+    assert "incorrecta" in enviar(at, "mala")                                                   # quinto fallo
+    assert "Espera 5 min" in enviar(at, ADMIN) and "rol" not in at.session_state
+    st.cache_resource.clear()

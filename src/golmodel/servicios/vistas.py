@@ -11,9 +11,9 @@ import psycopg
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos.matriz import Matriz
 from golmodel.modelos.mercados import PUSH
-from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, ev, ev_con_push, umbral_efectivo
+from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, ev, ev_con_push, p_suficiente, umbral_efectivo
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
-from golmodel.servicios.prediccion import vigente
+from golmodel.servicios.prediccion import MOTIVO_ERROR, vigente
 from golmodel import repositorio as repo
 
 ETIQUETA_FUENTE = {"resultados_xg": "Resultados", "reajuste_modelo": "Modelo", "lesiones": "Lesiones", "cuotas": "Cuotas"}
@@ -59,6 +59,15 @@ def _ultima_ejecucion(conn) -> dict | None:
         e["etapas"] = conn.execute("""SELECT etapa, estado, error, resumen FROM ejecucion_etapas
                                       WHERE ejecucion_id = %s ORDER BY orden""", (e["id"],)).fetchall()
     return e
+
+
+def _omitidos_por_error(conn) -> list[int]:
+    """Partidos que el último recálculo terminado omitió por una excepción (no los que no tienen historial).
+    Se busca la última corrida CON recálculo: una de solo alineaciones no borra el aviso."""
+    r = conn.execute("""SELECT resumen FROM ejecucion_etapas WHERE etapa = 'recalculo_modulos' AND estado IN ('ok','error')
+                        ORDER BY ejecucion_id DESC LIMIT 1""").fetchone()
+    omitidos = ((r["resumen"] if r else None) or {}).get("omitidos") or []
+    return [o["partido_id"] for o in omitidos if o["motivo"].startswith(MOTIVO_ERROR)]
 
 
 def cobertura_ligas(conn, cfg: dict, ahora: datetime) -> list[dict]:
@@ -134,6 +143,10 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) 
     if "1X2" in motivos:
         detalle = "; ".join(f"{g}: {x['n']} de {MIN_PARTIDOS_CALIBRAR} partidos" for g, x in motivos.items())
         alertas.append(f"α sin muestra: se usa el mercado ({detalle}).")
+    omitidos = _omitidos_por_error(conn)
+    if omitidos:
+        alertas.append(f"Recálculo incompleto: {len(omitidos)} partido{'s' if len(omitidos) > 1 else ''} sin predicción nueva por "
+                       f"un error (id {', '.join(map(str, omitidos[:5]))}{'…' if len(omitidos) > 5 else ''}).")
     f = cfg["fuentes"]
     consumo = repo.consumo_actual(conn)
     limites = {"api_football": ("dia", f["api_football"]["limite_diario"]),
@@ -236,10 +249,11 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
                                 cuota_hace_min=int((ahora - q[1]).total_seconds() // 60))
                     if s["p_adj"] is not None:
                         e = ev_con_push(s["p_adj"], pierde, q[0]) if s["seleccion"] in PUSH else ev(s["p_adj"], q[0])
-                        # Mismo umbral que usa el motor para crear picks (vista y decisión coinciden)
+                        # Mismo umbral y misma p mínima que usa el motor para crear picks (vista y decisión coinciden)
                         u = umbral_efectivo(cfg, alpha_calibrado=s["alpha_calibrado"] and not s["seleccion"].startswith("DC:"),
                                             referencia_sustituta=s["p_mercado_consenso"])
-                        fila.update(ev=e, umbral=u.valor, clasificacion=clasificar(e, u) if vig else "cuota_no_vigente")
+                        fila.update(ev=e, umbral=u.valor, clasificacion=clasificar(e, u, p_ok=p_suficiente(cfg, s["p_adj"])) if vig
+                                    else "cuota_no_vigente")
                 item["mercados"].append(fila)
             # Datos para las gráficas: 1X2 modelo vs mercado, mejor oportunidad y marcadores
             por_sel = {m["seleccion"]: m for m in item["mercados"]}
@@ -247,7 +261,7 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
                             "mercado": [por_sel.get(k, {}).get("p_mercado") for k in ("1X2:1", "1X2:X", "1X2:2")],
                             "ajustada": [por_sel.get(k, {}).get("p_adj") for k in ("1X2:1", "1X2:X", "1X2:2")]}
             con_ev = [m for m in item["mercados"] if m.get("ev") is not None and m.get("cuota_vigente")
-                      and not m["filtrado_crs"]]
+                      and not m["filtrado_crs"] and p_suficiente(cfg, m["p_adj"])]
             item["mejor"] = max(con_ev, key=lambda m: m["ev"]) if con_ev else None
             mat = np.array(pr["matriz"]).reshape(11, 11)
             item["marcadores"] = [[float(mat[i, j]) for j in range(6)] for i in range(6)]

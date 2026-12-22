@@ -184,7 +184,7 @@ sugerencias:
   confianza_min_segura: 5.0         # con poca confianza en los datos, una jugada no se etiqueta "segura"
   cuota_justa_minima: 1.20          # no se sugieren jugadas que pagarían menos (no valen la comisión)
   valor_p_min: 0.30                 # «con valor» solo para jugadas con al menos esta probabilidad (las de muy baja
-                                    # probabilidad con EV enorme casi siempre son error del modelo)
+                                    # probabilidad con EV enorme casi siempre son error del modelo). Rige panel, detalle y picks
   valor_ev_sospechoso: 0.20         # EV mayor a esto se marca «desconfía»
   max_por_partido: 3
   max_mejores: 12
@@ -392,6 +392,11 @@ operacion:
   picks_min_paper: 300
   criterio_go: cota_inferior_95_clv_ev_mayor_a_0
 
+# Freno de intentos de entrar (acceso.py): 5 fallos en 10 min bloquean 5 min. `proxies_confiables` = cuántas direcciones agrega Render a cada
+# petición (solo aplica allá); con ese dato el freno cuenta por conexión. null = aún sin medir. Cómo se mide: docs/operacion.md, sección 14.
+acceso:
+  proxies_confiables: null
+
 # ---------------------------------------------------------------------------------------------------------------------------------
 # SELECCIONES NACIONALES con modelo PROPIO (2026-11-13). Antes eran «solo mercado» (α = 0) y no aprendían de sus resultados.
 # Histórico: martj42/international_results (incluye AMISTOSOS). Los resultados que el CSV aún no trae se agregan desde
@@ -492,10 +497,12 @@ dashboard:
 
 # Laboratorio por KPI (servicios/calibracion_kpi.py): recalibración logística por KPI con corte temporal.
 calibracion_kpi:
+  modo: sombra                     # sombra = se calcula y se guarda, no cambia lo que se muestra; activo = aplica las que pasan la prueba
   min_n: 80                        # partidos mínimos por KPI para intentar un ajuste
   frac_prueba: 0.3                 # último 30% de los días = prueba (nunca se usa para ajustar)
   l2: 5.0                          # tirón hacia «sin ajuste» (a=0, b=1): con pocos datos casi no se mueve
-  mejora_min: 0.002                # mejora mínima del Brier en prueba para activarlo
+  mejora_min: 0.002                # mejora mínima del Brier en la parte de prueba
+  z: 2.33                          # y además significativa: prueba unilateral por partido (≈ 1% de falsas mejoras)
 
 # Calendario y resultados con ESPN (servicios/calendario_espn.py, sin llave ni costo). Se agregó el 2026-11-27 por la Liguilla: partidos
 # duplicados con fechas tentativas de The Odds API y sin resultados (football-data no la trae). Corre en la actualización completa y, a lo
@@ -526,3 +533,10 @@ nba:
   activo: true
   dias: 3                    # ayer (descanso/resultados) … +2 días
   max_jugadores: 80          # promedios de lesionados que se piden por actualización (una vez al día cada uno)
+
+# API: tamaño máximo del cuerpo de una petición, en KB (limites.py). Al pasarse responde 413. `boleto` es solo para POST /boleto/leer
+# (hasta 10 tramos de una captura, o una imagen de 5 MB, en base64); todo lo demás usa `general`.
+api:
+  max_cuerpo_kb:
+    general: 64
+    boleto: 8192

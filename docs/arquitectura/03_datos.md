@@ -1,0 +1,142 @@
+# 03 · Datos: dueños, inmutabilidad, transacciones y migraciones
+
+Reglas: R0, R9, R10, R10b, R11, R16, R19. Decisiones: [ADR 0003](adr/0003-postgresql-unico-estado-y-unica-coordinacion.md),
+[0004](adr/0004-inmutabilidad-por-triggers.md), [0005](adr/0005-un-dueno-por-tabla.md),
+[0013](adr/0013-migraciones-solo-hacia-adelante.md).
+
+## El almacén
+- Un solo almacén: PostgreSQL, esquema `golmodel`. Las tablas nacen en `db/schema.sql` y en `db/migraciones/`; la tabla
+  `migraciones` la crea el código (`migraciones.py::aplicar`).
+- **R11 · `src/` no escribe archivos.** **Se cumple hoy: sí.** Solo algunos scripts manuales escriben reportes.
+
+## R9 · Tablas inmutables
+Dieciséis tablas llevan un trigger que rechaza `UPDATE` y `DELETE` (`bloquear_mutacion` y `bloquear_mutacion_hijo`, en
+`db/schema.sql`):
+
+`cuotas`, `cuotas_sgp`, `versiones_modelo`, `predicciones`, `predicciones_seleccion`, `picks`, `pick_eventos`,
+`pick_liquidaciones`, `parlays_sugeridos`, `parlay_bloques`, `parlay_eventos`, `parlay_liquidaciones` (de
+`db/schema.sql`), `auditoria_decisiones`, `evaluaciones_riesgo` (de `db/migraciones/004_cerebro2.sql`),
+`versiones_calibrador_tickets` (de `db/migraciones/005_version_calibrador_tickets.sql`) y `parlays_registro` (de
+`db/migraciones/022_parlays_registro.sql`).
+
+Reglas:
+1. Ningún código hace `UPDATE`, `DELETE`, `TRUNCATE` ni `ON CONFLICT DO UPDATE` sobre ellas. **Se cumple hoy: sí.**
+   **(objetivo)** La base rechaza también `TRUNCATE`, y una prueba compara la lista con el catálogo.
+   **Única excepción: la purga de backtest.** Los triggers dejan borrar, nunca modificar, las filas con
+   `origen = 'backtest'` y sus hijas, y solo si la sesión pone `golmodel.purga_backtest` en `on`. Las filas de producción
+   no se borran ni así. Hoy ningún código de `src/` ni de `scripts/` usa la purga.
+2. Un dato que «cambia» se guarda como fila nueva. Lo mal guardado se corrige hacia adelante: filas nuevas, tablas hijas
+   o asientos de ajuste.
+3. Toda tabla nueva que registre algo mostrado, decidido, apostado o cotizado nace con el trigger. Puede ser mutable la
+   que solo guarda el **último valor** de algo que ya está en una tabla inmutable, una preferencia o una señal de vida; lo
+   dice el ADR que la crea.
+4. Archivar o borrar `cuotas` no está permitido.
+5. **Son mutables y conviene saberlo:** `partidos`, `dashboard_registro` (se recalcula), `calibracion_kpi`,
+   `parametros_liga`, `parametros_equipo`, `cierres_programados`, `ejecuciones`, `llamadas_api` y las tablas `nfl_*`,
+   `nba_*` y `tenis_*`. **(objetivo)** `parametros_liga` y `parametros_equipo` quedan protegidas como hijas de
+   `versiones_modelo` ([ADR 0004](adr/0004-inmutabilidad-por-triggers.md)).
+
+## R10 · Un dueño por tabla
+El **dueño** es el archivo, o la **lista cerrada de archivos**, que puede escribir la tabla (`INSERT`, `UPDATE`,
+`DELETE`). Los demás la leen o le piden al dueño que escriba llamando a una función suya. La lista exacta vivirá en la
+prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
+
+| Grupo | Tabla | Dueño (escribe) | Otros escritores hoy (excepciones conocidas) |
+|---|---|---|---|
+| Partidos | `partidos` | `repositorio.py` | `api/main.py`, `ingesta/pipeline.py`, `servicios/alineaciones.py`, `servicios/calendario_espn.py` |
+| | `conflictos_datos` | `repositorio.py` | `api/main.py` |
+| | `ligas` | `repositorio.py` | — |
+| | `equipos`, `equipo_alias`, `equipo_temporada` | `repositorio.py` e `ingesta/normalizacion.py` | `api/main.py` (`equipos`, `equipo_alias`), `servicios/catalogo.py` (`equipo_alias`), `ingesta/historico_api.py` (`equipo_temporada`) |
+| | `alias_pendientes` | `ingesta/normalizacion.py` | `api/main.py` |
+| | `estadisticas_partido` | `ingesta/estadisticas.py` | — |
+| | `calendario_equipos`, `calendario_cobertura`, `jugadores`, `jugador_produccion`, `contexto_lesiones` | `ingesta/pipeline.py` | — |
+| | `alineaciones`, `bajas_partido`, `plantilla_jugadores`, `equipos_espn`, `participaciones_espn` | `servicios/alineaciones.py` | `ingesta/pipeline.py` (`alineaciones`) |
+| | `selecciones` | nadie en Python: solo `db/schema.sql` | — |
+| Cuotas | `cuotas`, `casas_apuestas` | `repositorio.py` | — |
+| | `cuotas_sgp` | `repositorio.py` (objetivo) | `api/main.py` |
+| | `cierres_programados` | `servicios/prediccion.py` (programa) y `jobs/cierre.py` (marca). Objetivo: `servicios/cierre.py` en lugar de `jobs/cierre.py` | — |
+| Modelo | `versiones_modelo`, `parametros_liga`, `parametros_equipo` | `servicios/modelo.py` | — |
+| | `predicciones`, `predicciones_seleccion` | `servicios/prediccion.py` | — |
+| | `calibracion_kpi` | `servicios/calibracion_kpi.py` | — |
+| | `versiones_calibrador_tickets` | `integracion/almacen_calibradores.py` | un script manual, fuera de `src/` |
+| Decisión | `auditoria_decisiones`, `evaluaciones_riesgo` | `cerebro2/persistencia.py` | — |
+| Dinero | `picks`, `pick_eventos` | `servicios/prediccion.py` | `api/main.py` (`pick_eventos`) |
+| | `pick_liquidaciones`, `parlay_liquidaciones` | `servicios/liquidacion.py` | — |
+| | `parlays_registro` | `servicios/parlays_usuario.py` | — |
+| | `dashboard_registro` | `servicios/aciertos.py` | — |
+| | `parlays_sugeridos`, `parlay_bloques`, `parlay_eventos`, `backtest_runs` | **sin escritor** en el repo | — |
+| Usuarios | `usuarios_app`, `accesos_app` | `usuarios.py` | — |
+| Operación | `ejecuciones`, `ejecucion_etapas` | `repositorio.py` | `api/main.py`, `ingesta/pipeline.py`, `jobs/automatico.py` (`ejecuciones`), `servicios/vistas.py` (las dos) |
+| | `llamadas_api` | `repositorio.py` | — |
+| | `migraciones` | `migraciones.py` | — |
+| Otros deportes | `nfl_*`, `nba_*`, `tenis_*` | el `servicio.py` de su paquete `motor_<x>/` (R13) | — |
+
+**Se cumple hoy: en parte**: 18 escrituras ajenas en 11 tablas. **(objetivo)** Todas pasan por funciones del dueño.
+
+**(objetivo)** Las tablas nuevas de la remodelación y su dueño están en el
+[ADR 0018](adr/0018-tablas-nuevas-de-la-remodelacion.md). Cada una entra a la tabla de arriba en el cambio que la crea.
+
+### R10b · El resultado de un partido lo decide una sola función
+R10 dice quién ejecuta el SQL; R10b dice quién **decide**. Del resultado dependen la liquidación y los aciertos.
+
+- **Hoy** el marcador, la confirmación y el cancelado los escriben tres archivos, cada uno con su propia regla:
+  `repositorio.py::upsert_partido`, `servicios/calendario_espn.py` (`_aplicar` y `_actualizar`) y la ruta
+  `api/main.py::post_conflicto`. Los demás escritores de `partidos` solo guardan identificadores de proveedor y marcas
+  de captura.
+- **(objetivo)** `repositorio.py` tiene una función única, `aplicar_resultado`, con una sola política de confirmación:
+  la de la invariante 8 ([07_decision.md](07_decision.md)). Nadie más escribe `resultado_confirmado` ni `cancelado`.
+
+Notas:
+- **Fusión de equipos.** `ingesta/normalizacion.py::fusionar_equipo` reasigna un equipo duplicado en una lista fija de
+  tablas y borra el sobrante en `equipos`. Es la única excepción aceptada a «un dueño por tabla» y la prueba no la ve,
+  porque el nombre de la tabla es una variable. Su lista no puede traer una tabla inmutable: cuando `parametros_equipo`
+  quede protegida, sale de ella (objetivo).
+- **Tablas sin lector** (se escriben y ningún código las consulta): `parlays_registro`, `evaluaciones_riesgo`. Antes de
+  construir sobre una tabla, comprueba que alguien la lee y alguien la escribe.
+- `dashboard_registro` alimenta el Dashboard; la pantalla de aciertos se calcula al leer (`servicios/aciertos.py`).
+
+## R16 · Conexiones y transacciones
+
+| Quién | Conexión | Quién confirma |
+|---|---|---|
+| Petición de la API | una por petición (`api/main.py::conexion`) | la entrada, al terminar bien |
+| Pipeline | una de trabajo y una dedicada al candado (`db.py::bloqueo`) | el orquestador, tras cada etapa; deshace la etapa que falla y sigue. En el recálculo, cada partido va en su propio punto de guardado |
+| Proceso de cierre | una por ciclo | la entrada, al terminar el ciclo. Cada partido va en su propio punto de guardado: si uno falla, se deshace solo ese |
+| Registrador de llamadas | una por proceso, en `autocommit` | cada inserción sola |
+| Diagnóstico | una por petición | reservado (regla 4) |
+
+Reglas:
+1. **Confirma o deshace quien abre.** Solo las entradas (`api/`, `jobs/`, `diag.py`), el orquestador
+   (`ingesta/pipeline.py`), `db.py` y `migraciones.py` llaman `commit()` o `rollback()`. Las funciones de `servicios`,
+   `integracion`, `cerebro2`, `repositorio` y los deportes reciben `conn`, escriben y **no** cierran la transacción de
+   quien las llamó; para aislar un paso usan `with conn.transaction():`. **Se cumple hoy: en parte.** Excepciones
+   conocidas: `motor_nfl/servicio.py`, `motor_tenis/servicio.py`, `usuarios.py`, `integracion/backtest_oos.py` y
+   `servicios/vistas.py`.
+2. **En `src/`, toda conexión nace en `db.py::conectar`**, que fija el esquema y la zona UTC. La única otra es la de
+   `diag.py::conexion`, que fija lo mismo y lleva sus propias opciones de sesión. Fuera de `src/`, dos scripts abren la
+   suya: `scripts/iniciar_nube.py`, porque el esquema puede no existir todavía, y `scripts/demo_simulado.py`,
+   porque crea la base de la demostración.
+3. **Los candados son de la base**, nunca en memoria. La tabla de números está en [04_procesos.md](04_procesos.md).
+4. **El servicio de diagnóstico es de solo consulta**, con consultas fijas. Estado: reservado.
+5. **(objetivo)** Las sentencias y las conexiones tienen tiempo límite.
+
+## R19 · Esquema y migraciones
+- El esquema base es `db/schema.sql` + `db/seed.sql`. Lo crea Docker en local y `scripts/iniciar_nube.py` en Render si
+  aún no existe.
+- `db/schema.sql` no se edita. Todo cambio posterior es un archivo `db/migraciones/NNN_tema.sql`, con el siguiente
+  número, que solo agrega: no borra tablas, columnas ni filas, y no toca filas de una tabla inmutable. Ampliar un `CHECK`,
+  sumar un trigger, cambiar un índice o una llave, o corregir un dato de una tabla mutable sí cabe. Es
+  compatible con el código anterior, porque durante un despliegue pueden convivir el contenedor viejo y el nuevo.
+- Una migración no trae `BEGIN` ni `COMMIT` propios. `004_cerebro2.sql` y `005_version_calibrador_tickets.sql` son
+  anteriores a esta regla y se quedan así.
+- El número se aparta en [EN_OBRA.md](EN_OBRA.md) antes de escribir la migración.
+- `migraciones.py::aplicar` las corre en orden y anota cada una. Hoy la llama la API al construir su `Servicio`.
+  **(objetivo)** Se aplican en un solo punto antes de arrancar cualquier proceso, **una que falla detiene el arranque**,
+  cada una guarda su huella y la espera del candado tiene tope.
+- Una migración ya aplicada no se edita ni se renombra. Hay dos archivos con el número 004 (`004_cerebro2.sql` y
+  `004_liga_mx_femenil.sql`); se quedan así, y no se repite otro número. Los comentarios de la 004 y la 005 que dicen que
+  no están aplicadas son viejos: sí lo están.
+- Una columna con valor por defecto en una tabla con datos se agrega en dos pasos si las filas viejas deben quedar sin
+  valor: primero la columna y después su valor por defecto.
+- Un proveedor nuevo que use `ClienteHTTP` necesita su nombre en el `CHECK` de `llamadas_api.proveedor`, como en
+  `db/migraciones/019_proveedor_livescore.sql`.

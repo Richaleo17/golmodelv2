@@ -138,6 +138,15 @@ def test_tabla_desde_partidos():
     assert list(t.equipo) == ["A", "B"] and list(t.pts) == [3, 0] and list(t.restantes) == [1, 1]
 
 
+def test_tabla_temporada_sin_partidos():
+    h = pd.DataFrame([{"inicio": pd.Timestamp(T - timedelta(days=90)), "liga": "EPL", "temporada": "S", "local": "A",
+                       "visitante": "B", "goles_local": 2, "goles_visitante": 0}])
+    for hist in (h, h.iloc[0:0]):                              # temporada nueva con histórico previo, y sin histórico
+        t = crs_mod.tabla(hist, "EPL", "S2", T)
+        assert t.empty and list(t.columns) == ["equipo", "pj", "pts", "dg", "gf", "restantes", "pos"]
+        assert crs_mod.estado_motivacion(t, "A", CFG["crs"]["objetivos"]["EPL"], 3)[0] == "normal"
+
+
 def test_matriz_ajustada_y_sugerencia_handicap():
     r = crs_mod.calcular(_entrada(), CFG)
     m = matriz_marcadores(1.9, 0.9, -0.06)

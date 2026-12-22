@@ -6,7 +6,7 @@ import math
 import pytest
 
 from golmodel.config import cargar
-from golmodel.motor.valor import Umbral, clasificar, ev, umbral_efectivo
+from golmodel.motor.valor import Umbral, clasificar, cuota_minima, ev, p_suficiente, umbral_efectivo
 
 CFG = cargar()
 
@@ -48,3 +48,26 @@ def test_ev_rechaza_entradas_invalidas(p, cuota):
 
 def test_ev_acepta_los_extremos_de_p():
     assert ev(0.0, 2.0) == -1.0 and ev(1.0, 2.0) == 1.0
+
+
+# ------------------------------------------------------------------ p mínima y cuota mínima
+
+def test_p_minima_en_el_borde_exacto():
+    p_min = CFG["sugerencias"]["valor_p_min"]
+    assert p_min == 0.30
+    assert p_suficiente(CFG, p_min) and not p_suficiente(CFG, math.nextafter(p_min, 0.0))
+
+
+def test_sin_p_minima_no_hay_valor_con_ningun_ev():
+    u = Umbral(0.04, ())
+    assert clasificar(0.50, u, p_ok=False) == "sin_valor" and clasificar(0.50, u, p_ok=True) == "valor"
+
+
+@pytest.mark.parametrize("p", [0.05, 0.30, 0.5, 0.97])
+@pytest.mark.parametrize("umbral", [0.04, 0.06, 0.08])
+def test_en_la_cuota_minima_el_ev_es_el_umbral(p, umbral):
+    assert ev(p, cuota_minima(p, umbral)) == pytest.approx(umbral, abs=1e-12)
+
+
+def test_sin_probabilidad_no_hay_cuota_minima():
+    assert cuota_minima(0.0, 0.04) is None

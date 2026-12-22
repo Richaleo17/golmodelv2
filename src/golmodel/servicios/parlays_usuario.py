@@ -19,6 +19,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from golmodel.motor.valor import cuota_minima
+
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
 
@@ -61,9 +63,9 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict) -> lis
         g, pg = p["gana"], p["primer_gol"]
         lado = g.get("lado") or "local"
         ops = []
-        for m in p.get("mercados") or []:
+        for m in p.get("mercados") or []:                         # p de decisión: la recalibración por KPI no entra a los parlays
             texto = {"ganador": f"Gana {m['pick']}", "primer_gol": f"PA(1) {m['pick']}"}.get(m["clave"], f"{m['titulo']}: {m['pick']}")
-            ops.append((m["clave"], texto, DETALLE.get(m["clave"], m["titulo"]), float(m["p"]), _sel(m["clave"], m["pick"], lado)))
+            ops.append((m["clave"], texto, DETALLE.get(m["clave"], m["titulo"]), float(m.get("p_original", m["p"])), _sel(m["clave"], m["pick"], lado)))
         if not ops:
             ops = [("ganador", f"Gana {g['favorito']}", DETALLE["ganador"], g["p"], _sel("ganador", "", lado)),
                    ("primer_gol", f"PA(1) {pg['equipo']}", DETALLE["primer_gol"], pg["p"], _sel("primer_gol", "", lado))]
@@ -77,7 +79,7 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict) -> lis
             out.append({"partido_id": p["partido_id"], "dia": str(dia), "dia_texto": f"{DIAS_SEMANA[dia.weekday()]} {dia.day:02d}/{dia.month:02d}",
                         "hora": p["hora"], "inicio": inicio.isoformat(), "liga": p.get("liga_nombre") or p["liga"],
                         "partido": f"{p['local']} vs {p['visitante']}", "tipo": tipo, "jugada": jugada, "detalle": detalle,
-                        "p": prob, "cuota_justa": 1 / prob, "cuota_min": (1 + u) / prob, "confianza": p.get("confianza"), "fuente": p.get("fuente"),
+                        "p": prob, "cuota_justa": 1 / prob, "cuota_min": cuota_minima(prob, u), "confianza": p.get("confianza"), "fuente": p.get("fuente"),
                         "sel": sel, **_escudos(p)})
     return out
 

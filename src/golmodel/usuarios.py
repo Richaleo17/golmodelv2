@@ -5,15 +5,19 @@ sin tocar a las demás.
   solo su huella SHA-256). La persona entra con ese código como «lector» (solo consulta); su token lleva su id.
 * Bloquear es inmediato: cada petición revisa (con caché de segundos) que la persona siga activa. Un token de alguien bloqueado no sirve.
 * Registro (`accesos_app`): login, intentos fallidos, bloqueos y un latido «sesion» como máximo cada 10 min por persona (con ruta, IP y dispositivo),
-  para ver quién y cuándo sin llenar la base. Registrar NUNCA rompe una petición: si la base falla, la petición sigue.
+  para ver quién y cuándo sin llenar la base: cada persona guarda a lo más `Control.max_hora` filas por hora de cada evento. Registrar NUNCA
+  rompe una petición: si la base falla, la petición sigue.
 """
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import logging
 import re
 import secrets
+import threading
 import time
+from collections import deque
 
 import psycopg
 
@@ -44,6 +48,22 @@ def dispositivo_corto(ua: str | None) -> str:
                               ("macintosh", "Mac"), ("linux", "Linux")) if k in u), "otro")
     nav = next((n for k, n in (("edg/", "Edge"), ("chrome", "Chrome"), ("safari", "Safari"), ("firefox", "Firefox")) if k in u), "")
     return f"{so} {nav}".strip()
+
+
+def ip_cliente(reenviada: str, conexion: str, proxies: int | None) -> str:
+    """Dirección de quien entra. `reenviada` es X-Forwarded-For completa y `conexion` la dirección de la conexión con la app.
+    `proxies` (acceso.proxies_confiables) dice cuántos valores del final agregó la plataforma: el primero de ellos es la dirección buena; si no
+    está o no es una IP, vale la de la conexión. None: aún sin medir, se guarda el primer valor (sirve para el registro, no para el freno)."""
+    partes = [p.strip() for p in reenviada.split(",")]
+    if proxies is None:
+        return partes[0] or conexion
+    if 0 < proxies <= len(partes):
+        try:
+            d = ipaddress.ip_address(partes[-proxies])
+            return str(getattr(d, "ipv4_mapped", None) or d)
+        except ValueError:
+            pass
+    return conexion
 
 
 # ---------------------------------------------------------------------------------------------------------------- base de datos
@@ -99,12 +119,15 @@ def recientes(conn, limite: int = 100, uid: int | None = None) -> list[dict]:
 
 # ---------------------------------------------------------------------------------------------------------------- por petición
 class Control:
-    """Estado en memoria del proceso: caché de «¿sigue activa esta persona?» y freno del registro de latidos."""
+    """Estado en memoria del proceso: caché de «¿sigue activa esta persona?» y freno del registro (latidos y tope de filas por hora)."""
 
-    def __init__(self, dsn: str | None, ttl: float = 15.0, latido_s: float = 600.0, reloj=time.time):
-        self.dsn, self.ttl, self.latido_s, self.reloj = dsn, ttl, latido_s, reloj
+    def __init__(self, dsn: str | None, ttl: float = 15.0, latido_s: float = 600.0, reloj=time.time, max_hora: int = 60):
+        self.dsn, self.ttl, self.latido_s, self.reloj, self.max_hora = dsn, ttl, latido_s, reloj, max_hora
         self._estado: dict[int, tuple[float, bool, str]] = {}
-        self._ultimo: dict[str, float] = {}
+        self._ultimo: dict[str, float] = {}                                      # última fila de cada persona/dispositivo en la hora pasada
+        self._filas: dict[tuple[str, str], deque[float]] = {}                    # (evento, quien) → horas de sus últimas `max_hora` filas
+        self._omitidas: set[tuple[str, str]] = set()
+        self._candado = threading.Lock()
 
     def _conectar(self):
         from golmodel import db
@@ -135,12 +158,30 @@ class Control:
         self._estado[uid] = (ahora, ok, nombre)
         return ok, nombre
 
+    def _apartar(self, quien: str, evento: str, clave: str, ahora: float, cada: float | None) -> bool:
+        """¿Se guarda esta fila? Si sí, la cuenta desde ya: dos peticiones a la vez no pasan del tope."""
+        with self._candado:
+            if cada and ahora - self._ultimo.get(clave, 0.0) < cada:
+                return False
+            filas = self._filas.setdefault((evento, quien), deque(maxlen=self.max_hora))
+            if len(filas) == self.max_hora and ahora - filas[0] < 3600:
+                if (evento, quien) not in self._omitidas:
+                    self._omitidas.add((evento, quien))
+                    log.warning("acceso: %d filas «%s» de %s en una hora; las siguientes no se guardan", self.max_hora, evento, quien)
+                return False
+            self._omitidas.discard((evento, quien))
+            filas.append(ahora)
+            self._ultimo = {k: t for k, t in self._ultimo.items() if ahora - t < 3600}
+            self._ultimo[clave] = ahora
+            return True
+
     def anotar(self, quien: str, evento: str, uid: int | None = None, ruta: str | None = None,
                ip: str | None = None, dispositivo: str | None = None, cada: float | None = None) -> None:
-        """Guarda un acceso. Con `cada` (segundos) se omite si esa misma persona/dispositivo ya quedó anotada hace menos."""
+        """Guarda un acceso. Con `cada` (segundos, hasta una hora) se omite si esa misma persona/dispositivo ya quedó anotada hace menos.
+        Pasadas `max_hora` filas de la misma persona y evento en una hora, las demás se omiten."""
         clave = f"{evento}|{quien}|{dispositivo}|{ip}"
         ahora = self.reloj()
-        if cada and ahora - self._ultimo.get(clave, 0.0) < cada:
+        if not self._apartar(quien, evento, clave, ahora, cada):
             return
         try:
             conn = self._conectar()
@@ -149,8 +190,11 @@ class Control:
                 conn.commit()
             finally:
                 conn.close()
-            self._ultimo[clave] = ahora
         except Exception:                                                        # noqa: BLE001
+            with self._candado:                                                  # no quedó guardada: no ocupa lugar
+                self._ultimo.pop(clave, None)
+                if ahora in (filas := self._filas[(evento, quien)]):
+                    filas.remove(ahora)
             log.warning("acceso: no se pudo registrar %s de %s", evento, quien, exc_info=True)
 
     def latido(self, quien: str, uid: int | None, ruta: str, ip: str | None, dispositivo: str | None) -> None:

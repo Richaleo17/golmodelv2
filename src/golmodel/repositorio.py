@@ -303,9 +303,9 @@ def nombres_equipos(conn) -> dict[str, str]:
 
 def insertar_cuotas(conn, partido_id: int, casa: int, filas: list[tuple[str, float]], tipo: str, fuente: str,
                     capturada_en: datetime) -> uuid.UUID | None:
-    # Una cuota decimal válida es > 1.0. Algunas casas publican 1.00 (mercado cerrado/suspendido): se descartan
-    # solo esas filas; antes una sola tumbaba toda la etapa de cuotas.
-    filas = [(s, c) for s, c in filas if c is not None and float(c) > 1.0]
+    # Una cuota decimal válida es > 1.0 ya con los 3 decimales que guarda la tabla. Algunas casas publican 1.00 (mercado
+    # cerrado/suspendido): se descartan solo esas filas; antes una sola tumbaba toda la etapa de cuotas.
+    filas = [(s, round(float(c), 3)) for s, c in filas if c is not None and round(float(c), 3) > 1.0]
     if not filas:
         return None
     lote = uuid.uuid4()
@@ -313,7 +313,7 @@ def insertar_cuotas(conn, partido_id: int, casa: int, filas: list[tuple[str, flo
         cur.executemany("""
             INSERT INTO cuotas (partido_id, casa_id, seleccion, cuota, tipo, fuente, capturada_en, lote)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
-        """, [(partido_id, casa, s, round(float(c), 3), tipo, fuente, capturada_en, lote) for s, c in filas])
+        """, [(partido_id, casa, s, c, tipo, fuente, capturada_en, lote) for s, c in filas])
     return lote
 
 

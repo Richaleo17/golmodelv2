@@ -16,6 +16,7 @@ import pandas as pd
 import streamlit as st
 
 from golmodel import acceso
+from golmodel.api import seguridad
 
 API = os.environ.get("API_URL", "http://localhost:8000")
 ZONA = ZoneInfo("America/Mexico_City")
@@ -332,6 +333,10 @@ def _limitador() -> acceso.Limitador:
     return acceso.Limitador()
 
 
+CREAR_APP_SECRET = ("printf '\\nAPP_SECRET=%s\\n' \"$(openssl rand -hex 32)\" >> .env\n"
+                    "docker compose up -d --force-recreate")
+
+
 def _pantalla_acceso(titulo: str, cuerpo: str) -> None:
     st.markdown(f'<div class="marcador"><h1>🔐 gol<span>model</span>v2</h1><div class="lema">{titulo}</div></div>',
                 unsafe_allow_html=True)
@@ -341,7 +346,7 @@ def _pantalla_acceso(titulo: str, cuerpo: str) -> None:
 def autenticar() -> str:
     """Devuelve el rol de la sesión o detiene la página. Fallar siempre cierra, nunca abre."""
     admin, lector = acceso.claves_desde_env(os.environ)
-    modo = acceso.modo_acceso(admin, lector, os.environ.get("UI_BIND", "127.0.0.1"))
+    modo = seguridad.modo(os.environ)              # la misma regla que la API
     if modo == "abierto":
         st.session_state["rol"] = acceso.ADMIN
         return acceso.ADMIN
@@ -350,12 +355,11 @@ def autenticar() -> str:
                          "muestra nada. En la terminal, dentro de la carpeta del proyecto, crea las contraseñas "
                          "(solo letras y números):")
         st.code("printf '\\nAPP_PASSWORD=TuClaveAdmin\\nAPP_VIEWER_PASSWORD=ClaveParaTuAmigo\\n' >> .env\n"
-                "docker compose up -d --force-recreate", language="bash")
+                + CREAR_APP_SECRET, language="bash")
         st.caption("TuClaveAdmin: para ti (todo). ClaveParaTuAmigo: solo consulta. Cámbialas por las tuyas.")
         st.stop()
-    if modo == "config_invalida":
-        _pantalla_acceso("CONFIGURACIÓN INCOMPLETA", "Hay contraseña de consulta pero falta **APP_PASSWORD** "
-                         "(la del administrador). Agrégala al archivo `.env` y reinicia.")
+    if modo != "login":
+        _pantalla_acceso("CONFIGURACIÓN INCOMPLETA", seguridad.MENSAJE_MODO[modo])
         st.stop()
     st.session_state["con_login"] = True
     sec = acceso.secreto(admin, lector, os.environ)
@@ -371,17 +375,17 @@ def autenticar() -> str:
         recordar = st.checkbox("Recordarme en este dispositivo (30 días)")
         enviar = st.form_submit_button("Entrar", type="primary")
     if enviar:
-        espera = lim.bloqueado()
-        if espera > 0:
-            st.error(f"Demasiados intentos fallidos. Espera {int(espera // 60) + 1} min e intenta de nuevo.")
+        intento = lim.reservar()
+        if intento.espera > 0:
+            st.error(f"Demasiados intentos fallidos. Espera {int(intento.espera // 60) + 1} min e intenta de nuevo.")
         elif (rol := acceso.verificar(clave_, admin, lector)):
-            lim.exito()
+            lim.exito(intento)
             st.session_state["rol"] = rol
             if recordar:   # el enlace con este código es tu llave: no lo compartas
                 st.query_params["s"] = acceso.crear_token(rol, sec)
             st.rerun()
         else:
-            lim.fallo()
+            lim.fallo(intento)
             st.error("Contraseña incorrecta.")
     st.caption("¿Sin contraseña? Pídesela a quien te compartió la app.")
     st.stop()
@@ -394,6 +398,10 @@ ROL = autenticar()
 estado, err = api("GET", "/estado")
 if estado is None:
     st.error(f"La API respondió con un error y no se puede mostrar el tablero.\n\n{err}")
+    if str(err).startswith("401") and not acceso.app_secret(os.environ):      # sin APP_SECRET, la pantalla y la API firman con llaves distintas
+        st.markdown("Falta **APP_SECRET**: la pantalla y la API necesitan la misma para reconocerse. Créala una vez, en la "
+                    "terminal, dentro de la carpeta del proyecto:")
+        st.code(CREAR_APP_SECRET, language="bash")
     st.caption("Para ver el detalle completo: docker compose logs api --tail 30")
     st.stop()
 f = estado["frescura"]

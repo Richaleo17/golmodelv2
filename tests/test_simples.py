@@ -101,6 +101,20 @@ def test_ev_igual_al_umbral_entra():
     assert x["ev"] == x["umbral"] == 0.0625
 
 
+def test_simples_aplica_valor_p_min():
+    """La misma p mínima que el panel: con menos de 30% no hay pick aunque el EV sea alto."""
+    assert _uno(0.25, 4.80) == []                         # EV 20%
+    assert _uno(0.299, 4.0) == []                         # EV 19.6%
+    (x,) = _uno(0.30, 4.0)                                # justo en el mínimo, EV 20%
+    assert x["ev"] == pytest.approx(0.20)
+
+
+def test_p_minima_con_devolucion_usa_la_p_de_ganar():
+    s = "AH:local:-1.0"
+    assert simples(_ctx({s: _sel(0.28, pierde=0.50)}, {s: _cuota(3.2)}), CFG) == []                 # EV 11.6%
+    assert len(simples(_ctx({s: _sel(0.32, pierde=0.50)}, {s: _cuota(3.2)}), CFG)) == 1
+
+
 def test_sin_cuota_vigente_o_sin_probabilidad_de_decision_no_hay_pick():
     assert simples(_ctx({"1X2:1": _sel(0.60)}, {"1X2:1": _cuota(2.0, vigente=False)}), CFG) == []
     assert simples(_ctx({"1X2:1": _sel(None)}, {"1X2:1": _cuota(2.0)}), CFG) == []

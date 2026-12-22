@@ -17,6 +17,7 @@ from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
 from golmodel.motor import dependencia_mercados as dm
 from golmodel.motor import sonadoras_analiticas as sa
+from golmodel.motor.valor import cuota_minima
 from golmodel.repositorio import cuotas_vigentes
 
 _CACHE_CORNERS: dict = {}
@@ -90,7 +91,7 @@ def mosaicos_extra(conn, cfg: dict, liga: str, liga_id: int, local_id: int, visi
     out = []
 
     def mos(clave, titulo, pick, p):
-        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "cuota_min": (1 + u) / p if p > 0 else None, "aprox": False,
+        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "cuota_min": cuota_minima(p, u), "aprox": False,
                 "nivel": "ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA"}
     if liga in cfg["corners"]["ligas"]:
         r = modelo_corners(conn, liga_id, cfg, ahora)

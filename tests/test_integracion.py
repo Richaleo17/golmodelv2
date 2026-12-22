@@ -15,6 +15,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -34,6 +35,7 @@ from golmodel.jobs.cierre import procesar_pendientes
 from golmodel.migraciones import aplicar
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
+from golmodel.servicios import modelo as svc_modelo, prediccion, vistas
 
 RAIZ = Path(__file__).resolve().parents[1]
 
@@ -288,6 +290,96 @@ def test_3_solo_cuotas_sin_duplicar_y_valor_perdido(dsn, cfg, mundo):
     assert perdidos == antes                                    # todos perdieron valor; ninguno se borró
     assert conn.execute("SELECT count(*) AS n FROM predicciones").fetchone()["n"] == 2 * len(HOY)   # versión nueva
     conn.close()
+
+
+# ------------------------------------------------------------------ cada partido se recalcula por separado
+
+AVISO_INCOMPLETO = "Recálculo incompleto"
+
+
+@pytest.fixture
+def jornada(dsn, cfg):
+    """Cinco partidos en un día propio, dentro de una transacción que se deshace: las demás pruebas no la ven."""
+    conn = db.conectar(dsn)
+    inicio = pd.Timestamp(JORNADA).to_pydatetime() + timedelta(days=2)
+    ids = [r["id"] for r in conn.execute("""
+        INSERT INTO partidos (liga_id, temporada, inicio, local_id, visitante_id, estado)
+        SELECT liga_id, temporada, %s, visitante_id, local_id, 'programado' FROM partidos
+        WHERE inicio = %s ORDER BY id LIMIT 5 RETURNING id""", (inicio, pd.Timestamp(JORNADA).to_pydatetime()))]
+    assert len(ids) == 5
+    vid, modelo, hp = svc_modelo.cargar_modelo(conn)
+    dia = inicio.astimezone(ZoneInfo(cfg["zona_horaria"])).date()
+    yield conn, ids, lambda: prediccion.recalcular(conn, cfg, modelo, vid, hp, [dia], AHORA + timedelta(hours=1))
+    conn.rollback()
+    conn.close()
+
+
+def _con_prediccion(conn, ids) -> set[int]:
+    return {r["partido_id"] for r in conn.execute("SELECT partido_id FROM predicciones WHERE partido_id = ANY(%s)", (ids,))}
+
+
+def _romper(monkeypatch, funcion: str, roto: int) -> None:
+    """La predicción de `roto` escribe en la base y luego falla con un error de SQL."""
+    real = getattr(prediccion, funcion)
+
+    def falla(conn, *a, **k):
+        r = real(conn, *a, **k)
+        if any(isinstance(x, dict) and x.get("id") == roto for x in a):
+            conn.execute("SELECT 1 / 0")
+        return r
+    monkeypatch.setattr(prediccion, funcion, falla)
+
+
+def test_un_partido_roto_no_tumba_el_recalculo(jornada, monkeypatch):
+    conn, ids, recalcular = jornada
+    _romper(monkeypatch, "construir", ids[1])
+    r = recalcular()
+    assert r["predicciones"] == 4 and _con_prediccion(conn, ids) == set(ids) - {ids[1]}
+    (omitido,) = r["omitidos"]
+    assert omitido["partido_id"] == ids[1] and omitido["motivo"].startswith("error: DivisionByZero")
+
+
+def test_un_partido_de_solo_mercado_roto_no_tumba_el_recalculo(jornada, monkeypatch):
+    conn, ids, recalcular = jornada
+    conn.execute("UPDATE ligas SET solo_mercado = true WHERE codigo = 'EPL'")
+    _romper(monkeypatch, "construir_mercado", ids[1])
+    r = recalcular()
+    assert [o["partido_id"] for o in r["omitidos"]] == [ids[1]] and r["predicciones"] == 0
+
+
+def test_la_primera_jornada_de_una_temporada_se_predice(jornada):
+    conn, ids, recalcular = jornada
+    conn.execute("UPDATE partidos SET temporada = '2099-2100' WHERE id = %s", (ids[0],))
+    r = recalcular()
+    assert r["predicciones"] == 5 and r["omitidos"] == [] and _con_prediccion(conn, ids) == set(ids)
+
+
+def test_el_cierre_de_un_partido_omitido_se_programa_si_va_en_el_ticket(jornada, monkeypatch):
+    """El ticket puede llevar un partido con su predicción anterior aunque la de esta corrida haya fallado."""
+    conn, ids, recalcular = jornada
+    _romper(monkeypatch, "construir", ids[1])
+    monkeypatch.setattr(prediccion, "_ticket_v3", lambda *a: a[-1].add(ids[1]))
+    assert recalcular()["predicciones"] == 4
+    assert conn.execute("SELECT count(*) AS n FROM cierres_programados WHERE partido_id = %s", (ids[1],)).fetchone()["n"] == 1
+
+
+def test_estado_avisa_de_los_partidos_omitidos_por_error(jornada, cfg, monkeypatch):
+    conn, ids, recalcular = jornada
+
+    def corrida(tipo, etapa, resumen):
+        eid = repo.nueva_ejecucion(conn, tipo, [etapa], {})
+        repo.etapa(conn, eid, etapa, "ok", resumen=resumen)
+        repo.cerrar_ejecucion(conn, eid)
+        return [a for a in vistas.estado(conn, cfg, AHORA)["alertas"] if AVISO_INCOMPLETO in a]
+
+    sin_historial = {"partido_id": ids[0], "motivo": "equipo sin historial en el modelo"}
+    assert corrida("recalcular", "recalculo_modulos", {"omitidos": [sin_historial]}) == []
+    with monkeypatch.context() as m:
+        _romper(m, "construir", ids[1])
+        (aviso,) = corrida("recalcular", "recalculo_modulos", recalcular())
+    assert "1 partido" in aviso and str(ids[1]) in aviso
+    assert corrida("solo_alineaciones", "alineaciones", {}) == [aviso]      # una corrida sin recálculo no lo borra
+    assert corrida("recalcular", "recalculo_modulos", recalcular()) == []   # un recálculo completo sí
 
 
 def test_4_bloqueo_de_actualizaciones(dsn, cfg, mundo):

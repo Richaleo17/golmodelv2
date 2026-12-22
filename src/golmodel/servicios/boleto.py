@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import re
 import unicodedata
@@ -53,16 +54,43 @@ Devuelve el JSON COMPACTO (sin saltos de línea ni espacios de sobra) y con TODA
 No incluyas texto fuera del JSON."""
 
 
-def _cuota_leida(decimal, americana) -> float | None:
+def _cuota_leida(decimal, americana, tope: float = 1000.0) -> float | None:
     """Cuota de una fila: la decimal si se leyó; si la casa la muestra en americano (Caliente: «−600», «+350»), se convierte aquí
-    (no se le pide la aritmética al lector de la imagen)."""
+    (no se le pide la aritmética al lector de la imagen). `tope` es el de una selección; el momio de todo el boleto es un producto
+    y puede pasarlo: se pide con `tope=math.inf`."""
     from golmodel.momios import americano_a_decimal
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)          # noqa: E731
-    if num(decimal) and decimal > 1.0:
+    if num(decimal) and 1.0 < decimal < tope:
         return float(decimal)
-    if num(americana):
-        return americano_a_decimal(americana)
+    if num(americana) and (c := americano_a_decimal(americana)) is not None and 1.0 < c < tope:
+        return c
     return None
+
+
+def _numero_leido(texto: str) -> int | float | None:
+    """Un número del JSON leído; None si no es finito (no se puede usar ni devolver)."""
+    x = float(texto)
+    if not math.isfinite(x):
+        return None
+    return int(texto) if texto.lstrip("-").isdigit() else x
+
+
+_NO_ES_TEXTO = re.compile("[\x00\ud800-\udfff]")           # el nulo y las mitades sueltas de un par Unicode: no se pueden guardar ni devolver
+
+
+def _campos_leidos(d: dict) -> dict:
+    """Los campos de un objeto del JSON leído: textos sin caracteres inservibles, números tal cual y None donde venga otra cosa."""
+    def valor(v):
+        return _NO_ES_TEXTO.sub("", v) if isinstance(v, str) else v if isinstance(v, (int, float)) else None
+    return {valor(k): valor(v) for k, v in d.items()}
+
+
+def _lectura_limpia(d: dict) -> dict:
+    """La lectura con la forma que pide el PROMPT (boleto → partidos → selecciones), venga como venga."""
+    def objetos(x) -> list[dict]:
+        return [o for o in x if isinstance(o, dict)] if isinstance(x, list) else []
+    partidos = [{**_campos_leidos(p), "selecciones": [_campos_leidos(s) for s in objetos(p.get("selecciones"))]} for p in objetos(d["partidos"])]
+    return {**_campos_leidos(d), "partidos": partidos}
 
 
 class ErrorBoleto(Exception):
@@ -91,7 +119,7 @@ def _enviar_anthropic(payload: dict, llave: str) -> dict:
 
 def validar_imagen(imagen: bytes, media_type: str) -> None:
     if media_type not in MEDIA_TYPES:
-        raise ErrorBoleto(f"Formato de imagen no admitido ({media_type}). Usa PNG, JPG, WEBP o GIF.")
+        raise ErrorBoleto("Formato de imagen no admitido. Usa PNG, JPG, WEBP o GIF.")
     if not imagen:
         raise ErrorBoleto("La imagen está vacía.")
     if len(imagen) > MAX_BYTES:
@@ -152,8 +180,8 @@ def leer_captura(imagen: "bytes | list[bytes]", media_type: "str | list[str]" = 
             raise ErrorBoleto(muy_largo)
         raise ErrorBoleto("No pude leer el boleto en la imagen (la respuesta no trae datos). Prueba con una captura más nítida.")
     try:
-        lectura = json.loads(m.group(0))
-    except json.JSONDecodeError as e:
+        lectura = json.loads(m.group(0), parse_constant=lambda _: None, parse_float=_numero_leido, parse_int=_numero_leido)
+    except (json.JSONDecodeError, RecursionError) as e:
         if cortado:                                                               # la respuesta se cortó por longitud: se dice la causa real, no «intenta de nuevo»
             raise ErrorBoleto(muy_largo) from e
         raise ErrorBoleto("La lectura del boleto llegó incompleta. Intenta de nuevo o con otra captura.") from e
@@ -161,7 +189,7 @@ def leer_captura(imagen: "bytes | list[bytes]", media_type: "str | list[str]" = 
         raise ErrorBoleto(muy_largo)
     if not isinstance(lectura, dict) or not isinstance(lectura.get("partidos"), list) or not lectura["partidos"]:
         raise ErrorBoleto("No vi partidos en la imagen. ¿Es la captura de un boleto?")
-    return _fusionar(lectura)
+    return _fusionar(_lectura_limpia(lectura))
 
 
 # ------------------------------------------------------------------ normalización al catálogo
@@ -306,8 +334,8 @@ def _verificar_lectura(legs: list[dict], cuota_total) -> dict | None:
 
 
 def resolver(conn, ahora: datetime, zona: ZoneInfo, lectura: dict, *, dias: int = 7) -> dict:
-    if _cuota_leida(lectura.get("cuota_total"), None) is None and lectura.get("cuota_total_americana") is not None:
-        lectura = {**lectura, "cuota_total": _cuota_leida(None, lectura.get("cuota_total_americana"))}   # Caliente: momio total americano
+    if _cuota_leida(lectura.get("cuota_total"), None, math.inf) is None and lectura.get("cuota_total_americana") is not None:
+        lectura = {**lectura, "cuota_total": _cuota_leida(None, lectura.get("cuota_total_americana"), math.inf)}   # Caliente: momio total americano
     hoy = ahora.astimezone(zona).date()
     partidos = repo.partidos_de_dias(conn, [hoy + timedelta(days=i) for i in range(-1, dias + 1)])
     nombres = captura._nombres(conn, partidos) if partidos else {}
@@ -489,6 +517,11 @@ def _sugerencias(piernas, matrices, base, sin, sampler, cfg_v3, semilla) -> list
     return out[:MAX_SUGERENCIAS]
 
 
+def _exigir_posible(p: float, base: dict) -> None:
+    if p <= 0:
+        raise ErrorBoleto(f"{base['partido']}: estas selecciones no pueden cumplirse a la vez. Corrígelas o quita el partido.")
+
+
 def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *, cuota_total: float | None = None, monto: float | None = None,
              semilla: int | None = None) -> dict:
     """`legs`: [{partido_id, seleccion, cuota?, texto?}]. Devuelve la tabla por pierna, la conjunta del boleto y lo que cambia al quitar cada partido."""
@@ -500,7 +533,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     por_partido: dict[int, list[dict]] = {}
     for g in legs:
         if g.get("seleccion") not in CONDICIONES and g.get("seleccion") not in EXTRA_OU:
-            raise ErrorBoleto(f"Selección fuera del catálogo: {g.get('seleccion')}")
+            raise ErrorBoleto("Hay una selección fuera del catálogo.")
         lst = por_partido.setdefault(int(g["partido_id"]), [])
         if g["seleccion"] not in {x["seleccion"] for x in lst}:
             lst.append(g)
@@ -515,7 +548,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
         p = conn.execute("""SELECT p.*, l.codigo AS liga, l.solo_mercado, el.nombre AS local, ev.nombre AS visitante FROM partidos p JOIN ligas l ON l.id = p.liga_id
                             JOIN equipos el ON el.id = p.local_id JOIN equipos ev ON ev.id = p.visitante_id WHERE p.id = %s""", (pid,)).fetchone()
         if p is None:
-            raise ErrorBoleto(f"El partido {pid} no existe.")
+            raise ErrorBoleto("Un partido del boleto no existe.")
         if len(gs) > MAX_SGP:
             raise ErrorBoleto(f"{p['local']} vs {p['visitante']}: máximo {MAX_SGP} selecciones por partido.")
         base = {"partido_id": pid, "partido": f"{p['local']} vs {p['visitante']}", "liga": p["liga"], "selecciones": [g["seleccion"] for g in gs]}
@@ -536,6 +569,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
                 continue
             m = cd._matriz_decision(pred)
             p_mat = _p_codigos(m, base["selecciones"])
+            _exigir_posible(p_mat, base)
             p_adj = p_mk = None
             if len(base["selecciones"]) == 1 and base["selecciones"][0] in CONDICIONES:
                 r1 = conn.execute("SELECT p_adj, p_mercado FROM predicciones_seleccion WHERE prediccion_id = %s AND seleccion = %s", (pred["id"], base["selecciones"][0])).fetchone()
@@ -555,6 +589,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
             continue
         m = cd._matriz_decision(pred)
         p_mod = probabilidad(m, *base["selecciones"])
+        _exigir_posible(p_mod, base)
         rows = {r["seleccion"]: r for r in conn.execute("SELECT seleccion, p_adj, p_mercado FROM predicciones_seleccion WHERE prediccion_id = %s AND seleccion = ANY(%s)", (pred["id"], base["selecciones"]))}
         p_adj = rows[base["selecciones"][0]]["p_adj"] if len(base["selecciones"]) == 1 and base["selecciones"][0] in rows else None
         p_mk = rows[base["selecciones"][0]]["p_mercado"] if len(base["selecciones"]) == 1 and base["selecciones"][0] in rows else None

@@ -102,6 +102,8 @@ def tabla(hist: pd.DataFrame, liga: str, temporada: str, antes_de: datetime,
     total = pd.concat([cal["local"], cal["visitante"]]).value_counts().to_dict()
     for eq in total:
         filas.setdefault(eq, {"equipo": eq, "pj": 0, "pts": 0, "dg": 0, "gf": 0})
+    if not filas:                                        # primera jornada: la temporada aún no tiene partidos en el historial
+        return pd.DataFrame(columns=["equipo", "pj", "pts", "dg", "gf", "restantes", "pos"])
     df = pd.DataFrame(filas.values())
     df["restantes"] = df["equipo"].map(total).fillna(0).astype(int) - df["pj"]
     df = df.sort_values(["pts", "dg", "gf"], ascending=False).reset_index(drop=True)

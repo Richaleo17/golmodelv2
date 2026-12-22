@@ -569,3 +569,32 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Datos ya guardados:** no se tocan. Los `cierres_programados` que siguen `pendiente` con el partido ya iniciado (46 al 28-nov) no se
   pueden recuperar: esos partidos quedan sin cuota de cierre propia y, si el CSV tampoco la trae, sin CLV de forma definitiva. La
   limpieza de esas filas es una tarea aparte.
+
+### 2026-12-21 (b) · Calibración por KPI en modo sombra
+
+* **Motivo:** el Diario debe mostrar una sola probabilidad por selección, la de decisión, con su cuota mínima. Una recalibración solo
+  puede cambiarla si demuestra que mejora fuera de muestra. Sustituye la regla de activación del 2026-11-14 (c).
+* **Cambio 1 · `calibracion_kpi.modo`:** `sombra` por defecto. Las subramas se ajustan y se guardan igual que antes, pero no se aplican. Solo el
+  texto exacto `activo` las aplica.
+* **Cambio 2 · prueba:** además de `min_n` y `mejora_min`, la mejora del Brier por partido debe pasar una prueba unilateral con `z` ≥ 2.33 en
+  los días recientes.
+* **Cambio 3 · «solo mercado»:** esas competiciones no se recalibran ni entran al ajuste. Los parlays usan siempre la p de decisión.
+* **Qué se guarda:** la columna `estado` no admite `sombra`; el Dashboard lo deriva de la configuración. En sombra nunca se guarda `activa`:
+  si una subrama pasa la prueba, lo dice su `lectura`. Las filas `activa` anteriores quedan como historial.
+* **Antes de usar `activo`:** la recalibración cambia el mosaico, no el pie de la tarjeta («Empate», «Ventaja»), ni las jugadas, ni la
+  tarjeta de Streamlit. Hay que unificarlos primero.
+
+### 2026-12-21 (c) · Umbral por selección y una sola p mínima
+
+* **Motivo:** panel, detalle y picks deben dar el mismo umbral, la misma cuota mínima y la misma marca «con valor» a cada selección.
+* **Recargo sin Pinnacle:** los +0.02 de referencia sustituta dependen de la fuente de cada selección, no de la del 1X2 del partido. Una
+  selección sin p de mercado propia sale de las λ de mercado: lleva el recargo si el 1X2 o el Más/Menos 2.5 de ese partido son de consenso.
+* **α con consenso:** el α de una liga se calibra contra Pinnacle. Con consenso se usa el mismo valor, pero no cuenta como calibrado (otros
+  +0.02). El umbral de un 1X2 o un Más/Menos 2.5 con consenso es siempre 0.08.
+* **p mínima:** `sugerencias.valor_p_min` (0.30) rige también los picks y el detalle por partido. Con menos probabilidad no hay valor, aunque
+  el EV sea alto, y tampoco entra a «Mejor oportunidad».
+* **Selecciones sin mercado propio:** el panel las muestra con `derivada` y `cuota_min_estimada`, y nunca «con valor»: el motor tampoco las
+  apuesta. La doble oportunidad sí puede tener valor, porque su p es la suma del 1X2 de mercado.
+* **Dónde vive:** `motor/valor.py` (`umbral_efectivo`, `p_suficiente`, `clasificar`, `cuota_minima`). El fútbol no calcula la cuota mínima
+  en ningún otro lado.
+* **Datos ya guardados:** no se tocan. Las predicciones anteriores conservan su `alpha_calibrado` hasta el siguiente recálculo.

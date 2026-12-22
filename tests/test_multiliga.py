@@ -10,9 +10,11 @@ import psycopg
 import pytest
 
 from golmodel import db
+from golmodel import repositorio as repo
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Pipeline, cargar_historico
-from golmodel.servicios import sugerencias, vistas
+from golmodel.servicios import prediccion, sugerencias, vistas
+from golmodel.servicios.modelo import cargar_modelo
 from tests.mundo_multiliga import LIGAS, Mundo, cadenas, configuracion
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -119,3 +121,55 @@ def test_los_picks_salen_solo_donde_la_casa_paga_de_mas(corrida):
     picks = conn.execute("SELECT seleccion, ev, umbral_edge FROM picks").fetchall()
     assert picks and {p["seleccion"] for p in picks} <= {"1X2:1", "OU:2.5:over"}
     assert all(p["ev"] >= p["umbral_edge"] for p in picks)
+
+
+def test_panel_detalle_y_picks_coinciden_en_umbral_y_valor(corrida, monkeypatch):
+    """Partidos con la p de mercado de Pinnacle, de consenso y mixta (1X2 de Pinnacle, Más/Menos 2.5 de consenso), con α propio
+    de la liga en 1X2: las tres rutas dan el mismo umbral por selección y marcan «con valor» exactamente lo mismo."""
+    mundo, cfg, conn, _, _ = corrida
+    cfg = cfg | {"sugerencias": cfg["sugerencias"] | {"max_por_partido": 99}}
+    dia, ahora = mundo.jornada.tz_convert("America/Mexico_City").date(), mundo.ahora + pd.Timedelta(minutes=1)
+    partidos = repo.partidos_de_dias(conn, [dia])
+    fuente = {p["id"]: ("pinnacle", "consenso", "mixta")[k % 3] for k, p in enumerate(partidos)}
+    reales = repo.cuotas_vigentes
+
+    def cuotas(c, pid):
+        df = reales(c, pid)
+        ref, goles = df["casa"] == "pinnacle", df["seleccion"].str.startswith("OU:")
+        sin_ref = ref & (goles if fuente[pid] == "mixta" else fuente[pid] == "consenso")
+        df.loc[(df["casa"] == "bet365") & df["seleccion"].isin(["1X2:2", "OU:2.5:over"]), "cuota"] *= 1.16
+        return pd.concat([df[~sin_ref], *(df[ref].assign(casa=x) for x in ("casa_a", "casa_b", "casa_c"))], ignore_index=True)
+
+    monkeypatch.setattr(repo, "cuotas_vigentes", cuotas)
+    version, modelo, hp = cargar_modelo(conn)
+    hp = hp | {"alpha": {liga: {"1X2": {"valor": 0.10}} for liga in LIGAS}}
+    hist = repo.historial(conn, hasta=ahora)
+    ctxs = {p["id"]: prediccion.construir(conn, cfg, modelo, version, hp, p, hist, ahora) for p in partidos}
+    conn.commit()                                          # el panel revierte lo pendiente si falta la tabla de decisiones V3
+    pan = {p["partido_id"]: {j["seleccion"]: j for j in p["jugadas"]} for p in sugerencias.panel(conn, cfg, dia, ahora)["partidos"]}
+    dias = vistas.dia(conn, cfg, dia, ahora)
+    det = {p["partido_id"]: {m["seleccion"]: m for m in p["mercados"] if m.get("umbral") is not None} for p in dias}
+
+    vistos, frenadas = set(), 0
+    for pid, ctx in ctxs.items():
+        picks = {x["seleccion"]: x["umbral"] for x in prediccion.simples(ctx, cfg)}
+        vetadas = set(ctx.crs.selecciones_vetadas) if ctx.crs.veto else set()
+        for s, m in det[pid].items():
+            directo = fuente[pid] == "pinnacle" or (fuente[pid] == "mixta" and s.startswith("1X2"))
+            esperado = 0.08 if not directo else 0.04 if s.startswith("1X2") else 0.06
+            vistos.add((fuente[pid], s, esperado))
+            assert m["umbral"] == pytest.approx(esperado), (fuente[pid], s)
+            assert m["clasificacion"] != "valor" or m["p_adj"] >= 0.30
+            frenadas += m["ev"] >= m["umbral"] and m["p_adj"] < 0.30
+            if s not in vetadas:
+                assert (m["clasificacion"] == "valor") == (s in picks), (fuente[pid], s)
+                assert s not in picks or picks[s] == m["umbral"]
+            if s in pan[pid]:
+                assert pan[pid][s]["umbral"] == m["umbral"] and pan[pid][s]["valor"] == (m["clasificacion"] == "valor")
+        derivadas = [j for j in pan[pid].values() if j["cuota_min_estimada"]]
+        assert derivadas and all(j["derivada"] and not j["valor"] for j in derivadas)
+        assert {j["umbral"] for j in derivadas} == {0.06 if fuente[pid] == "pinnacle" else 0.08}
+    assert frenadas and {(f, u) for f, _, u in vistos} == {("pinnacle", 0.04), ("pinnacle", 0.06), ("consenso", 0.08),
+                                                           ("mixta", 0.04), ("mixta", 0.08)}
+    mejores = [p["mejor"] for p in dias if p["mejor"]]
+    assert mejores and all(m["p_adj"] >= 0.30 for m in mejores)

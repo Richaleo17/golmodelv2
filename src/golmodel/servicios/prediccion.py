@@ -9,6 +9,7 @@ Política de paper trading (para que ROI y CLV no se inflen):
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
@@ -33,10 +34,13 @@ from golmodel.motor.bankroll import (
     log_crecimiento_push,
     stake_u,
 )
-from golmodel.motor.valor import ev, ev_con_push, umbral_efectivo
+from golmodel.motor.valor import clasificar, ev, ev_con_push, p_suficiente, umbral_efectivo
 from golmodel.servicios.modelo import alpha_para
 from golmodel import repositorio as repo
 
+log = logging.getLogger(__name__)
+
+MOTIVO_ERROR = "error: "                # así empieza el motivo de un partido omitido por una excepción (lo lee vistas.estado)
 AGREGADOS = {"promedio", "maximo"}      # no son casas reales: no entran al consenso
 EVENTOS_CIERRAN = ("valor_perdido", "anulado", "descartado_usuario")
 
@@ -296,7 +300,7 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
     # --- probabilidades por selección
     sel: dict[str, dict] = {}
     for s in CONDICIONES:
-        alpha, cal_a = alpha_para(hp, cfg, partido["liga"], grupo_alpha(s))
+        alpha, cal_a = alpha_para(hp, cfg, partido["liga"], grupo_alpha(s), consenso=s in sust)
         pw, pp = probabilidad(m_dec, s), probabilidad_push(m_dec, s)
         if p_ens is not None and s in p_ens:
             pw = p_ens[s]
@@ -350,7 +354,7 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
 
 
 def simples(ctx: Contexto, cfg: dict) -> list[dict]:
-    """Selecciones del Módulo 1 con valor (EV >= umbral efectivo) y cuota vigente."""
+    """Selecciones del Módulo 1 con valor (EV >= umbral efectivo y p mínima) y cuota vigente."""
     b = cfg["bankroll"]
     vetadas = set(ctx.crs.selecciones_vetadas) if (ctx.crs.veto and cfg["crs"]["veto"]["aplica_simples"]) else set()
     out = []
@@ -366,7 +370,7 @@ def simples(ctx: Contexto, cfg: dict) -> list[dict]:
             k = kelly_push(f["p_adj"], f["p_adj_pierde"], q["cuota"])
         else:
             v, k = ev(f["p_adj"], q["cuota"]), kelly(f["p_adj"], q["cuota"])
-        if v < u.valor:
+        if clasificar(v, u, p_ok=p_suficiente(cfg, f["p_adj"])) != "valor":
             continue
         st = stake_u(k, fraccion=b["kelly_fraccion_simple"], max_u=b["stake_max_simple_u"],
                      unidad_pct=b["unidad_pct_banca"])
@@ -403,14 +407,24 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
     b = cfg["bankroll"]
     for dia in dias:
         ctxs: list[Contexto] = []
-        for p in repo.partidos_de_dias(conn, [dia]):
+        partidos = repo.partidos_de_dias(conn, [dia])
+        inicios = {p["id"]: p["inicio"] for p in partidos}
+        for p in partidos:
             if p["inicio"] <= ahora:
                 continue
-            if p.get("solo_mercado"):                    # competición sin modelo propio: solo probabilidades del mercado
-                if construir_mercado(conn, cfg, modelo, version_id, p, ahora) is not None:
+            solo_mercado = p.get("solo_mercado")         # competición sin modelo propio: solo probabilidades del mercado
+            try:
+                with conn.transaction():                 # SAVEPOINT por partido: si uno falla, los demás se guardan
+                    ctx = (construir_mercado(conn, cfg, modelo, version_id, p, ahora) if solo_mercado
+                           else construir(conn, cfg, modelo, version_id, hp, p, hist, ahora))
+            except Exception as e:                       # noqa: BLE001 — queda en `omitidos` y en las alertas de /estado
+                log.exception("Recálculo: el partido %s falló", p["id"])
+                resumen["omitidos"].append({"partido_id": p["id"], "motivo": f"{MOTIVO_ERROR}{type(e).__name__}: {str(e)[:200]}"})
+                continue
+            if solo_mercado:
+                if ctx is not None:
                     resumen["predicciones_mercado"] = resumen.get("predicciones_mercado", 0) + 1
                 continue
-            ctx = construir(conn, cfg, modelo, version_id, hp, p, hist, ahora)
             if ctx is None:
                 resumen["omitidos"].append({"partido_id": p["id"], "motivo": "equipo sin historial en el modelo"})
                 continue
@@ -485,11 +499,10 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
         if not cfg["cierre"].get("solo_partidos_con_picks", True):
             cierres |= set(por_partido)                   # plan de pago: cuota de cierre de todos (CLV y α por liga)
         for pid in cierres:
-            p = por_partido[pid].partido
             conn.execute("""INSERT INTO cierres_programados (partido_id, programado_para) VALUES (%s, %s)
                             ON CONFLICT (partido_id) DO UPDATE SET programado_para = EXCLUDED.programado_para
                             WHERE cierres_programados.estado = 'pendiente'""",
-                         (pid, p["inicio"] - timedelta(minutes=cfg["cierre"]["minutos_antes"])))
+                         (pid, inicios[pid] - timedelta(minutes=cfg["cierre"]["minutos_antes"])))
         resumen["avisos"] += [f"{e.id}: {e.nota}" for e in asign.excluidas if e.nota]
     return resumen
 

@@ -18,6 +18,7 @@ from golmodel.modelos.dixon_coles import ajustar, nll_y_gradiente, preparar
 from golmodel.modelos.matriz import matriz_marcadores, rango_rho
 from golmodel.modelos.mercados import GRUPOS, PUSH, probabilidad, probabilidad_push, todos
 from golmodel.motor.valor import clasificar, ev, umbral_efectivo
+from golmodel.servicios.modelo import alpha_para
 
 CASOS = [(1.5, 1.1, -0.08), (0.4, 0.3, -0.15), (3.2, 0.6, 0.05), (2.0, 2.0, 0.0), (1.0, 2.6, -0.2)]
 
@@ -288,6 +289,16 @@ def test_ev_con_push():
     from golmodel.modelos.combinacion import p_ajustada_push
     w, pp, l = p_ajustada_push(0.5, 0.2, 0.3, q_mercado=0.6, alpha=0.5)
     assert w + pp + l == pytest.approx(1.0) and w == pytest.approx(0.5 * 0.5 + 0.5 * 0.48)
+
+
+def test_consenso_con_alpha_de_liga_no_es_calibrado():
+    """El α de la liga se calibró contra Pinnacle: con la mediana de otras casas vale igual, pero sin sello de calibrado."""
+    cfg = cargar()
+    hp = {"alpha": {"EPL": {"1X2": {"valor": 0.25}}, "_global": {"OU:2.5": {"valor": 0.10}}}}
+    assert alpha_para(hp, cfg, "EPL", "1X2") == (0.25, True)
+    assert alpha_para(hp, cfg, "EPL", "1X2", consenso=True) == (0.25, False)
+    for liga, grupo in (("EPL", "OU:2.5"), ("MX1", "1X2"), ("MX1", "OU:2.5")):               # sin α propio no cambia nada
+        assert alpha_para(hp, cfg, liga, grupo, consenso=True) == alpha_para(hp, cfg, liga, grupo)
 
 
 def test_umbral_y_clasificacion():

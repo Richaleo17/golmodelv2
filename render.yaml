@@ -20,7 +20,9 @@ services:
     envVars:
       - key: DATABASE_URL
         fromDatabase: { name: golmodel-db, property: connectionString }
-      - key: APP_SECRET
+      - key: UI_BIND                # la app escucha en la red: siempre con contraseña
+        value: "0.0.0.0"
+      - key: APP_SECRET             # obligatoria: firma las sesiones; sin ella la app responde 503
         generateValue: true
       - key: APP_PASSWORD           # tu clave de administrador (la escribes tú en Render)
         sync: false

@@ -1,21 +1,34 @@
 """Diagnóstico de SOLO LECTURA para revisar los datos reales desde fuera (p. ej. Claude Code).
 
 * Falla cerrado: sin DIAG_TOKEN en el entorno, todo responde 503.
-* Solo consultas fijas dentro de una transacción de solo lectura. No acepta SQL.
-* No expone llaves, contraseñas ni la configuración de entorno.
+* Solo consultas fijas, en una sesión que PostgreSQL mantiene en solo lectura y con tope de tiempo. No acepta SQL.
+* No expone llaves, contraseñas ni la configuración de entorno. Los errores, como en la API: 422 sin la entrada y 500 con número de incidente.
+* Sin tope de tamaño a propósito: todas las rutas son GET sin cuerpo, así que nunca se lee lo que venga en él.
 """
 from __future__ import annotations
 
 import hmac
 import os
+from datetime import date, datetime, timedelta, timezone
 from typing import Iterator
+from zoneinfo import ZoneInfo
 
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.exceptions import RequestValidationError
+from psycopg.rows import dict_row
 
-from golmodel import db
+from golmodel import db, limites
+from golmodel.config import cargar
+
+# Opciones de la SESIÓN: valen para todas sus transacciones, también después de un rollback o un commit.
+OPCIONES = ("-c default_transaction_read_only=on -c statement_timeout=15s "
+            "-c search_path=golmodel,public -c timezone=UTC")
 
 app = FastAPI(title="golmodelv2-diag", docs_url=None, redoc_url=None, openapi_url=None)
+app.router.route_class = limites.Ruta
+app.add_exception_handler(RequestValidationError, limites.error_validacion)
+app.add_exception_handler(Exception, limites.error_interno)
 
 
 def autorizar(authorization: str = Header(default="")) -> None:
@@ -28,13 +41,17 @@ def autorizar(authorization: str = Header(default="")) -> None:
 
 
 def conexion() -> Iterator[psycopg.Connection]:
-    conn = db.conectar()
+    conn = psycopg.connect(db.url(), row_factory=dict_row, options=OPCIONES)
     try:
-        conn.execute("SET TRANSACTION READ ONLY")
         yield conn
     finally:
         conn.rollback()
         conn.close()
+
+
+def _hoy(cfg: dict) -> date:
+    """El día de hoy en la zona del negocio (`zona_horaria`), no en la del servidor."""
+    return datetime.now(ZoneInfo(cfg["zona_horaria"])).date()
 
 
 @app.get("/salud")
@@ -54,8 +71,12 @@ def resumen(conn=Depends(conexion)):
         "predicciones_por_liga": q("""SELECT l.codigo, count(DISTINCT pr.partido_id) AS partidos FROM predicciones pr
                                       JOIN partidos p ON p.id = pr.partido_id JOIN ligas l ON l.id = p.liga_id
                                       GROUP BY 1 ORDER BY 1"""),
-        "cuotas_vigentes_por_casa": q("""SELECT c.nombre AS casa, count(*) AS n FROM cuotas q JOIN casas_apuestas c ON c.id = q.casa_id
-                                      GROUP BY 1 ORDER BY n DESC LIMIT 10"""),
+        # LATERAL: la vista se evalúa por partido (con índice) y no sobre todo el histórico de cuotas.
+        "cuotas_vigentes_por_casa": q("""SELECT c.nombre AS casa, count(*) AS n FROM partidos p
+                                         JOIN LATERAL (SELECT casa_id FROM v_cuota_vigente v WHERE v.partido_id = p.id) q ON true
+                                         JOIN casas_apuestas c ON c.id = q.casa_id
+                                         WHERE p.estado = 'programado' AND p.inicio > now()
+                                         GROUP BY 1 ORDER BY n DESC, 1 LIMIT 10"""),
         "ejecuciones": q("SELECT id, tipo, estado, iniciada_en, terminada_en FROM ejecuciones ORDER BY id DESC LIMIT 5"),
     }
 
@@ -93,16 +114,28 @@ def partido(q: str = Query(min_length=3, max_length=60), conn=Depends(conexion))
     return {"coincidencias": salida}
 
 
+def _estado_kpi(conn) -> dict[str, str | None]:
+    """Estado de la calibración de cada KPI, el mismo que muestra /dashboard (None: todavía sin versión guardada)."""
+    from golmodel.servicios import calibracion_kpi
+
+    vigentes = calibracion_kpi.vigentes(conn)
+    return {k: (vigentes.get(k) or {}).get("estado") for k in calibracion_kpi.KPIS}
+
+
 @app.get("/diag/calibracion", dependencies=[Depends(autorizar)])
 def calibracion(conn=Depends(conexion)):
-    """¿Las probabilidades de decisión acertaron lo que prometían? (solo partidos ya liquidados)"""
+    """¿Las probabilidades de decisión acertaron lo que prometían? (partidos terminados; cuenta una vez cada partido, con la
+    última predicción hecha hasta su inicio)"""
     return {"1X2_local": [dict(r) for r in conn.execute("""
         SELECT width_bucket(ps.p_adj, 0, 1, 10) AS cubeta, count(*) AS n, round(avg(ps.p_adj)::numeric, 3) AS p_prometida,
                round(avg((p.goles_local > p.goles_visitante)::int)::numeric, 3) AS frecuencia_real
-        FROM predicciones_seleccion ps JOIN predicciones pr ON pr.id = ps.prediccion_id
-        JOIN partidos p ON p.id = pr.partido_id
-        WHERE ps.seleccion = '1X2:1' AND p.estado = 'finalizado' AND ps.p_adj IS NOT NULL AND pr.origen = 'produccion'
-        GROUP BY 1 ORDER BY 1""")]}
+        FROM partidos p
+        JOIN LATERAL (SELECT id FROM predicciones x WHERE x.partido_id = p.id AND x.origen = 'produccion'
+                      AND x.creada_en <= p.inicio ORDER BY x.creada_en DESC, x.id DESC LIMIT 1) pr ON true
+        JOIN predicciones_seleccion ps ON ps.prediccion_id = pr.id
+        WHERE ps.seleccion = '1X2:1' AND p.estado = 'finalizado' AND ps.p_adj IS NOT NULL
+        GROUP BY 1 ORDER BY 1""")],
+        "kpi": _estado_kpi(conn)}
 
 
 @app.get("/diag/alpha", dependencies=[Depends(autorizar)])
@@ -114,71 +147,18 @@ def alpha(conn=Depends(conexion)):
 
 
 @app.get("/diag/panel", dependencies=[Depends(autorizar)])
-def panel_real(fecha: str | None = None, conn=Depends(conexion)):
+def panel_real(fecha: str = "hoy", conn=Depends(conexion)):
     """Lo mismo que ve la UI en Diario / Qué meter, para revisarlo con datos reales."""
-    from datetime import date, datetime, timezone
-    from zoneinfo import ZoneInfo
-
-    from golmodel.config import cargar
     from golmodel.servicios import sugerencias
 
     cfg = cargar()
     ahora = datetime.now(timezone.utc)
-    d = date.fromisoformat(fecha) if fecha else ahora.astimezone(ZoneInfo(cfg["zona_horaria"])).date()
+    d = limites.fecha_consultable(fecha or "hoy", _hoy(cfg))
     pan = sugerencias.panel(conn, cfg, d, ahora)
     pan.pop("texto", None)
     for p in pan["partidos"]:
         p.pop("jugadas", None)
     return pan
-
-
-# --------------------------------------------------------------- validación del prior de ascendidos (en segundo plano)
-import threading  # noqa: E402
-
-_VALIDACION: dict = {"estado": "sin_iniciar"}
-
-
-def _correr_validacion() -> None:
-    import time
-
-    import pandas as pd
-
-    from golmodel import repositorio as repo
-    from golmodel.backtest.validar_prior import validar
-    from golmodel.config import cargar
-    from golmodel.servicios.modelo import hiperparametros_vigentes, ligas_con_descenso
-
-    try:
-        cfg = cargar()
-        conn = db.conectar()
-        conn.execute("SET TRANSACTION READ ONLY")
-        df = repo.historial(conn)
-        df = df[df["goles_local"].notna()]
-        asc = {(r["e"], r["temporada"]) for r in conn.execute(
-            "SELECT equipo_id::text AS e, temporada FROM equipo_temporada WHERE ascendido")}
-        hp = hiperparametros_vigentes(conn, cfg)
-        conn.rollback()
-        conn.close()
-        ahora = pd.Timestamp.now(tz="UTC")
-        cortes = [pd.Timestamp(f"{y}-{m}-01", tz="UTC") for y in range(2023, 2027) for m in ("10-01", "12-01")]
-        cortes = [c for c in cortes if c < ahora - pd.Timedelta(days=14)]
-        _VALIDACION.update(estado="corriendo", inicio=time.time(), cortes=[str(c.date()) for c in cortes],
-                           ascendidos_marcados=len(asc), partidos=len(df))
-        res = validar(df, asc, ligas_con_descenso(cfg), xi=hp["xi"], l2=hp["l2"], l2_priors=[1.0, 4.0, 8.0, 16.0, 32.0],
-                      cortes=cortes)
-        _VALIDACION.update(estado="listo", resultado={str(k): v for k, v in res.items()},
-                           segundos=round(time.time() - _VALIDACION["inicio"]))
-    except Exception as e:  # noqa: BLE001
-        _VALIDACION.update(estado="error", error=f"{type(e).__name__}: {e}")
-
-
-@app.get("/diag/validar_prior", dependencies=[Depends(autorizar)])
-def validar_prior():
-    """Inicia (una vez) la validación del prior de ascendidos con los datos reales y devuelve su estado."""
-    if _VALIDACION["estado"] == "sin_iniciar":
-        _VALIDACION["estado"] = "iniciando"
-        threading.Thread(target=_correr_validacion, daemon=True).start()
-    return _VALIDACION
 
 
 @app.get("/diag/etapas", dependencies=[Depends(autorizar)])
@@ -200,19 +180,15 @@ def etapas(conn=Depends(conexion)):
 @app.get("/diag/aciertos", dependencies=[Depends(autorizar)])
 def aciertos_diag(dias: int = 7, conn=Depends(conexion)):
     """Marcador de aciertos por mercado con datos reales (decisión vs mercado)."""
-    from datetime import date, timedelta
-
     from golmodel.servicios import aciertos
-    hoy = date.today()
+    hoy = _hoy(cargar())
     return aciertos.marcador(conn, hoy - timedelta(days=max(1, min(dias, 120))), hoy)
 
 
 @app.get("/diag/dashboard", dependencies=[Depends(autorizar)])
 def dashboard_diag(dias: int = 60, conn=Depends(conexion)):
-    from datetime import date
-
     from golmodel.servicios import aciertos
-    return aciertos.dashboard(conn, date.today(), max(7, min(dias, 365)))
+    return aciertos.dashboard(conn, _hoy(cargar()), max(7, min(dias, 365)))
 
 
 @app.get("/diag/alias", dependencies=[Depends(autorizar)])
