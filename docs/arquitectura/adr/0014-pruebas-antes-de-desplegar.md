@@ -15,7 +15,7 @@
 
 ## Decisión
 1. Todo cambio entra por rama y pull request hacia `main`; no hay commits directos.
-2. Una comprobación automática corre en cada pull request: `tests/test_arquitectura.py` (objetivo) + suite rápida (los
+2. Una comprobación automática corre en cada pull request: `tests/test_arquitectura.py` + suite rápida (los
    archivos de `tests/suite_rapida.txt`). La suite completa, con PostgreSQL, corre cada noche y antes de unir cambios en
    áreas sensibles (lista en `09_proceso_de_cambio.md`).
 3. Render despliega solo si la comprobación pasa.

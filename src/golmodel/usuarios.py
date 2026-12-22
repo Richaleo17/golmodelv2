@@ -1,25 +1,31 @@
 """Acceso por persona (2026-11-20): cada quien entra con su código, se registra quién entra y se puede bloquear a una persona
-sin tocar a las demás.
+sin tocar a las demás. Aquí se escribe también la bitácora de lo que hace el administrador.
 
-* El administrador (APP_PASSWORD) crea personas: recibe un código de un solo uso para entregarlo (se muestra UNA vez; en la base queda
-  solo su huella SHA-256). La persona entra con ese código como «lector» (solo consulta); su token lleva su id.
-* Bloquear es inmediato: cada petición revisa (con caché de segundos) que la persona siga activa. Un token de alguien bloqueado no sirve.
+* El administrador (APP_PASSWORD) crea personas: recibe su código para entregarlo (se muestra UNA vez; en la base queda solo su huella
+  SHA-256). La persona entra con ese código como «lector» (solo consulta), las veces que haga falta mientras no caduque
+  (`usuarios.codigo_dias`); su token lleva su id. Las contraseñas compartidas no caducan.
+* Cambiarle el código (`rotar`) deja sin efecto el anterior y cierra las sesiones que abrió con él. Bloquear la deja fuera hasta que se
+  reactive. Las dos cosas son inmediatas: cada petición revisa (con caché de segundos) si la sesión sigue valiendo.
 * Registro (`accesos_app`): login, intentos fallidos, bloqueos y un latido «sesion» como máximo cada 10 min por persona (con ruta, IP y dispositivo),
   para ver quién y cuándo sin llenar la base: cada persona guarda a lo más `Control.max_hora` filas por hora de cada evento. Registrar NUNCA
   rompe una petición: si la base falla, la petición sigue.
+* Bitácora (`acciones_admin`, solo inserción): quién cambió qué y qué había antes. Al revés que el registro, va en la misma transacción que la
+  acción: o quedan las dos o ninguna (`anotar_accion`).
 """
 from __future__ import annotations
 
 import hashlib
 import ipaddress
+import json
 import logging
 import re
 import secrets
 import threading
 import time
 from collections import deque
+from decimal import Decimal
 
-import psycopg
+from psycopg.types.json import Jsonb
 
 log = logging.getLogger("golmodel.usuarios")
 
@@ -67,39 +73,81 @@ def ip_cliente(reenviada: str, conexion: str, proxies: int | None) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------------- base de datos
-def crear(conn, nombre: str, nota: str | None = None) -> dict:
-    """Crea la persona y devuelve su código en claro (única vez). ValueError si el nombre no sirve o ya existe."""
+def crear(conn, nombre: str, nota: str | None = None, dias: int = 90) -> dict:
+    """Crea la persona y devuelve su código en claro (única vez), que vale `dias`. ValueError si el nombre no sirve o ya existe."""
     nombre = " ".join(str(nombre or "").split())
     if not 2 <= len(nombre) <= 60:
         raise ValueError("El nombre debe tener entre 2 y 60 caracteres.")
     codigo = generar_codigo()
-    try:
-        with conn.transaction():
-            r = conn.execute("INSERT INTO usuarios_app (nombre, codigo_hash, nota) VALUES (%s, %s, %s) RETURNING id",
-                             (nombre, huella(codigo), (nota or "").strip()[:200] or None)).fetchone()
-    except psycopg.errors.UniqueViolation:
-        raise ValueError("Ya existe una persona con ese nombre.") from None
-    return {"id": r["id"], "nombre": nombre, "codigo": codigo}
+    r = conn.execute("""INSERT INTO usuarios_app (nombre, codigo_hash, nota, codigo_caduca_en)
+                        VALUES (%s, %s, %s, now() + make_interval(days => %s)) ON CONFLICT DO NOTHING RETURNING id, codigo_caduca_en""",
+                     (nombre, huella(codigo), (nota or "").strip()[:200] or None, dias)).fetchone()
+    if r is None:
+        raise ValueError("Ya existe una persona con ese nombre.")
+    return {"id": r["id"], "nombre": nombre, "codigo": codigo, "codigo_caduca_en": r["codigo_caduca_en"]}
+
+
+def rotar(conn, uid: int, dias: int = 90) -> dict | None:
+    """Le da a la persona un código nuevo, que vale `dias`: el anterior deja de servir y se cierran sus sesiones. Devuelve el código en claro
+    (única vez) y en `antes` cuándo caducaba el anterior; None si la persona no existe. Si estaba bloqueada, sigue bloqueada."""
+    # Primero el candado de la fila: la hora se toma cuando ya nadie está entrando con el código anterior (`entrar`).
+    antes = conn.execute("SELECT codigo_caduca_en FROM usuarios_app WHERE id = %s FOR UPDATE", (uid,)).fetchone()
+    if antes is None:
+        return None
+    codigo = generar_codigo()
+    # El token guarda su hora sin fracciones: valen los emitidos desde el segundo siguiente al cambio. Con otro cambio en ese mismo
+    # segundo, uno más.
+    r = conn.execute("""UPDATE usuarios_app SET codigo_hash = %s, codigo_caduca_en = now() + make_interval(days => %s),
+                               tokens_desde = greatest(date_trunc('second', clock_timestamp()), tokens_desde) + interval '1 second'
+                        WHERE id = %s RETURNING id, nombre, bloqueado, codigo_caduca_en""", (huella(codigo), dias, uid)).fetchone()
+    return {**r, "codigo": codigo, "antes": antes}
 
 
 def entrar(conn, codigo: str) -> dict | None:
-    """La persona dueña del código (aunque esté bloqueada: quien llama decide) o None."""
+    """La persona dueña del código (aunque esté bloqueada o el código haya caducado: quien llama decide) o None.
+    `emitido` es la hora que lleva su token: la de la base, y nunca anterior a `tokens_desde`. La fila queda apartada hasta que se cierre la
+    transacción, para que un cambio de código no se cruce con quien está entrando."""
     if len(normalizar(codigo)) != LARGO_CODIGO:
         return None
-    return conn.execute("SELECT id, nombre, bloqueado FROM usuarios_app WHERE codigo_hash = %s", (huella(codigo),)).fetchone()
+    return conn.execute("""SELECT id, nombre, bloqueado, codigo_caduca_en <= now() AS caducado,
+                                  extract(epoch FROM greatest(clock_timestamp(), tokens_desde))::float8 AS emitido
+                           FROM usuarios_app WHERE codigo_hash = %s FOR SHARE""", (huella(codigo),)).fetchone()
 
 
 def listar(conn) -> list[dict]:
     return [dict(r) for r in conn.execute("""
-        SELECT u.id, u.nombre, u.nota, u.bloqueado, u.creado_en, u.bloqueado_en, u.ultimo_acceso,
+        SELECT u.id, u.nombre, u.nota, u.bloqueado, u.creado_en, u.bloqueado_en, u.ultimo_acceso, u.codigo_caduca_en,
+               greatest(0, ceil(extract(epoch FROM u.codigo_caduca_en - now()) / 86400))::int AS codigo_dias,
                (SELECT count(*) FROM accesos_app a WHERE a.usuario_id = u.id AND a.evento IN ('login', 'sesion')
                   AND a.ts > now() - interval '7 days') AS accesos_7d
         FROM usuarios_app u ORDER BY u.bloqueado, u.ultimo_acceso DESC NULLS LAST, u.nombre""").fetchall()]
 
 
 def bloquear(conn, uid: int, valor: bool) -> dict | None:
-    return conn.execute("""UPDATE usuarios_app SET bloqueado = %s, bloqueado_en = CASE WHEN %s THEN now() ELSE NULL END
-                           WHERE id = %s RETURNING id, nombre, bloqueado""", (bool(valor), bool(valor), uid)).fetchone()
+    """Bloquea o reactiva. `antes` dice si estaba bloqueada; None si la persona no existe."""
+    return conn.execute("""UPDATE usuarios_app u SET bloqueado = %s, bloqueado_en = CASE WHEN %s THEN now() ELSE NULL END
+                           FROM (SELECT id, bloqueado FROM usuarios_app WHERE id = %s FOR UPDATE) a
+                           WHERE u.id = a.id RETURNING u.id, u.nombre, u.bloqueado, a.bloqueado AS antes""",
+                        (bool(valor), bool(valor), uid)).fetchone()
+
+
+def _a_json(valor) -> str:
+    return json.dumps(valor, ensure_ascii=False, default=lambda v: float(v) if isinstance(v, Decimal) else str(v))
+
+
+def anotar_accion(conn, accion: str, objeto: str, antes: dict | None = None, despues: dict | None = None, *, actor: str,
+                  ip: str | None = None, dispositivo: str | None = None) -> None:
+    """Deja en la bitácora quién hizo qué y qué había antes. Usa la conexión de la acción y no confirma: la fila queda si queda la acción. Un
+    error sube a quien llama, para que la acción tampoco quede. Nunca recibe códigos, contraseñas, tokens ni sus huellas."""
+    conn.execute("INSERT INTO acciones_admin (actor, ip, dispositivo, accion, objeto, antes, despues) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                 (actor[:80], (ip or "")[:64] or None, (dispositivo or "")[:80] or None, accion, objeto,
+                  *(None if x is None else Jsonb(x, dumps=_a_json) for x in (antes, despues))))
+
+
+def acciones(conn, limite: int = 100) -> list[dict]:
+    """La bitácora, de lo más reciente a lo más viejo."""
+    return [dict(r) for r in conn.execute("""SELECT id, hecho_en, actor, ip, dispositivo, accion, objeto, antes, despues FROM acciones_admin
+                                             ORDER BY id DESC LIMIT %s""", (max(1, min(int(limite), 500)),)).fetchall()]
 
 
 def registrar(conn, quien: str, evento: str, uid: int | None = None, ruta: str | None = None,
@@ -119,11 +167,12 @@ def recientes(conn, limite: int = 100, uid: int | None = None) -> list[dict]:
 
 # ---------------------------------------------------------------------------------------------------------------- por petición
 class Control:
-    """Estado en memoria del proceso: caché de «¿sigue activa esta persona?» y freno del registro (latidos y tope de filas por hora)."""
+    """Estado en memoria del proceso: caché de «¿sigue valiendo la sesión de esta persona?» y freno del registro (latidos y tope de filas por hora)."""
 
     def __init__(self, dsn: str | None, ttl: float = 15.0, latido_s: float = 600.0, reloj=time.time, max_hora: int = 60):
         self.dsn, self.ttl, self.latido_s, self.reloj, self.max_hora = dsn, ttl, latido_s, reloj, max_hora
-        self._estado: dict[int, tuple[float, bool, str]] = {}
+        self._estado: dict[int, tuple[float, dict | None]] = {}                  # persona → (cuándo se leyó, su fila)
+        self._cambios = 0                                                        # cuántas veces se ha invalidado
         self._ultimo: dict[str, float] = {}                                      # última fila de cada persona/dispositivo en la hora pasada
         self._filas: dict[tuple[str, str], deque[float]] = {}                    # (evento, quien) → horas de sus últimas `max_hora` filas
         self._omitidas: set[tuple[str, str]] = set()
@@ -134,29 +183,53 @@ class Control:
         return db.conectar(self.dsn)
 
     def invalidar(self, uid: int | None = None) -> None:
-        if uid is None:
-            self._estado.clear()
-        else:
-            self._estado.pop(uid, None)
+        """Lo guardado de esa persona (o de todas) ya no vale. Se llama después de confirmar el cambio en la base."""
+        with self._candado:
+            self._cambios += 1
+            if uid is None:
+                self._estado.clear()
+            else:
+                self._estado.pop(uid, None)
 
-    def activa(self, uid: int) -> tuple[bool, str]:
-        """(¿puede entrar?, nombre). Si la base no responde se usa lo último conocido o se deja pasar (el registro no debe tumbar la app)."""
-        ahora = self.reloj()
-        c = self._estado.get(uid)
+    def activa(self, uid: int, emitido: int | None = None) -> tuple[bool, str]:
+        """(¿vale su sesión?, nombre). `emitido`: el segundo en que se creó el token (`acceso.emitido_en`)."""
+        motivo, nombre = self.motivo(uid, emitido)
+        return motivo is None, nombre
+
+    def motivo(self, uid: int, emitido: int | None = None) -> tuple[str | None, str]:
+        """(por qué no vale la sesión de esa persona, nombre): 'bloqueado', 'codigo_nuevo', 'caducado', o None si vale."""
+        try:
+            f = self._persona(uid)
+        except Exception:                                                        # noqa: BLE001
+            log.warning("acceso: no se pudo revisar a la persona %s", uid, exc_info=True)
+            return None, "?"
+        if f is None or f["bloqueado"]:
+            return "bloqueado", f["nombre"] if f else "?"
+        if emitido is not None and f["desde"] is not None and emitido < f["desde"]:
+            return "codigo_nuevo", f["nombre"]
+        return "caducado" if f["caducado"] else None, f["nombre"]
+
+    def _persona(self, uid: int) -> dict | None:
+        """Su fila, leída hace menos de `ttl` segundos. Si la base no responde vale la última conocida; si no hay ninguna, el error sube."""
+        ahora, c, cambios = self.reloj(), self._estado.get(uid), self._cambios
         if c and ahora - c[0] < self.ttl:
-            return c[1], c[2]
+            return c[1]
         try:
             conn = self._conectar()
             try:
-                r = conn.execute("SELECT nombre, bloqueado FROM usuarios_app WHERE id = %s", (uid,)).fetchone()
+                f = conn.execute("""SELECT nombre, bloqueado, codigo_caduca_en <= now() AS caducado, extract(epoch FROM tokens_desde)::float8 AS desde
+                                    FROM usuarios_app WHERE id = %s""", (uid,)).fetchone()
             finally:
                 conn.close()
-        except Exception:                                                        # noqa: BLE001
+        except Exception:
+            if c is None:
+                raise
             log.warning("acceso: no se pudo revisar a la persona %s", uid, exc_info=True)
-            return (c[1], c[2]) if c else (True, "?")
-        ok, nombre = (r is not None and not r["bloqueado"]), (r["nombre"] if r else "?")
-        self._estado[uid] = (ahora, ok, nombre)
-        return ok, nombre
+            return c[1]
+        with self._candado:
+            if cambios == self._cambios:                                         # si cambió algo mientras se leía, la próxima petición lee de nuevo
+                self._estado[uid] = (ahora, f)
+        return f
 
     def _apartar(self, quien: str, evento: str, clave: str, ahora: float, cada: float | None) -> bool:
         """¿Se guarda esta fila? Si sí, la cuenta desde ya: dos peticiones a la vez no pasan del tope."""

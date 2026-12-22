@@ -153,6 +153,7 @@ def test_el_ticket_aprobado_muestra_su_stake_en_todas_las_salidas(con, cfg):  # 
     d = _guardar(con)
     assert _salidas(con, cfg, d) == {"/tickets": 0.5, "/parlays": 0.5, "/panel": 0.5}
     assert _panel(con, cfg)["v3"]["ticket"]["stake_motivo"] is None and _linea(con, cfg, d).endswith("stake 0.5 u")
+    assert " · antes de impuestos: EV " in _linea(con, cfg, d)
 
 
 def test_un_ticket_experimental_no_muestra_stake_aunque_se_proponga(con, cfg):  # noqa: F811

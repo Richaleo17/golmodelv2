@@ -35,7 +35,7 @@ Lo que está mal está **concentrado**:
 | Arquitectura hexagonal completa (todo el SQL en repositorios) | La mayor parte del SQL vive en `servicios`; moverlo todo es casi una reescritura. Basta con «un dueño por tabla» (ADR 0005) |
 
 ## Consecuencias
-- Agregar código tiene un lugar definido; la prueba lo vigila (objetivo).
+- Agregar código tiene un lugar definido; la prueba lo vigila.
 - El orquestador cambia de paquete: hay que actualizar sus importadores (`api`, `jobs`, `scripts`, pruebas).
 - `servicios` sigue teniendo SQL; no es una capa de repositorio pura.
 

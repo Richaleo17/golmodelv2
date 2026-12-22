@@ -1,0 +1,184 @@
+"""`config.cargar` y `config.cargar_v3` revisan todo al cargar: claves, tipos, rangos y topes. El mensaje dice archivo, clave y qué hacer."""
+from __future__ import annotations
+
+import copy
+import re
+
+import pytest
+import yaml
+
+from golmodel import config
+from golmodel.config import RUTA_DEFECTO, RUTA_V3, cargar, cargar_v3, hash_config
+
+BASE, V3 = (yaml.safe_load(r.read_text(encoding="utf-8")) for r in (RUTA_DEFECTO, RUTA_V3))
+FALTA = object()
+
+
+def _con(base: dict, tmp_path, *cambios):
+    """Un YAML igual a `base` salvo los cambios (ruta con puntos, valor); FALTA quita la clave."""
+    cfg = copy.deepcopy(base)
+    for ruta, valor in cambios:
+        *padres, clave = ruta.split(".")
+        d = cfg
+        for p in padres:
+            d = d[p]
+        if valor is FALTA:
+            del d[clave]
+        else:
+            d[clave] = valor
+    f = tmp_path / "x.yaml"
+    f.write_text(yaml.safe_dump(cfg, allow_unicode=True), encoding="utf-8")
+    return f
+
+
+def _texto(tmp_path, patron: str, nuevo: str, ruta=RUTA_DEFECTO):
+    texto, n = re.subn(patron, nuevo, ruta.read_text(encoding="utf-8"), count=1, flags=re.M)
+    assert n == 1
+    f = tmp_path / "x.yaml"
+    f.write_text(texto, encoding="utf-8")
+    return f
+
+
+# ------------------------------------------------------------------ lo que hay hoy
+def test_la_configuracion_del_repo_carga_igual_que_el_archivo():
+    """Validar no cambia ningún valor ni la huella que guarda cada versión del modelo."""
+    assert cargar() == BASE and cargar_v3() == V3
+    assert hash_config(cargar()) == hash_config(BASE) and hash_config(cargar_v3()) == hash_config(V3)
+
+
+# ------------------------------------------------------------------ promesas de dinero
+@pytest.mark.parametrize("clave, tope, pasado", [
+    ("bankroll.kelly_fraccion_simple", 0.25, 0.26), ("bankroll.kelly_fraccion_parlay", 0.10, 0.11),
+    ("bankroll.stake_max_simple_u", 2.0, 2.1), ("bankroll.stake_max_parlay_u", 0.5, 0.6), ("bankroll.exposicion_diaria_max_u", 5.0, 5.1),
+    ("mercado.min_casas_consenso", 3, 2), ("mercado.umbral_extra_referencia_sustituta", 0.02, 0.01),
+    ("fuentes.api_football.reserva_diaria", 30, 31), ("fuentes.odds_api.reserva_cierres", 6000, 6001)])
+def test_promesas_de_dinero_tienen_techo(tmp_path, clave, tope, pasado):
+    cargar(_con(BASE, tmp_path, (clave, tope)))
+    with pytest.raises(ValueError, match=rf"config/config\.yaml(?s:.*){re.escape(clave)}"):
+        cargar(_con(BASE, tmp_path, (clave, pasado)))
+
+
+@pytest.mark.parametrize("clave, tope, pasado", [
+    ("bankroll.kelly_fraccion_simple", 0.25, 0.26), ("bankroll.kelly_fraccion_parlay", 0.10, 0.11), ("bankroll.stake_max_parlay_u", 0.5, 0.6),
+    ("modo_operativo_beta.kelly_fraccion_parlay", 0.10, 0.11), ("sonadoras.stake_max_u", 0.5, 0.6),
+    ("cerebro2.consenso_mercado.n_min", 3, 2)])
+def test_promesas_de_dinero_tienen_techo_en_los_umbrales_v3(tmp_path, clave, tope, pasado):
+    cargar_v3(_con(V3, tmp_path, (clave, tope)))
+    with pytest.raises(ValueError, match=rf"config/v3_umbrales\.yaml(?s:.*){re.escape(clave)}"):
+        cargar_v3(_con(V3, tmp_path, (clave, pasado)))
+
+
+@pytest.mark.parametrize("clave, valor", [
+    ("bankroll.kelly_fraccion_simple", 0), ("bankroll.kelly_fraccion_simple", -0.25), ("bankroll.kelly_fraccion_simple", True),
+    ("bankroll.stake_max_simple_u", float("nan")), ("bankroll.unidad_pct_banca", 0), ("bankroll.unidad_pct_banca", 1),
+    ("bankroll.banca_inicial", float("inf")), ("mercado.metodo_devig", "multiplicativo"), ("mercado.alpha_por_defecto", 1.5),
+    ("mercado.min_casas_consenso", 3.5), ("mercado.casa_ejecucion", " "), ("crs.veto.umbral", 700), ("crs.alerta.media", 80),
+    ("cierre.minutos_antes", -30), ("ligas_activas", "EPL"), ("ligas_activas", []), ("ligas_excluidas", ["EPL"]),
+    ("zona_horaria", "America/Mexico"), ("zona_horaria", ""), ("auto.todo_hora", 430), ("auto.todo_hora", "25:00"), ("auto.activo", "si"),
+    ("bankroll", None), ("bankroll", [1]), ("parlays_usuario.p_min", 0.95), ("modelo.rho_limites", [0.2, -0.2]), ("valor.umbral_edge", 0.9)])
+def test_un_tipo_o_un_rango_imposible_no_carga(tmp_path, clave, valor):
+    with pytest.raises(ValueError, match=re.escape(clave)):
+        cargar(_con(BASE, tmp_path, (clave, valor)))
+
+
+# ------------------------------------------------------------------ claves
+@pytest.mark.parametrize("mala, buena", [("autos", "auto"), ("bankroll.kelly_fraccion_simpel", "kelly_fraccion_simple"),
+                                         ("parlays_usuario.cerebro2.veto_p", "veto_pp")])
+def test_clave_desconocida_falla(tmp_path, mala, buena):
+    """Aunque la clave buena también esté: la que nadie conoce es un error y se sugiere la más parecida."""
+    with pytest.raises(ValueError, match=rf"{re.escape(mala)}: (?s:.*)¿quisiste decir '{buena}'\?"):
+        cargar(_con(BASE, tmp_path, (mala, 1)))
+
+
+def test_clave_desconocida_falla_en_los_umbrales_v3(tmp_path):
+    with pytest.raises(ValueError, match=r"tickets\.p_min_piernas: (?s:.*)¿quisiste decir 'p_min_pierna'\?"):
+        cargar_v3(_con(V3, tmp_path, ("tickets.p_min_piernas", 0.7)))
+
+
+@pytest.mark.parametrize("clave", ["auto", "parlays_usuario.p_min", "bankroll.kelly_fraccion_simple", "crs.veto.umbral", "nfl.modelo.k_elo"])
+def test_si_falta_una_clave_que_se_usa_no_carga(tmp_path, clave):
+    with pytest.raises(ValueError, match=rf"config/config\.yaml(?s:.*){re.escape(clave)}: falta"):
+        cargar(_con(BASE, tmp_path, (clave, FALTA)))
+
+
+@pytest.mark.parametrize("clave", ["bankroll.banca_inicial", "operacion.criterio_go", "fuentes.odds_api.plan", "parlays.p_min_parlay"])
+def test_una_clave_que_nadie_lee_puede_faltar(tmp_path, clave):
+    cargar(_con(BASE, tmp_path, (clave, FALTA)))
+
+
+def test_las_claves_que_el_codigo_lee_y_el_archivo_no_trae_se_aceptan(tmp_path):
+    boletos = [{"titulo": "Boleto", "p_min": 0.7, "p_max": 0.9}]
+    assert cargar(_con(BASE, tmp_path, ("parlays_usuario.boletos", boletos)))["parlays_usuario"]["boletos"] == boletos
+    cargar_v3(_con(V3, tmp_path, ("incertidumbre", {"n0": 150}), ("calibracion_tickets.sigma_liga", {"EPL": 0.1})))
+
+
+def test_todas_las_fallas_salen_juntas(tmp_path):
+    with pytest.raises(ValueError) as e:
+        cargar(_con(BASE, tmp_path, ("autos", 1), ("valor.umbral_edge", "0,04"), ("bankroll.stake_max_simple_u", FALTA)))
+    assert all(x in str(e.value) for x in ("config/config.yaml", "autos", "valor.umbral_edge", "bankroll.stake_max_simple_u"))
+
+
+@pytest.mark.parametrize("texto", ["", "- a\n- b\n", "hola", "a: [1\n"])
+def test_un_archivo_que_no_es_una_configuracion_lo_dice(tmp_path, texto):
+    f = tmp_path / "x.yaml"
+    f.write_text(texto, encoding="utf-8")
+    for cargador, nombre in ((cargar, "config.yaml"), (cargar_v3, "v3_umbrales.yaml")):
+        with pytest.raises(ValueError, match=re.escape(nombre)):
+            cargador(f)
+
+
+# ------------------------------------------------------------------ lo que YAML acepta sin avisar
+def test_clave_repetida_falla(tmp_path):
+    with pytest.raises(ValueError, match=r"config/config\.yaml: la clave 'stake_max_simple_u' está repetida \(línea \d+\)"):
+        cargar(_texto(tmp_path, r"^(  stake_max_simple_u: .*)$", r"\1\n  stake_max_simple_u: 1.0"))
+    f = tmp_path / "y.yaml"
+    f.write_text(RUTA_DEFECTO.read_text(encoding="utf-8") + "\nbankroll:\n  kelly_fraccion_simple: 0.1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="'bankroll' está repetida"):
+        cargar(f)
+    with pytest.raises(ValueError, match=r"config/v3_umbrales\.yaml: la clave 'p_min_pierna' está repetida"):
+        cargar_v3(_texto(tmp_path, r"^(  p_min_pierna: .*)$", r"\1\n  p_min_pierna: 0.5", RUTA_V3))
+
+
+@pytest.mark.parametrize("clave", ["kelly_fraccion_simple", "umbral_edge", "stake_max_simple_u"])
+def test_coma_decimal_falla(tmp_path, clave):
+    with pytest.raises(ValueError, match=rf"{clave}(?s:.*)punto decimal"):
+        cargar(_texto(tmp_path, rf"^  {clave}: [\d.]+", f"  {clave}: 0,25"))
+
+
+# ------------------------------------------------------------------ casas
+def test_casa_se_normaliza_a_minusculas(tmp_path):
+    cfg = cargar(_con(BASE, tmp_path, ("mercado.casa_ejecucion", " Pinnacle "), ("nfl.casas_preferidas", ["DraftKings"]),
+                      ("tenis.cuotas.casas_preferidas", ["Pinnacle"])))
+    assert cfg["mercado"]["casa_ejecucion"] == "pinnacle"
+    assert cfg["nfl"]["casas_preferidas"] == ["draftkings"] and cfg["tenis"]["cuotas"]["casas_preferidas"] == ["pinnacle"]
+    v3 = cargar_v3(_con(V3, tmp_path, ("cerebro2.consenso_mercado.casas_elegibles", ["Pinnacle", "Bet365", "Betway"])))
+    assert v3["cerebro2"]["consenso_mercado"]["casas_elegibles"] == ["pinnacle", "bet365", "betway"]
+
+
+def test_el_nombre_de_la_casa_en_pantalla_no_se_toca():
+    assert cargar()["mercado"]["casa_manual_nombre"] == BASE["mercado"]["casa_manual_nombre"]
+
+
+# ------------------------------------------------------------------ el esquema sigue al archivo
+def test_las_variables_de_entorno_no_entran_a_la_validacion(monkeypatch):
+    """Los secretos e interruptores del despliegue no son configuración del archivo: tenerlos o no tenerlos no cambia la carga."""
+    for v in ("APP_SECRET", "APP_PASSWORD", "ODDS_API_KEY", "GOLMODEL_AUTO", "RENDER"):
+        monkeypatch.setenv(v, "x")
+    assert cargar() == BASE
+    for v in ("APP_SECRET", "APP_PASSWORD", "ODDS_API_KEY", "GOLMODEL_AUTO", "RENDER"):
+        monkeypatch.delenv(v)
+    assert cargar() == BASE
+
+
+def test_el_esquema_no_admite_claves_que_el_archivo_ya_no_trae():
+    """Quien borra una clave del YAML la borra también del esquema. Fuera de esto solo quedan las que el código lee y el archivo no trae."""
+    def sobran(esquema, valor, ruta=""):
+        if isinstance(esquema, dict):
+            for clave, regla in esquema.items():
+                nombre = clave.rstrip("?")
+                if nombre not in valor:
+                    yield ruta + nombre
+                else:
+                    yield from sobran(regla, valor[nombre], f"{ruta}{nombre}.")
+    assert set(sobran(config.ESQUEMA, BASE)) == {"parlays_usuario.boletos", "parlays_usuario.boleto_piernas"}
+    assert set(sobran(config.ESQUEMA_V3, V3)) == {"incertidumbre", "calibracion_tickets.sigma_g", "calibracion_tickets.sigma_liga"}

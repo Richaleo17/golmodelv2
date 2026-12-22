@@ -1,0 +1,161 @@
+{
+  "excepciones": {
+    "R1": [
+      "backtest/selecciones_wf.py -> golmodel.servicios.pronostico_selecciones",
+      "ingesta/pipeline.py -> golmodel.servicios.aciertos",
+      "ingesta/pipeline.py -> golmodel.servicios.alineaciones",
+      "ingesta/pipeline.py -> golmodel.servicios.calendario_espn",
+      "ingesta/pipeline.py -> golmodel.servicios.calibracion_kpi",
+      "ingesta/pipeline.py -> golmodel.servicios.liquidacion",
+      "ingesta/pipeline.py -> golmodel.servicios.modelo",
+      "ingesta/pipeline.py -> golmodel.servicios.prediccion",
+      "ingesta/pipeline.py -> golmodel.servicios.pronostico_selecciones",
+      "integracion/benchmark.py -> golmodel.servicios.prediccion",
+      "integracion/candidatas.py -> golmodel.servicios.prediccion",
+      "integracion/cestas_historicas.py -> golmodel.servicios.modelo",
+      "integracion/mercados_extendidos.py -> golmodel.servicios.sugerencias",
+      "integracion/sonadoras.py -> golmodel.servicios.sugerencias",
+      "modelos/contexto.py -> golmodel.ingesta.normalizacion"
+    ],
+    "R2": [
+      "ingesta/pipeline.py -> golmodel.jobs.automatico"
+    ],
+    "R3": [],
+    "R5": [
+      "api/main.py: FuenteESPN(",
+      "api/main.py: FuenteFotMob(",
+      "api/main.py: FuenteNBA(",
+      "api/main.py: FuenteNFL(",
+      "api/main.py: FuenteTenis(",
+      "api/main.py: Interruptor(",
+      "ingesta/historico_api.py: Interruptor(",
+      "servicios/prediccion.py: Clima(",
+      "servicios/pronostico_selecciones.py: Clima("
+    ],
+    "R6": [],
+    "R7": {
+      "api/main.py: .execute(": 16,
+      "jobs/automatico.py: .execute(": 8,
+      "jobs/cierre.py: .execute(": 3
+    },
+    "R8": [],
+    "R9": [],
+    "R10": [
+      "api/main.py escribe alias_pendientes",
+      "api/main.py escribe conflictos_datos",
+      "api/main.py escribe cuotas_sgp",
+      "api/main.py escribe ejecuciones",
+      "api/main.py escribe equipo_alias",
+      "api/main.py escribe equipos",
+      "api/main.py escribe partidos",
+      "ingesta/historico_api.py escribe equipo_temporada",
+      "ingesta/pipeline.py escribe alineaciones",
+      "ingesta/pipeline.py escribe ejecuciones",
+      "ingesta/pipeline.py escribe partidos",
+      "jobs/automatico.py escribe ejecuciones",
+      "servicios/alineaciones.py escribe partidos",
+      "servicios/calendario_espn.py escribe partidos",
+      "servicios/catalogo.py escribe equipo_alias",
+      "servicios/vistas.py escribe ejecucion_etapas",
+      "servicios/vistas.py escribe ejecuciones"
+    ],
+    "R10b": [
+      "api/main.py decide el resultado",
+      "servicios/calendario_espn.py decide el resultado"
+    ],
+    "R11": [],
+    "R12": {
+      "api/main.py: Thread": 4
+    },
+    "R13": [],
+    "R14": [
+      "api/main.py: _NBA",
+      "api/main.py: _NFL",
+      "api/main.py: _TENIS",
+      "servicios/pronostico_selecciones.py: _CACHE"
+    ],
+    "R15_yaml": [
+      "cerebro2/metacalibracion.py",
+      "ingesta/normalizacion.py",
+      "modelos/factores_partido.py",
+      "servicios/pronostico_selecciones.py"
+    ],
+    "R16": {
+      "integracion/backtest_oos.py: commit()": 1,
+      "motor_nfl/servicio.py: commit()": 3,
+      "motor_tenis/servicio.py: commit()": 4,
+      "motor_tenis/servicio.py: rollback()": 1,
+      "servicios/vistas.py: rollback()": 1,
+      "usuarios.py: commit()": 1
+    },
+    "R18": {
+      "api/main.py: rutas": 49
+    },
+    "R19": [
+      "número repetido: 004_cerebro2.sql, 004_liga_mx_femenil.sql"
+    ],
+    "R20": [],
+    "R21": {
+      "integracion/backtest_oos.py: now()": 1,
+      "modelos/selecciones_modelo.py: now()": 1,
+      "servicios/pronostico_selecciones.py: now()": 1
+    },
+    "R27": {
+      "ingesta/pipeline.py: .date() sin zona": 4,
+      "ingesta/proveedores/football_data_csv.py: .date() sin zona": 2,
+      "ingesta/proveedores/odds_api.py: datetime.combine(…, utc)": 5,
+      "ingesta/proveedores/thesportsdb.py: .date() sin zona": 2,
+      "ingesta/proveedores/understat.py: .date() sin zona": 2,
+      "integracion/mercados_extendidos.py: .date() sin zona": 2,
+      "jobs/cierre.py: .date() sin zona": 2,
+      "motor_nba/servicio.py: .date() sin zona": 1,
+      "motor_tenis/datos.py: .date() sin zona": 2,
+      "motor_tenis/servicio.py: .date() sin zona": 4,
+      "servicios/aciertos.py: .date() sin zona": 1,
+      "servicios/boleto.py: .date() sin zona": 1,
+      "servicios/boleto.py: strftime sin zona": 1,
+      "servicios/prediccion.py: .date() sin zona": 3,
+      "servicios/prediccion.py: datetime.combine(…, utc)": 1,
+      "servicios/pronostico_selecciones.py: .date() sin zona": 1
+    },
+    "R29": [
+      "cerebro2/metacalibracion.py",
+      "cerebro2/riesgo.py",
+      "integracion/mercados_extendidos.py",
+      "integracion/sonadoras.py",
+      "motor/sonadoras.py",
+      "motor/sonadoras_analiticas.py",
+      "motor/tickets.py",
+      "motor_nba/servicio.py",
+      "motor_nfl/mercados.py",
+      "motor_nfl/servicio.py",
+      "motor_tenis/servicio.py",
+      "servicios/boleto.py",
+      "servicios/liquidacion.py"
+    ],
+    "R30": [
+      "api/main.py",
+      "integracion/candidatas.py",
+      "integracion/mercados_extendidos.py",
+      "servicios/captura.py",
+      "servicios/liquidacion.py",
+      "servicios/prediccion.py",
+      "servicios/sugerencias.py",
+      "servicios/vistas.py"
+    ],
+    "R32": [
+      "modelos/elo_clubes.py",
+      "servicios/modelo.py"
+    ]
+  },
+  "reservadas": {
+    "R17": 105,
+    "R28": 14,
+    "acceso": 8,
+    "diagnostico": 24
+  },
+  "solo_conteo": {
+    "R4": 3,
+    "R15_entorno": 1
+  }
+}

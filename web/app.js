@@ -50,8 +50,8 @@ async function api(metodo, ruta, cuerpo) {
   if (r.status === 401 && ruta !== "/auth/login") { cerrarSesion("Tu sesión venció. Vuelve a entrar."); return { ok: false, status: 401, error: "Sesión vencida." }; }
   let d = null;
   try { d = await r.json(); } catch (e) { /* sin cuerpo JSON */ }
-  if (r.status === 403 && d && /bloqueado/i.test(String(d.detail || "")) && ruta !== "/auth/login") {
-    cerrarSesion("Tu acceso fue bloqueado por el administrador.");
+  if (r.status === 403 && d && d.sesion === "cerrada") {                    // bloqueo, código nuevo o código vencido: la API dice qué pasó y qué hacer
+    cerrarSesion(String(d.detail));
     return { ok: false, status: 403, error: d.detail };
   }
   if (!r.ok) {
@@ -403,7 +403,7 @@ async function vDiario() {
     `<div class="fila"><span id="f-cuenta" class="meta"></span><button id="f-limpiar" class="btn mini" type="button">Limpiar filtros</button></div></div>`;
   const html = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">01</b> Diario</h2>` +
     `<p class="lead">Los partidos de hoy y de los próximos días, con la opinión del modelo en cada mercado: quién gana, primer gol, más de 1.5 / 2.5, ambos anotan, menos de 3.5. ` +
-    `Cada tarjeta trae su porcentaje, el nivel (ALTA / MEDIA / BAJA) y la <b>cuota mínima</b> a la que ya conviene meterlo.</p>` +
+    `Cada tarjeta trae su porcentaje, el nivel (ALTA / MEDIA / BAJA) y la <b>cuota mínima</b> que debe publicar tu casa para que convenga: la de estas tarjetas ya trae descontados los impuestos.</p>` +
     `<div class="chips" id="chips-rango">${botonesRango}</div>` +
     `<div class="chips" id="chips-dvista">${[["tarjetas", "🗂️ Tarjetas"], ["ranking", "📊 Ranking"]].map(([k, t]) => `<button class="chip" type="button" data-dvista="${esc(k)}" aria-pressed="${S.dvista === k}">${esc(t)}</button>`).join("")}</div>` +
     `<div class="card" id="aciertos-box"><p class="meta">Cargando aciertos por mercado…</p></div>` +
@@ -527,7 +527,7 @@ function htmlParlay(x) {
   const monto = leerEntrada(), piernas = [...x.piernas].sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
   return `<div class="dtk" data-momio="${Number(x.cuota_justa)}"><h4>${esc(x.titulo)}</h4>` +
     `<div class="dtk-cab"><label><span>Entrada</span><input class="dtk-monto" type="number" min="1" step="1" inputmode="decimal" value="${monto}" aria-label="Monto de la entrada"></label>` +
-    `<div><span>Momio</span><b>${num(x.cuota_justa)}x</b></div><div><span>Ganancia</span><b class="dtk-gan">${esc(pesos(monto * x.cuota_justa))}</b></div></div>` +
+    `<div><span>Momio</span><b>${num(x.cuota_justa)}x</b></div><div><span>Ganancia antes de impuestos</span><b class="dtk-gan">${esc(pesos(monto * x.cuota_justa))}</b></div></div>` +
     piernas.map(htmlPiernaDraftea).join("") +
     `<div class="dtk-pie">${esc(x.n)} piernas · sale ${pct(x.p, 1)} · 1 de cada ${esc(n1)} · momio justo (Draftea paga menos: compara antes de meter)` +
     (x.c2_confirmadas != null ? ` · Cerebro 2 confirmó ${esc(x.c2_confirmadas)} de ${esc(x.n)}` : "") + `</div></div>`;
@@ -1020,7 +1020,7 @@ async function vNfl() {
     return `<div class="mc"><div class="mc-top"><span>SEMANA ${esc(j.semana)}</span><span>${esc(fecha)}</span></div>` +
       `<div class="mc-eq">${escudo(urlEscudo.nfl(j.visitante))}${esc(j.visitante_nombre)} @ ${escudo(urlEscudo.nfl(j.local))}${esc(j.local_nombre)}</div>` +
       `<div class="meta">Margen esperado ${esc(j.local)} ${m.mu_margen >= 0 ? "+" : ""}${num(m.mu_margen, 1)} (Elo ${num(m.margen_elo, 1)}${m.margen_epa != null ? ", EPA " + num(m.margen_epa, 1) : ", sin EPA"}) · total ${num(m.mu_total, 1)}</div>` +
-      `<table class="nfl"><thead><tr><th>Mercado</th><th>Modelo</th><th>Mercado</th><th>Final</th><th>Cuota</th><th>EV</th></tr></thead><tbody>` +
+      `<table class="nfl"><thead><tr><th>Mercado</th><th>Modelo</th><th>Mercado</th><th>Final</th><th>Cuota</th><th>EV neto</th></tr></thead><tbody>` +
       j.mercados.map((x) => `<tr class="${x.valor ? "valor" : ""}"><td>${esc(x.mercado)} ${esc(x.seleccion === "local" ? j.local : x.seleccion === "visitante" ? j.visitante : x.seleccion === "over" ? "Más" : "Menos")} ${x.linea != null ? esc((x.linea > 0 && x.mercado === "Spread" ? "+" : "") + x.linea) : ""}</td>` +
         `<td><b style="color:${colorP(x.p_modelo)}">${pct(x.p_modelo)}</b>${x.p_push ? `<small> push ${pct(x.p_push, 1)}</small>` : ""}</td><td>${x.p_mercado != null ? pct(x.p_mercado) : "—"}</td><td>${x.p_final != null ? pct(x.p_final) : "—"}</td>` +
         `<td>${x.cuota ? num(x.cuota) : `<small>justa ${num(x.cuota_justa)}</small>`}</td><td>${x.ev != null ? (100 * x.ev).toFixed(1) + "%" : "—"}${x.valor ? " ✅" : ""}</td></tr>`).join("") +
@@ -1231,11 +1231,11 @@ function htmlBoletoResultado(a) {
     h += `<div class="kpis"><div class="kpi"><div class="v">${pct(c.p_media, 1)}</div><div class="l">Prob. conjunta</div></div><div class="kpi"><div class="v">${pct(c.p_conservadora, 1)}</div><div class="l">Conservadora</div></div>` +
       `<div class="kpi"><div class="v">${pct(c.p_independencia, 1)}</div><div class="l">Si fueran independientes</div></div>` +
       `<div class="kpi"><div class="v">${num(c.lift, 2)}×</div><div class="l">Efecto dependencia</div></div>` +
-      `<div class="kpi"><div class="v">${num(c.cuota_justa_conservadora)}</div><div class="l">Cuota mín. conserv.</div></div>` +
-      (c.ev_conservador != null ? `<div class="kpi"><div class="v" style="color:${c.ev_conservador > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * c.ev_conservador).toFixed(1)}%</div><div class="l">EV conservador</div></div>` : "") + `</div>`;
+      `<div class="kpi"><div class="v">${num(c.cuota_justa_conservadora)}</div><div class="l">Cuota mín. conserv. antes de impuestos</div></div>` +
+      (c.ev_conservador != null ? `<div class="kpi"><div class="v" style="color:${c.ev_conservador > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * c.ev_conservador).toFixed(1)}%</div><div class="l">EV conservador antes de impuestos</div></div>` : "") + `</div>`;
     if (c.cuota_total) {
-      h += `<p class="${c.ev_conservador > 0 ? "ok" : "no"}">${c.cuota_parcial ? "Con la cuota de estos partidos (" + num(c.cuota_total) + ", el producto de sus cuotas)" : "Con tu cuota total " + num(c.cuota_total)}: EV con la prob. media ${(100 * c.ev_media).toFixed(1)}% · con la conservadora ${(100 * c.ev_conservador).toFixed(1)}%. ` +
-        (c.stake_referencia_u ? `Referencia de stake: ${num(c.stake_referencia_u)} u.` : "El modelo no ve ventaja con la conservadora: no hay stake de referencia.") + `</p>`;
+      h += `<p class="${c.ev_conservador > 0 ? "ok" : "no"}">${c.cuota_parcial ? "Con la cuota de estos partidos (" + num(c.cuota_total) + ", el producto de sus cuotas)" : "Con tu cuota total " + num(c.cuota_total)}: EV antes de impuestos con la prob. media ${(100 * c.ev_media).toFixed(1)}% · con la conservadora ${(100 * c.ev_conservador).toFixed(1)}%. ` +
+        (c.stake_referencia_u ? `Referencia de stake, antes de impuestos: ${num(c.stake_referencia_u)} u.` : "El modelo no ve ventaja con la conservadora: no hay stake de referencia.") + `</p>`;
     }
     if (c.sin_cada_partido && c.sin_cada_partido.length) {
       h += `<h3>✂️ ¿Y si quitas un partido?</h3><table class="t"><tr><th>Sin…</th><th>Prob. conservadora</th><th>Sube</th><th>Cuota resultante</th></tr>${c.sin_cada_partido.map((x) =>
@@ -1249,13 +1249,13 @@ function htmlBoletoResultado(a) {
       `<div class="kpis"><div class="kpi"><div class="v">${pct(cm.p_media, cm.p_media < 0.01 ? 2 : 1)}</div><div class="l">${fuera ? "Prob. de los calculados" : "Prob. de que TODO se cumpla"}</div></div>` +
       `<div class="kpi"><div class="v">${num(cm.cuota_justa)}</div><div class="l">Cuota justa</div></div>` +
       (cm.p_conservadora != null ? `<div class="kpi"><div class="v">${pct(cm.p_conservadora, cm.p_conservadora < 0.01 ? 2 : 1)}</div><div class="l">Conservadora</div></div>` : "") +
-      (cm.ev_media != null ? `<div class="kpi"><div class="v" style="color:${cm.ev_media > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * cm.ev_media).toFixed(1)}%</div><div class="l">EV con ${cm.cuota_parcial ? "la cuota de estos partidos" : "tu cuota"} ${num(cm.cuota_total)}</div></div>` : "") + `</div>` +
+      (cm.ev_media != null ? `<div class="kpi"><div class="v" style="color:${cm.ev_media > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * cm.ev_media).toFixed(1)}%</div><div class="l">EV antes de impuestos con ${cm.cuota_parcial ? "la cuota de estos partidos" : "tu cuota"} ${num(cm.cuota_total)}</div></div>` : "") + `</div>` +
       `<p class="meta">${esc(cm.supuesto)} ${a.independiente ? esc(a.independiente.n_partidos) + " de " + esc(cm.n_partidos) + " partidos van por este camino (solo mercado o línea fuera del catálogo)." : ""}</p>`;
   }
   const sugs = [...((c && c.sugerencias) || []).map((s) => ({ ...s, _d: s.p_conservadora_despues, _u: "conservadora" })),
     ...((a.independiente && a.independiente.sugerencias) || []).map((s) => ({ ...s, _d: s.p_despues, _u: "(aprox.)" }))].sort((x, y) => y.sube_x - x.sube_x).slice(0, 8);
   if (sugs.length) {
-    h += `<h3>💡 Qué cambiaría el modelo</h3><p class="meta">Ordenado por cuánto sube la probabilidad del boleto. Cambiar a una opción más segura <b>paga menos</b>: mételo solo si tu casa paga más que la cuota justa indicada. ` +
+    h += `<h3>💡 Qué cambiaría el modelo</h3><p class="meta">Ordenado por cuánto sube la probabilidad del boleto. Cambiar a una opción más segura <b>paga menos</b>: mételo solo si tu casa paga más que la cuota justa indicada, que está antes de impuestos. ` +
       `Para quitar un partido, mira primero los de menor probabilidad: son los eslabones débiles.</p>` +
       sugs.map((s) => s.tipo === "bajar"
         ? `<div class="card"><b>${esc(s.partido)}</b>: cambia «${esc(s.de_etiqueta)}» por «${esc(s.a_etiqueta)}».<div class="meta">Esa selección pasa de ${pct(s.p_pierna_antes)} a ${pct(s.p_pierna_despues)} (cuota justa ${num(s.cuota_justa_nueva)}); el boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${esc(s._u)} (${num(s.sube_x, 2)}×).</div></div>`
@@ -1339,9 +1339,9 @@ async function vCuotas() {
       const sello = p.sello ? ` <span class="chip rojo">${esc(p.sello)}</span>` : "";
       return `<div class="ticket"><h4>🎫 Ticket V3${sello} · ${esc(p.estado)}${p.es_apuesta_del_dia ? " · apuesta del día" : ""}</h4>` +
         `<div class="kpis"><div class="kpi"><div class="v">${num(p.cuota_combinada, 2)}</div><div class="l">Cuota casa</div></div><div class="kpi"><div class="v">${num(p.cuota_justa, 2)}</div><div class="l">Cuota justa</div></div>` +
-        `<div class="kpi"><div class="v">${pct(p.p_parlay, 1)}</div><div class="l">Prob. conservadora</div></div><div class="kpi"><div class="v">${(100 * p.ev).toFixed(1)}%</div><div class="l">EV</div></div>` +
+        `<div class="kpi"><div class="v">${pct(p.p_parlay, 1)}</div><div class="l">Prob. conservadora</div></div><div class="kpi"><div class="v">${(100 * p.ev).toFixed(1)}%</div><div class="l">EV antes de impuestos</div></div>` +
         `<div class="kpi"><div class="v">${p.stake_motivo ? "—" : num(p.stake_u) + " u"}</div><div class="l">Stake</div></div></div>` +
-        `<p class="meta">${p.stake_motivo ? `Sin stake: ${esc(p.stake_motivo)}.` : "Este stake ya cuenta en tu tope diario."}</p>` +
+        `<p class="meta">${p.stake_motivo ? `Sin stake: ${esc(p.stake_motivo)}.` : "Este stake está calculado antes de impuestos y ya cuenta en tu tope diario."}</p>` +
         `<table class="t"><tr><th>Partido</th><th>Selección</th><th>Cuota</th></tr>${p.bloques.map((b) =>
           `<tr><td>${esc(b.local)} vs ${esc(b.visitante)}</td><td>${esc(b.seleccion_a)}${b.seleccion_b ? " + " + esc(b.seleccion_b) : ""}</td><td>${num(b.cuota)}</td></tr>`).join("")}</table></div>`;
     }).join("") : `<div class="card vacio">Hoy no hay ticket V3 (abstención o sin decisión). Mira «Qué meter» para el motivo.</div>`;
@@ -1421,26 +1421,39 @@ function montarCatalogo(v) {
 
 /* ¿Qué competiciones ofrece The Odds API? Responde con certeza si existe, p. ej., Liga MX Femenil (en vez de adivinar su clave). */
 const fechaHora = (x) => (x ? new Date(x).toLocaleString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "nunca");
+const fechaDia = (x) => (x ? new Date(x).toLocaleDateString("es-MX", { timeZone: "America/Mexico_City", day: "numeric", month: "short", year: "numeric" }) : "?");
+const venceCodigo = (g) => (g.codigo_dias === 0 ? `⚠ Su código venció el ${fechaDia(g.codigo_caduca_en)}: dale uno nuevo` : `${g.codigo_dias <= 14 ? "⚠ " : ""}Su código vence el ${fechaDia(g.codigo_caduca_en)}`);
+const ACCION = {
+  usuario_alta: "creó a una persona", usuario_codigo_nuevo: "dio un código nuevo", usuario_bloqueado: "bloqueó a una persona", usuario_reactivado: "reactivó a una persona",
+  alias_manual: "agregó un alias", alias_resuelto: "resolvió un nombre de equipo", conflicto_resuelto: "resolvió un conflicto", cuota_manual: "capturó una cuota",
+  cuotas_manuales: "capturó cuotas", pick_decision: "marcó un pick", actualizar: "pidió una actualización", cierre_dashboard: "recalculó el Dashboard",
+};
+const valores = (d) => Object.entries(d || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v === null ? "—" : v === true ? "sí" : v === false ? "no" : k.endsWith("_en") ? fechaDia(v) : Array.isArray(v) ? v.join(", ") : v}`).join(" · ");
 const EVENTO = { login: "entró", sesion: "activo", login_fallido: "intento fallido", bloqueado: "bloqueado intentó entrar" };
 
 async function montarAccesos(v) {
   const z = $("#acc-panel", v);
   if (!z) return;
   const pintar = async (nuevo) => {
-    const [u, a] = await Promise.all([api("GET", "/admin/usuarios"), api("GET", "/admin/accesos?limite=40")]);
+    const [u, a, b] = await Promise.all([api("GET", "/admin/usuarios"), api("GET", "/admin/accesos?limite=40"), api("GET", "/admin/acciones?limite=40")]);
     if (!u.ok) { z.innerHTML = `<p class="error">${esc(u.error)}</p>`; return; }
     const gente = u.data.usuarios || [];
-    let h = `<div class="card"><p class="meta">Cada persona entra con su propio código (solo consulta). Aquí ves quién entra y puedes bloquear a alguien sin cambiar la contraseña de los demás.</p>` +
+    let h = `<div class="card"><p class="meta">Cada persona entra con su propio código (solo consulta). Aquí ves quién entra y puedes bloquear a alguien sin cambiar la contraseña de los demás. Los códigos caducan: antes de que uno venza, o si alguien más lo vio, dale a esa persona un código nuevo.</p>` +
       `<div style="display:flex;gap:8px"><input id="acc-nombre" type="text" maxlength="60" placeholder="Nombre de la persona" aria-label="Nombre de la persona" style="flex:1"><button id="acc-crear" class="btn primario" type="button">Crear código</button></div>`;
-    if (nuevo) h += `<div class="aviso-prov" style="margin-top:10px">Código de <b>${esc(nuevo.nombre)}</b>: <b class="mono" style="font-size:18px;letter-spacing:1px">${esc(nuevo.codigo)}</b><br><span class="meta">Entrégaselo ahora: no se vuelve a mostrar (en la base solo queda su huella).</span></div>`;
+    if (nuevo) h += `<div class="aviso-prov" style="margin-top:10px">Código de <b>${esc(nuevo.nombre)}</b>: <b class="mono" style="font-size:18px;letter-spacing:1px">${esc(nuevo.codigo)}</b><br><span class="meta">Entrégaselo ahora: no se vuelve a mostrar (en la base solo queda su huella). Vale hasta el ${esc(fechaDia(nuevo.codigo_caduca_en))}.${nuevo.bloqueado ? " Sigue bloqueada: reactívala para que pueda entrar." : ""}</span></div>`;
     h += `<div id="acc-err" class="error"></div></div>`;
     h += gente.length ? `<div class="card"><table class="t"><tr><th>Persona</th><th>Última vez</th><th>7 días</th><th></th></tr>` + gente.map((g) =>
-      `<tr><td>${g.bloqueado ? "🚫 " : ""}${esc(g.nombre)}${g.nota ? `<div class="meta">${esc(g.nota)}</div>` : ""}</td><td>${esc(fechaHora(g.ultimo_acceso))}</td><td>${esc(g.accesos_7d)}</td>` +
-      `<td><button class="btn" type="button" data-bloq="${esc(g.id)}" data-val="${g.bloqueado ? "0" : "1"}">${g.bloqueado ? "Reactivar" : "Bloquear"}</button></td></tr>`).join("") + `</table></div>`
+      `<tr><td>${g.bloqueado ? "🚫 " : ""}${esc(g.nombre)}${g.nota ? `<div class="meta">${esc(g.nota)}</div>` : ""}<div class="meta">${esc(venceCodigo(g))}</div></td><td>${esc(fechaHora(g.ultimo_acceso))}</td><td>${esc(g.accesos_7d)}</td>` +
+      `<td><button class="btn" type="button" data-cod="${esc(g.id)}">Código nuevo</button> <button class="btn" type="button" data-bloq="${esc(g.id)}" data-val="${g.bloqueado ? "0" : "1"}">${g.bloqueado ? "Reactivar" : "Bloquear"}</button></td></tr>`).join("") + `</table></div>`
       : `<div class="card vacio">Aún no hay personas con código propio. Quien use la contraseña compartida de solo consulta no se puede identificar ni bloquear por separado.</div>`;
     const acc = a.ok ? a.data.accesos || [] : [];
     h += `<details><summary>Últimos accesos (${esc(acc.length)})</summary><div class="card"><table class="t"><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Dispositivo · IP</th></tr>` +
       acc.map((x) => `<tr><td>${esc(fechaHora(x.ts))}</td><td>${esc(x.quien)}</td><td>${esc(EVENTO[x.evento] || x.evento)}</td><td class="meta">${esc(x.dispositivo || "?")} · ${esc(x.ip || "?")}</td></tr>`).join("") + `</table></div></details>`;
+    const hechas = b.ok ? b.data.acciones || [] : [];
+    h += `<details><summary>Acciones de administración (${b.ok ? esc(hechas.length) : "no se pudo leer"})</summary><div class="card">${b.ok ? "" : `<p class="error">${esc(b.error)}</p>`}<table class="t"><tr><th>Cuándo</th><th>Qué</th><th>Dispositivo · IP</th></tr>` +
+      hechas.map((x) => `<tr><td>${esc(fechaHora(x.hecho_en))}</td><td>${esc(ACCION[x.accion] || x.accion)} <span class="meta">(${esc(x.objeto)})</span>` +
+        `${x.antes ? `<div class="meta">Antes: ${esc(valores(x.antes))}</div>` : ""}<div class="meta">Quedó: ${esc(valores(x.despues))}</div></td>` +
+        `<td class="meta">${esc(x.dispositivo || "?")} · ${esc(x.ip || "?")}</td></tr>`).join("") + `</table></div></details>`;
     z.innerHTML = h;
     $("#acc-crear", z).addEventListener("click", async () => {
       const nombre = $("#acc-nombre", z).value.trim();
@@ -1448,6 +1461,18 @@ async function montarAccesos(v) {
       if (!r.ok) { $("#acc-err", z).textContent = r.error; return; }
       pintar(r.data);
     });
+    z.querySelectorAll("[data-cod]").forEach((b) => b.addEventListener("click", async () => {
+      if (!b.dataset.listo) {                                                  // el primer toque avisa; el segundo lo hace
+        b.dataset.listo = "1";
+        b.textContent = "Sí, cambiarlo";
+        $("#acc-err", z).textContent = "Su código actual dejará de servir y se cerrarán sus sesiones. Toca otra vez para confirmar.";
+        return;
+      }
+      b.disabled = true;
+      const r = await api("POST", `/admin/usuarios/${b.dataset.cod}/codigo`);
+      if (!r.ok) { $("#acc-err", z).textContent = r.error; b.disabled = false; return; }
+      pintar(r.data);
+    }));
     z.querySelectorAll("[data-bloq]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
       const r = await api("POST", `/admin/usuarios/${b.dataset.bloq}/bloquear`, { bloqueado: b.dataset.val === "1" });
@@ -1501,6 +1526,9 @@ async function vDatos() {
     return `<div class="card"><b>${esc(k)}</b> <span class="meta">${esc(c.usado)}/${esc(c.limite)} (${c.periodo === "dia" ? "hoy" : "este mes"})</span><div class="prog"><i style="width:${(100 * f).toFixed(0)}%"></i></div></div>`;
   }).join("");
   if (e.modelo) h += `<h3>🧠 Modelo</h3><div class="card meta">Versión ${esc(e.modelo.version_id)} · ${esc(e.modelo.tipo)} · ${esc(e.modelo.creado)} · calibrado: ${e.modelo.calibrado ? "sí" : "no"}</div>`;
+  if (e.impuestos) h += `<h3>💸 Impuestos</h3><div class="card meta">Perfil <b>${esc(e.impuestos.perfil)}</b>: ${esc(Number((100 * e.impuestos.tasa).toFixed(2)))}% sobre ` +
+    `${e.impuestos.base === "ganancia" ? "la ganancia" : "todo lo que paga la casa"}. Ya lo descuentan el valor y la cuota mínima de Diario, Qué meter y NFL, y el stake de los picks nuevos. Lo que todavía no lo descuenta dice «antes de impuestos»: Ticket V3, boleto leído y ganancia de los parlays. Las cuotas se muestran como las publica la casa.` +
+    `${e.impuestos.base_estado === "verificada" ? "" : " Falta comprobarlo con un boleto cobrado."}</div>`;
   h += `<h3>🌍 Cobertura por liga</h3><div class="card"><table class="t"><tr><th>Liga</th><th>Histórico</th><th>Próx. 3 días</th><th></th></tr>${(e.cobertura_ligas || []).map((c) =>
     `<tr><td>${esc(LIGAS[c.codigo] || c.codigo)}</td><td>${esc(c.finalizados)}</td><td>${esc(c.proximos)}</td><td>${c.problema ? "⚠" : "✅"}</td></tr>${c.problema ? `<tr><td colspan="4" class="meta">${esc(c.problema)}</td></tr>` : ""}`).join("")}</table></div>`;
   h += `<h3>📚 Catálogo de equipos</h3><details id="cat"><summary>Buscar un equipo, sus nombres en cada API y sus abreviaturas</summary>` +

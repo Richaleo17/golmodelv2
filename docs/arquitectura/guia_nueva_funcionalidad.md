@@ -25,7 +25,7 @@ de abajo, «ADR» señala los casos que caen en ella.
 | Una cifra de dinero (EV, cuota mínima, stake, ganancia) | `motor/valor.py` o `motor/bankroll.py`, con cuota neta | R29 | Unitaria con un boleto calculado a mano |
 | Un mercado nuevo de fútbol | `modelos/mercados.py` (sale de la matriz; un SGP suma celdas, nunca multiplica probabilidades) | R6 | Las probabilidades suman 1; devoluciones (push) correctas |
 | Algo que la app «hace» con datos (caso de uso) | Una función en `servicios/` que recibe `conn`, `cfg`, `ahora`; no confirma ni deshace la transacción | R1, R10, R16, R21 | Prueba con base efímera (ver `tests/test_integracion.py`) |
-| Una ruta de la API | `api/rutas/<tema>.py` con un `APIRouter`, registrado desde `api/main.py` (la carpeta aún no existe) | R7, R18 | Prueba con `TestClient`; el lector no modifica |
+| Una ruta de la API | `api/rutas/<tema>.py`, con `agregar(ruta, servicio, conexion)`; el tema se agrega a `TEMAS` en `api/rutas/__init__.py` | R7, R18 | Prueba con `TestClient`; el lector no modifica; si cambia algo, deja su fila en la bitácora ([03_datos.md](03_datos.md)) |
 | Una **vista** o un dato en una pantalla que ya existe | `web/` (PWA). No en Streamlit | R8 | `scripts/pwa_e2e.js`; la pantalla no calcula |
 | Una **pantalla** nueva | ADR | R8 | — |
 | Una columna en una tabla que ya existe | Migración `db/migraciones/NNN_tema.sql`, con el número apartado en [EN_OBRA.md](EN_OBRA.md) | R9, R10, R19 | Migración sobre una base con esquema, semilla y migraciones |
@@ -57,8 +57,8 @@ de abajo, «ADR» señala los casos que caen en ella.
 
 ## Antes de subir
 
-1. Pasan las pruebas del área y, cuando exista, `tests/test_arquitectura.py`, **sin agregar excepciones**. Si arreglaste
-   una excepción conocida, bórrala de la lista.
+1. Pasan las pruebas del área y `tests/test_arquitectura.py`, **sin agregar excepciones**. Si arreglaste una excepción
+   conocida, bórrala de `CONOCIDAS` y de `tests/arquitectura_linea_base.json`.
 2. Actualizaste el documento que corresponde (tabla de [09_proceso_de_cambio.md](09_proceso_de_cambio.md)).
 3. Repasaste la lista «Reglas que se revisan a mano» de ese mismo documento.
 4. Una decisión de producto o de modelo deja una entrada con fecha en `docs/decisiones.md`.
@@ -73,7 +73,7 @@ Un ADR lo acepta **el dueño del proyecto**, por escrito, en el propio ADR. Una 
 | 1 | `src/golmodel/motor_<x>/{datos,modelo,servicio}.py` | `Fuente<X>` y las cuatro funciones del contrato ([06](06_deportes.md)) |
 | 2 | `db/migraciones/NNN_<x>.sql` | Tablas `<x>_*`; si hay proveedor nuevo, ampliar el `CHECK` de `llamadas_api.proveedor` |
 | 3 | `config/config.yaml` | Bloque `<x>:` con `activo`; `parlays_usuario.incluir_<x>` |
-| 4 | `tests/test_arquitectura.py` (cuando exista) | Capa, deporte y prefijo de tablas |
+| 4 | `tests/test_arquitectura.py` | Capa, deporte y prefijo de tablas |
 | 5 | `api/rutas/` | Tres rutas: semana, dashboard y actualizar |
 | 6 | `jobs/` | Su trabajo, con candado propio anotado en [04](04_procesos.md) |
 | 7 | `servicios/parlays_usuario.py` | Prefijo, fuente y nota |

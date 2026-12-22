@@ -3,7 +3,10 @@
 # En local: pytest $(grep -v '^#' tests/suite_rapida.txt)
 tests/test_acceso.py
 tests/test_api_advertencia.py
+tests/test_api_contrato.py
 tests/test_api_errores.py
+tests/test_api_rutas.py
+tests/test_arquitectura.py
 tests/test_bankroll.py
 tests/test_cadena.py
 tests/test_calibracion_kpi.py
@@ -11,6 +14,7 @@ tests/test_calibracion_mercado.py
 tests/test_calibracion_tickets.py
 tests/test_captura.py
 tests/test_casas.py
+tests/test_config.py
 tests/test_config_v3.py
 tests/test_dependencia.py
 tests/test_elo_clubes.py

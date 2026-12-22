@@ -88,10 +88,11 @@ Estado: reservado. Cómo se vigila: [reglas reservadas en la prueba](09_proceso_
 Nunca va un secreto en un YAML ni un umbral en una variable de entorno. Un dato propio del despliegue (su casa, su perfil
 de impuestos, el plan de sus llaves) no es un umbral: el umbral que se le aplica sí va en el YAML.
 
-**(objetivo)** Tres variables eligen lo propio de cada despliegue sin tocar el repo: `GOLMODEL_CASA` (casa donde se
-apuesta), `GOLMODEL_CASAS` (casas habilitadas) y `GOLMODEL_IMPUESTOS` (perfil de impuestos). Sin `GOLMODEL_IMPUESTOS`
-vale el perfil del repo, `mx_cdmx` ([ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md)). Sin `GOLMODEL_CASA` no
-se adivina ninguna casa.
+Tres variables eligen lo propio de cada despliegue sin tocar el repo:
+- `GOLMODEL_IMPUESTOS` (perfil de impuestos). Sin ella vale el del repo, `mx_cdmx`; uno que no existe detiene el arranque de
+  la API ([ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md)). `/estado` dice cuál está activo.
+- **(objetivo)** `GOLMODEL_CASA` (casa donde se apuesta) y `GOLMODEL_CASAS` (casas habilitadas). Sin `GOLMODEL_CASA` no se
+  adivina ninguna casa.
 
 ### R15 · Una sola puerta
 - **YAML:** solo `config.py` importa `yaml`. **Se cumple hoy: en parte** (4 excepciones conocidas, casi todas de datos
@@ -105,7 +106,8 @@ se adivina ninguna casa.
 ### R24 · Lo que se lee existe, y lo que existe se lee **(objetivo)**
 1. Toda clave que el código lee existe en el YAML. El valor por defecto en el código, si lo hay, es igual al del YAML.
 2. Toda clave del YAML tiene al menos un lector; una clave que nadie lee se borra.
-3. `config.py::cargar` valida al arrancar las secciones que se usan.
+3. `config.py::cargar` valida al arrancar las secciones que se usan. **Se cumple hoy: sí.** Las claves, tipos, rangos y topes de
+   los dos YAML de reglas están en `config.py` (`ESQUEMA` y `ESQUEMA_V3`): una clave nueva se agrega en el YAML y ahí.
 4. Un mismo concepto tiene una sola clave.
 
-**Se cumple hoy: no.** Antes de usar una clave, comprueba con `grep` que existe y que alguien la lee.
+**Se cumple hoy: en parte** (faltan 1, 2 y 4). Antes de usar una clave, comprueba con `grep` que existe y que alguien la lee.

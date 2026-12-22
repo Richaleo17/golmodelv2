@@ -1,7 +1,8 @@
 """Perfil de impuestos de cada despliegue (`config/casas.yaml`, ADR 0016).
 
 El archivo trae los perfiles y cuál vale por defecto; el despliegue elige otro con la variable GOLMODEL_IMPUESTOS. Aquí se
-valida y se elige; las cuentas están en `motor/valor.py` y `motor/bankroll.py`. No lee archivos ni el entorno: los recibe.
+valida y se elige; las cuentas están en `motor/valor.py` y `motor/bankroll.py`. El archivo y la variable los lee `config.py`.
+Cada servicio pide `perfil_activo()` al entrar y lo pasa hacia abajo como parámetro.
 """
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+
+from golmodel import config
 
 VARIABLE_IMPUESTOS = "GOLMODEL_IMPUESTOS"
 OPCIONES = {"base": ("pago_bruto", "ganancia"), "base_estado": ("sin_resolver", "verificada"),
@@ -32,6 +35,10 @@ class PerfilImpuestos:
         """Parte de la base que queda después de la retención."""
         return round(1.0 - self.tasa, 12)
 
+    def resumen(self) -> dict[str, Any]:
+        """Lo que `/estado` dice del perfil activo."""
+        return {"perfil": self.nombre, "tasa": self.tasa, "base": self.base, "base_estado": self.base_estado}
+
 
 def _perfil(nombre: str, datos: Any) -> PerfilImpuestos:
     def error(que: str) -> ValueError:
@@ -53,6 +60,9 @@ def _perfil(nombre: str, datos: Any) -> PerfilImpuestos:
 def perfil_impuestos(cfg: dict[str, Any], env: Mapping[str, str]) -> PerfilImpuestos:
     """Perfil activo. `cfg`: lo que devuelve `config.cargar_casas`. Sin variable (o vacía) vale el del repo. ValueError si se pide
     uno que no existe o si alguno del archivo está mal escrito: nunca se sigue «sin impuestos» en silencio."""
+    for n in cfg["impuestos"]:
+        if not isinstance(n, str):
+            raise ValueError(f"config/casas.yaml: el nombre del perfil {n!r} debe ser texto; si es un número, escríbelo entre comillas")
     perfiles = {n: _perfil(n, d) for n, d in cfg["impuestos"].items()}
     defecto = cfg["impuestos_por_defecto"]
     if defecto not in perfiles:
@@ -61,3 +71,19 @@ def perfil_impuestos(cfg: dict[str, Any], env: Mapping[str, str]) -> PerfilImpue
     if nombre not in perfiles:
         raise ValueError(f"{VARIABLE_IMPUESTOS}={nombre!r} no es un perfil de config/casas.yaml. Hay: {', '.join(perfiles)}")
     return perfiles[nombre]
+
+
+def perfil_activo() -> PerfilImpuestos:
+    """El de este despliegue. No se guarda en memoria: cuesta leer un archivo chico y así vale siempre lo que está puesto."""
+    return perfil_impuestos(config.cargar_casas(config.RUTA_CASAS), {VARIABLE_IMPUESTOS: config.impuestos_elegidos()})
+
+
+def hash_reglas(cfg: dict[str, Any], perfil: PerfilImpuestos) -> str:
+    """Huella de las reglas de decisión: la configuración y lo que retiene el perfil. La del modelo es `hash_config(cfg)`, sin él: el
+    impuesto no cambia ninguna probabilidad (ADR 0016). Sin retención las dos son la misma, porque se decide igual."""
+    if perfil.tasa == 0:
+        return config.hash_config(cfg)
+    return config.hash_config({"config": cfg, "impuestos": {"base": perfil.base, "tasa": perfil.tasa}})
+
+
+perfil_activo()          # al importar: un perfil que no existe detiene el arranque, no la primera consulta

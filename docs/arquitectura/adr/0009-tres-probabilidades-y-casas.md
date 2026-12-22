@@ -1,7 +1,7 @@
 # ADR 0009 · Tres probabilidades por partido; la casa de referencia no es la de ejecución
 
-- **Estado:** propuesto. Los puntos 1 a 4 describen el código; 5 a 7 son objetivo. El dueño ya decidió el punto 5
-  (21-dic-2026); falta su firma en el ADR.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  Los puntos 1 a 4 describen el código; 5 a 7 son objetivo.
 - **Fecha:** 2026-12-11, con enmienda del 2026-12-21 (R30)
 - **Reglas que toca:** R30
 

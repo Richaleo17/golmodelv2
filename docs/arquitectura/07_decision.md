@@ -11,7 +11,7 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
 |---|---|---|---|
 | Matriz del modelo | Matriz de marcadores Dixon-Coles guardada en `predicciones`. En una competición «solo mercado» la fila guarda la matriz implícita del mercado, mezclada con el modelo de selecciones si lo hay | `servicios/prediccion.py`: `construir` y `construir_mercado` | Ticket V3 (`integracion/candidatas.py`) y la conjunta de boletos (`servicios/boleto.py`) |
 | `p_modelo` | Probabilidad por selección; en 1X2 puede llevar el ensamble con Elo | `predicciones_seleccion.p_modelo` | Comparación modelo contra mercado |
-| `p_adj` | **La p de decisión**: `α·p_modelo + (1−α)·p_mercado`; α de la liga → agrupado de todas las ligas → `mercado.alpha_por_defecto` (`servicios/modelo.py::alpha_para`). En selecciones nacionales, α fijo | `predicciones_seleccion.p_adj` | Diario, Ranking, parlays del usuario y EV de los picks |
+| `p_adj` | **La p de decisión**: `α·p_modelo + (1−α)·p_mercado`; α de la liga en ese mercado → α 1X2 de la liga × `mercado.factor_alpha_no_calibrado` → agrupado de todas las ligas (el de ese mercado o, con el mismo factor, el de 1X2) → `mercado.alpha_por_defecto` (`servicios/modelo.py::alpha_para`). En selecciones nacionales, α fijo | `predicciones_seleccion.p_adj` | Diario, Ranking, parlays del usuario y EV de los picks |
 
 - `p_mercado` = casa de referencia sin margen o, si falta, la mediana sin margen de 3 o más casas; nunca incluye la cuota
   capturada a mano (`servicios/prediccion.py::probs_mercado`).
@@ -39,7 +39,9 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
 - La casa de cada despliegue sale de `GOLMODEL_CASA` (objetivo). Mientras no exista, se admite la fila `manual`.
   `mercado.casa_manual_nombre` es solo el nombre que se ve en pantalla.
 
-## El dinero (R29) **(objetivo)**
+## El dinero (R29)
+**Se cumple hoy: en parte.** El fútbol ya lo cumple en picks, panel, detalle y piernas de parlay; lo que falta está en la tabla
+de excepciones de abajo.
 - **Una sola fórmula por cifra.** EV, cuota mínima, stake y ganancia salen solo de `motor/valor.py` y
   `motor/bankroll.py`. Ni servicios ni pantallas los recalculan.
 - **Siempre con cuota neta**, la que queda después de impuestos. El perfil por defecto es `mx_cdmx`: 7% (1% ISR + 6%
@@ -51,23 +53,26 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
   hacia arriba. Ejemplo: gana 0.50, pierde 0.30, se devuelve 0.20 y el umbral es 4%: neta 1.68, bruta 1.81.
 - **Lo que ya se cumple en el fútbol:** la cuota mínima del panel, el detalle, los mosaicos y los parlays sale de una sola
   función, `motor/valor.py::cuota_minima`, con el umbral de cada selección. El servidor la redondea hacia arriba, en decimal
-  y en americano (`momios.py::momio_minimo`), y las pantallas solo la pintan. Las cuentas netas ya están en
-  `motor/`, pero ninguna cifra las usa todavía: descontar el impuesto sigue como (objetivo).
-- El perfil de impuestos y la casa **no** entran a la huella del modelo; **sí** entran a la huella de las reglas de
-  decisión, para no mezclar regímenes al medir.
+  y en americano (`momios.py::momio_minimo`), y las pantallas solo la pintan. EV, umbral, «con valor», Kelly y stake salen de
+  la cuota neta. La cuota que se guarda y se muestra es la que publica la casa.
+- **Siguen en bruto a propósito:** quitar el margen, el consenso, el CLV, la comprobación aritmética al leer un boleto y la
+  señal de EV sospechoso, que duda del dato y no mide dinero.
+- **Un pick no cambia de cuenta.** Los registrados antes de descontar impuestos se revalúan con la cuenta con la que
+  nacieron y contra su umbral (`servicios/prediccion.py::_cuenta_del_pick`); su EV y su stake guardados no se tocan.
+- El perfil de impuestos **no** entra a la huella del modelo; **sí** a la de las reglas de decisión que lleva cada pick
+  (`casas.py::hash_reglas`), para no mezclar regímenes al medir. La casa hará lo mismo (objetivo).
 
 ## Excepciones conocidas de R29, R30 y R32
-Igual que las demás listas, solo se encogen; anotar algo que ya existía al publicar esta norma y faltó no es agregar deuda
-([README](README.md), «No necesita ADR»). La comprobación entra con la prueba de arquitectura (R29 y R30) y con las
-pruebas de cada calibrador (R32).
+Igual que las demás listas, solo se encogen ([README](README.md), «Cómo se cambia la arquitectura»). La prueba de
+arquitectura comprueba R29 y R30 en Python y, de R32, quién elige con una rejilla. A mano se revisan `web/app.js`, si la
+cuota va en neto y los valores fijos del YAML; el modo sombra lo comprueban las pruebas de cada calibrador.
 
 | Regla | Dónde se incumple hoy |
 |---|---|
-| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/sugerencias.py`, `servicios/boleto.py`, `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/mercados.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py`, `web/app.js` |
-| R29 · usa las funciones de `motor/`, pero con cuota bruta | `servicios/prediccion.py`, `servicios/vistas.py`, `servicios/parlays_usuario.py` |
+| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/boleto.py`, `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py`, `web/app.js` |
 | R30 | `servicios/prediccion.py`, `servicios/sugerencias.py`, `servicios/captura.py`, `servicios/vistas.py`, `servicios/liquidacion.py`, `integracion/candidatas.py`, `integracion/mercados_extendidos.py`, `api/main.py` |
 | R32 · los elige el código en cada calibración | α de clubes (`servicios/modelo.py::calibrar_alpha`), ξ y `w_xg` (`servicios/modelo.py::calibrar`), Elo (`modelos/elo_clubes.py`) |
-| R32 · valores fijos de `config/config.yaml`, puestos antes de esta norma | α de selecciones nacionales (`selecciones_modelo.alpha`) y los demás coeficientes de `selecciones_modelo`, `factores_partido`, `nfl` y `tenis` |
+| R32 · valores fijos de `config/config.yaml`, puestos antes de esta norma | α de selecciones nacionales (`selecciones_modelo.alpha`) y los demás coeficientes de `selecciones_modelo`; `modelo.xg_tiros`; la regularización (`modelo.l2_lambda_inicial`, `modelo.l2_ascendidos` y las claves `l2` de cada modelo); `mercado.metodo_devig`; `corners`, `tarjetas` y `props`; `factores_partido`, `nfl` y `tenis` |
 
 ## El recorrido
 
@@ -135,7 +140,8 @@ parte» u «(objetivo)». Lo marcado «precisión» aclara la promesa original.
 
 1. **No mirar el futuro.** Ningún ajuste, predicción, calibración o backtest usa datos posteriores al instante de decisión.
    *(objetivo):* «previo» se decide siempre por hora y lo defiende también la base (R31), y las probabilidades de córners
-   y tarjetas, que hoy se calculan al leer, se registran antes del inicio.
+   y tarjetas, que hoy se calculan al leer, se registran antes del inicio. El ajuste y el backtest usan solo resultados
+   conocidos en su fecha de corte, y cada versión del modelo guarda la huella de sus datos (T81).
 2. **Inmutabilidad.** Predicciones, picks y cuotas registrados no se modifican (R9; ahí está la única excepción).
 3. **SGP.** En los mercados de goles se calcula sumando celdas de la matriz de marcadores, nunca multiplicando
    probabilidades. Con córners o jugadores tampoco se multiplica: la conjunta sale de `motor/dependencia_mercados.py`.
@@ -149,7 +155,7 @@ parte» u «(objetivo)». Lo marcado «precisión» aclara la promesa original.
    incluye el Ticket V3. Si no cabe todo, el orden es: lo ya comprometido, luego el ticket del día y al final las simples
    nuevas (`servicios/prediccion.py::recalcular`).
 6. **CRS.** Veta las selecciones del favorito con CRS de 70 o más. La probabilidad mostrada no se altera (modo sombra).
-7. **Hándicap asiático** ±1.0 y ±1.5 con devolución (push) correcta.
+7. **Hándicap asiático** ±1.0 y ±1.5 con devolución (push) correcta. **En parte.**
 8. **Un resultado sin confirmar no liquida. En parte.** La liquidación solo toma resultados confirmados y sin conflicto; lo
    que falta es una sola política para confirmarlos (R10b). *(objetivo):* TheSportsDB solo confirma si otra fuente da el
    mismo marcador, y si dos fuentes discrepan el partido queda en conflicto. *Precisión (objetivo):* un partido con
@@ -166,8 +172,8 @@ parte» u «(objetivo)». Lo marcado «precisión» aclara la promesa original.
     nombres que llegan de los proveedores. *(objetivo):* el sufijo se pone antes de emparejar también al capturar cuotas
     por texto y en cualquier otra competición femenil.
 13. **Dinero real** solo con 300 o más partidos independientes y la cota inferior del CLV medio mayor que 0.
-    *Precisión (objetivo; [ADR 0017](adr/0017-regla-de-dinero-real.md), sin firmar):* el CLV es **neto**, de la casa de
-    ejecución y de un solo conjunto de reglas; los picks cuyo cierre se midió con el consenso de casas no cuentan para el veredicto y
+    *Precisión (objetivo; [ADR 0017](adr/0017-regla-de-dinero-real.md)):* el CLV es **neto**, de la casa de ejecución
+    y de un solo conjunto de reglas; los picks cuyo cierre se midió con el consenso de casas no cuentan para el veredicto y
     se reportan aparte; se mira solo en hitos fijos, con corrección por varias miradas y error agrupado por semana; los
     parlays cuentan por boleto; existe el estado «No».
 14. **Acceso.** Dos roles, administrador y lector; el lector no modifica nada; sin credenciales configuradas la app no

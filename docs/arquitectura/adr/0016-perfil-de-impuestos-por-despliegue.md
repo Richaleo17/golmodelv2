@@ -1,7 +1,8 @@
 # ADR 0016 · Perfil de impuestos por despliegue
 
 - **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
-  El punto 1 ya está en el código y las cuentas del 3 ya están escritas en `motor/`, sin uso; lo demás es objetivo.
+  En el código: los puntos 1, 2, 3 y 6, y el 5 en los picks, el panel, el detalle y las piernas de parlay. Es objetivo lo demás
+  del 4 y del 5: el parlay completo, los tickets, los boletos y la liquidación.
 - **Fecha:** 2026-12-21
 - **Reglas que toca:** R29 (la parte «neta»), R30 (de dónde sale el perfil)
 

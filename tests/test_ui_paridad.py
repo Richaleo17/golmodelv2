@@ -513,7 +513,7 @@ def test_vale_la_pena_es_lo_que_dice_el_servicio(entorno, monkeypatch, caso):  #
     filas = [m.value for m in at.markdown if "JUGADA DE PRUEBA" in m.value]
     assert len(filas) == (2 if vale else 1)                                                # «mejores» y, si tiene valor, «Con valor»
     for f in filas:
-        assert ("✅" in f and "vale la pena (EV +20.0%)" in f) is vale
+        assert ("✅" in f and "vale la pena (EV neto +20.0%)" in f) is vale
         assert ("❌" in f) is not vale
         assert ("2.00</b> (estimada)" in f) is campos["cuota_min_estimada"]
     alternativa = next(m.value for m in at.markdown if "ALTERNATIVA" in m.value)

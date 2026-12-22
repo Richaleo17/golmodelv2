@@ -1,5 +1,8 @@
 """Valor esperado y umbrales según la calidad del dato.
 
+Con dinero se decide con lo neto (ADR 0016): `ev_neto` y `cuota_minima` reciben el perfil de impuestos. `ev` y `ev_con_push` son la
+aritmética sin impuestos.
+
 Cuanto menos confiable es la probabilidad (α sin calibrar, casa de
 referencia sustituta, SGP), más alto es el umbral para declarar valor.
 """
@@ -32,9 +35,10 @@ def ev_neto(p_gana: float, cuota: float, perfil: PerfilImpuestos, *, p_pierde: f
     retención. En una línea de cuarto, medio push cuenta como media apuesta ganada o perdida: p_gana = gana entera + media/2.
     Sin `p_pierde` no hay devolución posible."""
     pierde = 1.0 - p_gana if p_pierde is None else p_pierde
-    if not (0.0 <= p_gana <= 1.0 and 0.0 <= pierde <= 1.0 and p_gana + pierde <= 1.0 + 1e-9):
+    if not (0.0 <= p_gana <= 1.0 and -1e-9 <= pierde <= 1.0 and p_gana + pierde <= 1.0 + 1e-9):
         raise ValueError(f"p_gana={p_gana}, p_pierde={p_pierde} inválidas")
-    return ev_con_push(p_gana, pierde, cuota_neta(cuota, perfil))
+    neta = cuota_neta(cuota, perfil)
+    return p_gana * neta - 1.0 if p_pierde is None else ev_con_push(p_gana, pierde, neta)
 
 
 def ev(p: float, cuota: float) -> float:
@@ -57,14 +61,13 @@ def cuota_justa_con_push(p_gana: float, p_pierde: float) -> float | None:
     return None if p_gana <= 0 else 1.0 + p_pierde / p_gana
 
 
-def cuota_minima(p: float, umbral: float, *, p_pierde: float | None = None, perfil: PerfilImpuestos | None = None) -> float | None:
-    """Cuota de la casa desde la que el EV alcanza el umbral: 1 + (umbral + p_pierde) / p. Sin `p_pierde` no hay devolución posible y
-    es (1 + umbral) / p. Con `perfil`, la bruta que hay que buscar para que el EV neto alcance el umbral; sin él, no descuenta
-    impuestos. Exacta: para mostrarla se redondea hacia arriba con `momios.momio_minimo`."""
+def cuota_minima(p: float, umbral: float, *, perfil: PerfilImpuestos, p_pierde: float | None = None) -> float | None:
+    """La cuota BRUTA que tiene que publicar la casa para que el EV neto alcance el umbral. La neta es 1 + (umbral + p_pierde) / p; sin
+    `p_pierde` no hay devolución posible y es (1 + umbral) / p. Exacta: para mostrarla se redondea hacia arriba con
+    `momios.momio_minimo`."""
     if p <= 0:
         return None
-    cuota = (1.0 + umbral) / p if p_pierde is None else 1.0 + (umbral + p_pierde) / p
-    return cuota if perfil is None else cuota_bruta(cuota, perfil)
+    return cuota_bruta((1.0 + umbral) / p if p_pierde is None else 1.0 + (umbral + p_pierde) / p, perfil)
 
 
 @dataclass(frozen=True)

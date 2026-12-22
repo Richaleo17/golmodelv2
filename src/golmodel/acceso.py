@@ -98,6 +98,12 @@ def leer_token(token: str | None, sec: bytes, ahora: float | None = None) -> tup
     return (rol, uid) if (ahora if ahora is not None else time.time()) <= exp else None
 
 
+def emitido_en(token: str) -> int:
+    """El segundo en que se creó un token que ya pasó por `leer_token`. Sale de su vencimiento: si cambia DIAS_TOKEN, los emitidos antes del
+    cambio darían otra hora, y las sesiones que cerró un código nuevo podrían volver a valer."""
+    return int(token.split(".")[1]) - DIAS_TOKEN * 86400
+
+
 def validar_token(token: str | None, sec: bytes, ahora: float | None = None) -> str | None:
     r = leer_token(token, sec, ahora)
     return r[0] if r else None

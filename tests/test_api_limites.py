@@ -353,9 +353,9 @@ def test_un_alias_para_un_equipo_que_no_existe_da_404_y_sigue_pendiente(adm, dat
 
 
 def test_la_api_no_pasa_el_tope_de_sql_de_la_norma():
-    """R7 (docs/arquitectura/02_capas_y_dependencias.md): 18 sentencias en `api/`, y el tope solo baja."""
+    """R7 (docs/arquitectura/02_capas_y_dependencias.md): 16 sentencias en `api/`, y el tope solo baja."""
     api = Path(main.__file__).parent
-    assert sum(f.read_text().count(".execute(") for f in api.rglob("*.py")) <= 18
+    assert sum(f.read_text().count(".execute(") for f in api.rglob("*.py")) <= 16
 
 
 def test_las_fechas_se_aceptan_hasta_400_dias(adm):
