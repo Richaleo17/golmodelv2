@@ -91,8 +91,7 @@ def main() -> None:
                 continue
             print(f"{codigo} {ruta}: {n} · descartes {rep.descartes}")
         if liga["usa_xg"] and not a.sin_xg:
-            resolver = ResolverEquipos(conn, similitud_min=cfg["normalizacion"]["similitud_min"],
-                                       margen_min=cfg["normalizacion"]["margen_min"])
+            resolver = ResolverEquipos(conn)
             for y in anios:
                 temporada = f"{y}-{y + 1}"
                 try:

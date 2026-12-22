@@ -165,6 +165,11 @@ def nombre_femenil(nombre: str) -> str:
     return f"{base} {SUFIJO_FEMENIL}"
 
 
+def es_nombre_femenil(nombre: str) -> bool:
+    """¿Lleva la marca de femenil, como la escriba la fuente? («Monterrey Femenil», «Arsenal W», «Chelsea Women»)"""
+    return _SUFIJOS_FEMENILES.search(nombre) is not None
+
+
 def adaptar_nombres(liga: str, datos: list) -> list:
     """Aplica nombre_femenil a los campos de equipo de lo que entrega un proveedor (solo en ligas femeniles)."""
     if liga not in LIGAS_FEMENILES:

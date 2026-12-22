@@ -15,7 +15,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from golmodel.ingesta.normalizacion import crear_alias
+from golmodel.ingesta.normalizacion import clave, crear_alias
+from golmodel.ingesta.tipos import es_nombre_femenil
 from golmodel.servicios import captura, selecciones
 
 # Palabras que no aportan a una abreviatura («FC», «CF», «AFC»…).
@@ -140,7 +141,8 @@ class ErrorCatalogo(Exception):
 
 def agregar_alias(conn, equipo_id: int, alias: str) -> dict:
     """Alias MANUAL (fuente 'manual') para un equipo: sirve para abreviaturas que no se derivan del nombre («BHA» → Brighton).
-    Un alias solo puede pertenecer a UN equipo: si ya es de otro, se rechaza diciendo de cuál."""
+    Un alias solo puede pertenecer a UN equipo: si ya es de otro, se rechaza diciendo de cuál. Cuentan sus alias de cualquier fuente y su nombre,
+    sin mirar mayúsculas, acentos ni siglas de club (la clave con la que se emparejan los nombres)."""
     alias = " ".join(str(alias or "").split())
     if not (2 <= len(alias) <= 60):
         raise ErrorCatalogo("El alias debe tener entre 2 y 60 caracteres.")
@@ -153,5 +155,14 @@ def agregar_alias(conn, equipo_id: int, alias: str) -> dict:
         if previo["id"] == eq["id"]:
             return {"equipo_id": eq["id"], "equipo": eq["nombre"], "alias": alias, "nuevo": False}
         raise ErrorCatalogo(f"«{alias}» ya es alias de «{previo['nombre']}». Un alias no puede apuntar a dos equipos.", 409)
+    if es_nombre_femenil(alias) and not es_nombre_femenil(eq["nombre"]):
+        raise ErrorCatalogo(f"«{alias}» es un nombre femenil y «{eq['nombre']}» es el club varonil: son dos equipos.")
+    k = clave(alias)
+    iguales = [r for r in conn.execute("""SELECT id, nombre, nombre AS texto FROM equipos UNION ALL
+                                          SELECT e.id, e.nombre, a.nombre_externo FROM equipo_alias a JOIN equipos e ON e.id = a.equipo_id""")
+               if clave(r["texto"]) == k]
+    if iguales and eq["id"] not in {r["id"] for r in iguales}:                     # si ya era suyo no hay nada que quitarle a otro
+        raise ErrorCatalogo(f"«{alias}» ya es de «{iguales[0]['nombre']}» (allí se escribe «{iguales[0]['texto']}»). "
+                            "Un alias no puede apuntar a dos equipos.", 409)
     crear_alias(conn, eq["id"], fuente="manual", nombre=alias)
     return {"equipo_id": eq["id"], "equipo": eq["nombre"], "alias": alias, "nuevo": True}

@@ -153,9 +153,7 @@ class Pipeline:
                     ejecucion_id = repo.nueva_ejecucion(conn, tipo, etapas, self.costo_estimado(tipo))
                     conn.commit()
                 repo.EJECUCION_ACTUAL.set(ejecucion_id)
-                st = Estado(conn, self.cfg, self.reloj(), ResolverEquipos(
-                    conn, similitud_min=self.cfg["normalizacion"]["similitud_min"],
-                    margen_min=self.cfg["normalizacion"]["margen_min"]), repo.ligas(conn))
+                st = Estado(conn, self.cfg, self.reloj(), ResolverEquipos(conn), repo.ligas(conn))
                 st.tipo = tipo
                 for nombre in etapas:
                     repo.etapa(conn, ejecucion_id, nombre, "en_curso")

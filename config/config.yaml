@@ -428,9 +428,9 @@ recalculo:
   dias: [0, 1, 2, 3]               # hoy y los 3 días siguientes (America/Mexico_City); el costo en créditos no crece por día,
                                    # sino por liga con partidos en esa ventana
 
-normalizacion:
-  similitud_min: 0.90              # alias automático solo si la similitud es alta...
-  margen_min: 0.08                 # ...y claramente mejor que el segundo candidato
+normalizacion:                     # sin efecto desde el 2026-12-22 (f): un nombre parecido ya no se une solo (docs/decisiones.md)
+  similitud_min: 0.90
+  margen_min: 0.08
 
 operacion:
   picks_min_paper: 300

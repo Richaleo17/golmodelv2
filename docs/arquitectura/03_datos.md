@@ -95,6 +95,11 @@ Notas:
   llama a `usuarios.py::anotar_accion` con la misma conexión y antes de confirmar: la fila y el cambio quedan juntos o no
   queda ninguno. Lleva quién (rol, IP y dispositivo), qué y el valor anterior; nunca códigos, contraseñas, tokens ni sus
   huellas. Una ruta nueva que cambie algo la llama o dice por qué no en `tests/test_usuarios.py`.
+- **Unión de nombres de equipo.** Un nombre se une solo por `config/alias_equipos.yaml` o por ser idéntico (sin acentos ni
+  siglas de club). Si es parecido o está contenido en otro, va a `alias_pendientes` y decide una persona. En una competición
+  femenil el sufijo se pone antes de buscar. Un equipo de una competición «solo mercado» es el mismo que el de una liga
+  solo si coinciden la rama y el país (`ingesta/competiciones.py::puede_jugar`); una competición que no está en
+  `PAISES_CLUBES` no se une con ninguna liga.
 - **Fusión de equipos.** `ingesta/normalizacion.py::fusionar_equipo` reasigna un equipo duplicado en una lista fija de
   tablas y borra el sobrante en `equipos`. Es la única excepción aceptada a «un dueño por tabla» y la prueba no la ve,
   porque el nombre de la tabla es una variable. Su lista no puede traer una tabla inmutable, y por eso no toca

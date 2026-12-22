@@ -40,8 +40,7 @@ def _candidatos(conn, ahora: datetime, horizonte_h: float) -> list[dict]:
 def _resolver_para(conn, cache: dict, solo_mercado: bool) -> ResolverEquipos:
     k = "mk" if solo_mercado else "liga"
     if k not in cache:
-        # En competiciones solo-mercado nunca se acepta un parecido «por similitud»: solo nombre idéntico o tabla explícita.
-        cache[k] = ResolverEquipos(conn, similitud_min=1.01 if solo_mercado else 0.90)
+        cache[k] = ResolverEquipos(conn)
     return cache[k]
 
 

@@ -814,3 +814,20 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   que aún las traiga no carga y el mensaje dice cuáles son. Eran también el techo de `valor.umbral_edge`; ahora lo pone el esquema: 0.12.
 * **Huella:** al quitar esas claves cambia el `config_hash` de los picks y versiones nuevos, aunque ninguna regla de los picks cambió.
 * **Datos ya guardados:** no se tocan; el análisis no se guarda.
+
+### 2026-12-22 (f) · Un nombre de equipo se une solo si es idéntico o está en la tabla
+
+* **Motivo:** se aceptaban como el mismo club un nombre que contiene a otro («Villanueva Atletico» y «Villanueva») o que se le parece mucho.
+  Así se juntan clubes distintos, y fundir dos equipos no se puede deshacer. Un pendiente de más se resuelve con un toque.
+* **Se une solo:** la tabla `config/alias_equipos.yaml` y el nombre idéntico (sin acentos ni siglas como «FC»). Lo demás va a «Nombres por
+  revisar», con una sugerencia cuando las palabras y el parecido señalan al mismo equipo.
+* **Rama:** en toda competición femenil el sufijo «Femenil» se pone antes de buscar. Un nombre femenil no se une con un club varonil ni a mano.
+* **País:** un equipo de una competición «solo mercado» es el de una liga solo si es de un país que la juega. La lista está en
+  `ingesta/competiciones.py` (`PAISES_CLUBES`); una competición que falta en ella crea equipos propios. Al agregar una liga o una copa hay que
+  revisarla.
+* **Pendientes:** `veces` sube una por corrida, no por partido. Un nombre que ya tiene equipo en una copa, pero no en la liga, se queda en la lista.
+* **`normalizacion` en `config.yaml` ya no tiene efecto.** Se queda porque quitarla cambia la huella de reglas que guarda cada pick, y las reglas de
+  decisión no cambiaron. Se quita junto con el próximo cambio de reglas.
+* **Alias a mano:** se rechaza si otro equipo ya se llama así o ya lo tiene en cualquier fuente.
+* **Datos ya guardados:** no se tocan ni los equipos ya fundidos ni los alias existentes hacia un club de liga. Los nombres que antes se unían por
+  parecido y todavía no tienen alias (por ejemplo, los de un ascendido) pasan a la lista la primera vez que se ven.

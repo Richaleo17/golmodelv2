@@ -8,9 +8,42 @@ from __future__ import annotations
 
 from datetime import date
 
-from golmodel.ingesta.tipos import LIGAS_FEMENILES
+from golmodel.ingesta.tipos import LIGAS_FEMENILES, es_nombre_femenil
 
 TOKENS_FEMENIL = ("women", "womens", "femenil")
+
+# De qué países (`ligas.pais`) son los clubes que juegan cada competición, por el principio de su clave en The Odds API. El mismo nombre puede ser de
+# otro club en otro país («Nacional», «Guadalajara», «Athletic Club»). Una competición que no está aquí no une a nadie con un club de liga.
+_EUROPA = frozenset(("Inglaterra", "España", "Italia", "Francia", "Alemania", "Países Bajos", "Bélgica", "Portugal"))
+_NORTE = frozenset(("México", "EE. UU."))
+PAISES_CLUBES = {
+    "soccer_uefa_champs": _EUROPA, "soccer_uefa_europa": _EUROPA, "soccer_uefa_conf": _EUROPA,
+    "soccer_conmebol_copa_libertadores": frozenset(("Brasil",)), "soccer_conmebol_copa_sudamericana": frozenset(("Brasil",)),
+    "soccer_concacaf_leagues_cup": _NORTE, "soccer_concacaf_champions": _NORTE,
+    **{clave: frozenset((pais,)) for clave, pais in (
+        ("soccer_epl", "Inglaterra"), ("soccer_efl_", "Inglaterra"), ("soccer_england_", "Inglaterra"), ("soccer_fa_cup", "Inglaterra"),
+        ("soccer_spain_", "España"), ("soccer_italy_", "Italia"), ("soccer_france_", "Francia"), ("soccer_germany_", "Alemania"),
+        ("soccer_netherlands_", "Países Bajos"), ("soccer_belgium_", "Bélgica"), ("soccer_portugal_", "Portugal"), ("soccer_mexico_", "México"),
+        ("soccer_usa_", "EE. UU."), ("soccer_brazil_", "Brasil"))},
+}
+
+
+def es_femenil(competicion: str) -> bool:
+    """¿Es de la rama femenil? `competicion`: el código de la liga («MXF», «MK:soccer_…») o su clave en The Odds API."""
+    return competicion in LIGAS_FEMENILES or any(t in competicion.lower() for t in TOKENS_FEMENIL)
+
+
+def paises_de(competicion: str) -> frozenset[str]:
+    """Países de los clubes que la juegan. Vacío: es de selecciones o no se sabe."""
+    clave = competicion.removeprefix("MK:")
+    return next((paises for inicio, paises in PAISES_CLUBES.items() if clave.startswith(inicio)), frozenset())
+
+
+def puede_jugar(equipo: dict, competicion: dict) -> bool:
+    """¿El club de una liga (`nombre`, `pais`) puede ser el que esa competición (`codigo`, `pais`) llama igual? Solo si es de su rama y de un país que
+    la juega."""
+    paises = {competicion["pais"]} if competicion["pais"] else paises_de(competicion["codigo"])
+    return es_nombre_femenil(equipo["nombre"]) == es_femenil(competicion["codigo"]) and equipo["pais"] in paises
 
 
 def _coincide_femenil(clave: str, regla: dict) -> bool:
@@ -43,7 +76,7 @@ def compiten(clave: str, liga: str, copas: dict[str, list[dict]]) -> bool:
     """¿Es de los clubes de `liga` un partido de la competición solo-mercado `clave`? The Odds API usa el mismo nombre para el club femenil y para
     los homónimos de otro país: no es suyo si la competición es de la otra rama o si, según `copas` (config: crs.copas.ligas), solo la juegan
     clubes de otras ligas. Una competición que no está en ninguna lista sí cuenta."""
-    if any(t in clave.lower() for t in TOKENS_FEMENIL) != (liga in LIGAS_FEMENILES):
+    if es_femenil(clave) != es_femenil(liga):
         return False
     juegan = {l for l, cs in copas.items() if any(clave.startswith(c["clave"]) for c in cs if "clave" in c)}
     return not juegan or liga in juegan or liga not in copas

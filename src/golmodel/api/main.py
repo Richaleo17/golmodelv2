@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from golmodel import acceso, db, limites, migraciones, repositorio as repo, usuarios
 from golmodel.api import lector, rutas, seguridad
 from golmodel.config import cargar_v3, config
-from golmodel.ingesta.normalizacion import corregir_alias
+from golmodel.ingesta.normalizacion import RamaDistinta, corregir_alias
 from golmodel.ingesta.pipeline import ETAPAS
 from golmodel.jobs import deportes, trabajos
 from golmodel.jobs.servicio import Servicio as ServicioBase
@@ -864,6 +864,8 @@ def post_alias(aid: int, r: ResolverAlias, request: Request, conn=Depends(conexi
         previo = corregir_alias(conn, eid, a["fuente"], a["nombre_externo"])
     except psycopg.errors.ForeignKeyViolation:
         raise HTTPException(404, "Ese equipo no existe.")
+    except RamaDistinta as e:
+        raise HTTPException(422, str(e))
     conn.execute("UPDATE alias_pendientes SET resuelto = true WHERE id = %s", (aid,))
     _anotar(request, conn, "alias_resuelto", f"alias_pendiente:{aid}", {**previo, "resuelto": a["resuelto"]},
             {"equipo_id": eid, "equipo_nuevo": r.crear_nuevo, "fuente": a["fuente"], "nombre_externo": a["nombre_externo"]})

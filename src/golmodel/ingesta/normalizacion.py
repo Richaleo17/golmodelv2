@@ -2,11 +2,14 @@
 
 Regla de precisión: un alias equivocado mezcla los datos de dos equipos y
 contamina el modelo sin que se note. Por eso:
-1. alias exacto ya registrado -> se usa;
-2. clave normalizada idéntica a la de un equipo de ESA liga -> alias automático;
-3. similitud >= similitud_min y claramente mejor que el segundo candidato -> alias automático;
-4. cualquier otro caso -> alias_pendientes (se resuelve a mano en la UI). Nunca se adivina.
+1. en una competición femenil el nombre lleva primero su sufijo «Femenil»: nunca se busca al club varonil;
+2. tabla explícita (config/alias_equipos.yaml) -> alias automático;
+3. alias exacto ya registrado -> se usa;
+4. clave normalizada idéntica a la de UN equipo de ESA liga -> alias automático;
+5. cualquier otro caso, por parecido que sea -> alias_pendientes, y lo resuelve una persona. Nunca se adivina.
 Todos los alias automáticos quedan marcados (equipo_alias.automatico) para auditarlos.
+Un equipo creado por una competición solo-mercado se funde con el de la liga solo por 2 o 4, y solo si todo lo que jugó es de la rama y del
+país de ese club. La fusión no se puede deshacer.
 """
 from __future__ import annotations
 
@@ -18,6 +21,9 @@ from pathlib import Path
 
 import psycopg
 import yaml
+
+from golmodel.ingesta.competiciones import es_femenil, puede_jugar
+from golmodel.ingesta.tipos import es_nombre_femenil, nombre_femenil
 
 PALABRAS_VACIAS = {"fc", "cf", "sc", "ac", "afc", "acf", "ss", "bc", "club", "cd", "ca", "ec", "se", "ssc", "as",
                    "the", "de", "del", "da", "do", "futebol", "clube", "calcio", "us", "sv", "cfc", "fbc", "sad",
@@ -60,17 +66,40 @@ def registrar_temporada(conn: psycopg.Connection, equipo_id: int, liga_id: int, 
                     ON CONFLICT DO NOTHING""", (equipo_id, liga_id, temporada))
 
 
+class RamaDistinta(ValueError):
+    """Se quiso unir un nombre femenil con un club varonil, o al revés."""
+
+
 def crear_alias(conn: psycopg.Connection, equipo_id: int, fuente: str, nombre: str) -> None:
     """Alias puesto por una persona. Falla si esa fuente ya tiene ese nombre."""
     conn.execute("INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo, automatico) VALUES (%s, %s, %s, false)", (equipo_id, fuente, nombre))
 
 
 def corregir_alias(conn: psycopg.Connection, equipo_id: int, fuente: str, nombre: str) -> dict:
-    """Una persona dice a qué equipo corresponde el nombre, exista ya o no. Devuelve {"equipo_id": el que tenía antes, o None}."""
+    """Una persona dice a qué equipo corresponde el nombre, exista ya o no. Devuelve {"equipo_id": el que tenía antes, o None}.
+    `RamaDistinta` si uno de los dos es femenil y el otro no."""
+    eq = conn.execute("SELECT nombre FROM equipos WHERE id = %s", (equipo_id,)).fetchone()
+    if eq is not None and es_nombre_femenil(eq["nombre"]) != es_nombre_femenil(nombre):
+        raise RamaDistinta(f"«{nombre}» y «{eq['nombre']}» no son de la misma rama: el club varonil y el femenil son dos equipos.")
     return conn.execute("""INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo) VALUES (%s, %s, %s)
                            ON CONFLICT (fuente, nombre_externo) DO UPDATE SET equipo_id = EXCLUDED.equipo_id, automatico = false
                            RETURNING (SELECT e.equipo_id FROM equipo_alias e WHERE e.fuente = %s AND e.nombre_externo = %s) AS equipo_id""",
                         (equipo_id, fuente, nombre, fuente, nombre)).fetchone()
+
+
+def competiciones_de(conn: psycopg.Connection, equipo_id: int) -> list[dict]:
+    """Ligas y competiciones (`codigo`, `pais`) en las que el equipo está dado de alta o tiene partidos."""
+    return conn.execute("""SELECT codigo, pais FROM ligas WHERE id IN (
+                               SELECT liga_id FROM equipo_temporada WHERE equipo_id = %(e)s
+                               UNION SELECT liga_id FROM partidos WHERE local_id = %(e)s UNION SELECT liga_id FROM partidos WHERE visitante_id = %(e)s)
+                        """, {"e": equipo_id}).fetchall()
+
+
+def es_el_mismo_club(conn: psycopg.Connection, duplicado: int, equipo: int) -> bool:
+    """¿Se puede fundir el equipo de una competición solo-mercado con el de liga que se llama igual? No si jugó algo de la otra rama, de otro país o
+    de lo que no se sabe quién lo juega."""
+    eq = conn.execute("SELECT nombre, pais FROM equipos WHERE id = %s", (equipo,)).fetchone()
+    return all(puede_jugar(eq, c) for c in competiciones_de(conn, duplicado))
 
 
 def fusionar_equipo(conn: psycopg.Connection, viejo: int, nuevo: int) -> dict:
@@ -101,18 +130,20 @@ def fusionar_equipo(conn: psycopg.Connection, viejo: int, nuevo: int) -> dict:
 
 
 class ResolverEquipos:
-    def __init__(self, conn: psycopg.Connection, *, similitud_min: float = 0.90, margen_min: float = 0.08):
+    """Un resolvedor por corrida: carga los alias una vez y cuenta cada nombre sin resolver una sola vez."""
+
+    def __init__(self, conn: psycopg.Connection):
         self.conn = conn
-        self.similitud_min = similitud_min
-        self.margen_min = margen_min
         self._alias: dict[tuple[str, str], int] = {}
         self._por_liga: dict[int, dict[int, set[str]]] = {}
         self.pendientes: list[tuple[str, str, int]] = []
         for r in conn.execute("SELECT fuente, nombre_externo, equipo_id FROM equipo_alias"):
             self._alias[(r["fuente"], r["nombre_externo"])] = r["equipo_id"]
-        # Pendientes que ya no lo son (se unieron después, o el nombre es idéntico al de un equipo de la liga)
+        # Pendientes que ya no lo son (se unieron después, o el nombre es idéntico al de un equipo de la liga). Para una liga, tener alias hacia el
+        # equipo de una competición solo-mercado (pais vacío) no es estar resuelto.
         conn.execute("""UPDATE alias_pendientes p SET resuelto = true WHERE NOT resuelto AND (
-                          EXISTS (SELECT 1 FROM equipo_alias a WHERE a.fuente = p.fuente AND a.nombre_externo = p.nombre_externo)
+                          EXISTS (SELECT 1 FROM equipo_alias a JOIN equipos e ON e.id = a.equipo_id JOIN ligas l ON l.id = p.liga_id
+                                  WHERE a.fuente = p.fuente AND a.nombre_externo = p.nombre_externo AND (e.pais <> '' OR l.solo_mercado))
                           OR EXISTS (SELECT 1 FROM equipos e WHERE e.nombre = p.nombre_externo
                                      AND e.id IN (SELECT equipo_id FROM equipo_temporada WHERE liga_id = p.liga_id)))""")
 
@@ -144,10 +175,20 @@ class ResolverEquipos:
             self._mk = {r["id"] for r in self.conn.execute("SELECT id FROM ligas WHERE solo_mercado")}
         return self._mk
 
+    def _de_la_competicion(self, nombre: str, liga_id: int, previo: int) -> int:
+        """Equipo de una competición solo-mercado que ya tiene alias. El alias es uno para todas: si es de un club que no puede jugarla y en ella hay
+        otro equipo con ese nombre, es ese. No cambia el alias."""
+        fila = self.conn.execute("SELECT nombre, pais FROM equipos WHERE id = %s", (previo,)).fetchone()
+        if fila["pais"] == "" or puede_jugar(fila, {"codigo": self._codigo_liga(liga_id), "pais": ""}):
+            return previo
+        otros = [eid for eid, claves in self._equipos_liga(liga_id).items() if eid != previo and clave(nombre) in claves]
+        return otros[0] if len(otros) == 1 else previo
+
     def _asignar(self, fuente: str, nombre: str, eid: int, previo: int | None) -> int:
         """Alias nuevo, o corrección de uno que apuntaba a otro equipo. Si el anterior era un DUPLICADO creado por una competición
         solo-mercado (pais vacío: Champions, Copa, Segunda…), se funde con el equipo de la liga: sin esto las cuotas de la liga
-        nunca encontraban su partido (Real Madrid–Celta, Barcelona–Villarreal… se quedaban sin una sola cuota)."""
+        nunca encontraban su partido (Real Madrid–Celta, Barcelona–Villarreal… se quedaban sin una sola cuota). Si no consta que sea el mismo
+        club (`es_el_mismo_club`), el nombre pasa a la liga y el otro equipo se queda como está."""
         if previo is None:
             self._registrar_alias(fuente, nombre, eid)
         elif previo != eid:
@@ -155,8 +196,9 @@ class ResolverEquipos:
                               (eid, fuente, nombre))
             self._alias[(fuente, nombre)] = eid
             fila = self.conn.execute("SELECT pais FROM equipos WHERE id = %s", (previo,)).fetchone()
-            if fila is not None and fila["pais"] == "":
+            if fila is not None and fila["pais"] == "" and es_el_mismo_club(self.conn, previo, eid):
                 fusionar_equipo(self.conn, previo, eid)
+                self._alias = {k: eid if v == previo else v for k, v in self._alias.items()}          # sus otros nombres también pasan al de la liga
                 self._por_liga.clear()
         return eid
 
@@ -171,20 +213,25 @@ class ResolverEquipos:
                           (fuente, nombre))
 
     def _pendiente(self, fuente: str, nombre: str, liga_id: int, sug: int | None, sim: float | None) -> None:
+        """Lo deja en la lista de una persona (de vuelta, si ya se había dado por resuelto). `veces` sube una por corrida, no por partido."""
+        nuevo = (fuente, nombre, liga_id) not in self.pendientes
         self.conn.execute("""
             INSERT INTO alias_pendientes (fuente, nombre_externo, liga_id, sugerencia_id, similitud)
             VALUES (%s, %s, %s, %s, %s)
             ON CONFLICT (fuente, nombre_externo, liga_id)
-            DO UPDATE SET veces = alias_pendientes.veces + 1, visto_en = now(),
+            DO UPDATE SET veces = alias_pendientes.veces + %s, visto_en = now(), resuelto = false,
                           sugerencia_id = EXCLUDED.sugerencia_id, similitud = EXCLUDED.similitud
-        """, (fuente, nombre, liga_id, sug, sim))
-        self.pendientes.append((fuente, nombre, liga_id))
+        """, (fuente, nombre, liga_id, sug, sim, int(nuevo)))
+        if nuevo:
+            self.pendientes.append((fuente, nombre, liga_id))
 
     def resolver(self, fuente: str, nombre: str, liga_id: int) -> int | None:
         nombre = nombre.strip()
+        if es_femenil(self._codigo_liga(liga_id)):                           # antes de buscar: algunas fuentes le dan el nombre del varonil
+            nombre = nombre_femenil(nombre)
         previo = self._alias.get((fuente, nombre))
         if previo is not None and liga_id in self._mercado_ids():
-            return previo                                                    # competiciones solo-mercado: sin cambios
+            return self._de_la_competicion(nombre, liga_id, previo)
         equipos = self._equipos_liga(liga_id)
         k = clave(nombre)
         canon = semillas().get(self._codigo_liga(liga_id), {}).get(k)       # tabla explícita de equivalencias (manda sobre alias previos)
@@ -200,22 +247,13 @@ class ResolverEquipos:
         exactos = [eid for eid, claves in equipos.items() if k in claves]
         if len(exactos) == 1:
             return self._asignar(fuente, nombre, exactos[0], previo)
-        # Todas las palabras de UN SOLO equipo están contenidas en el nombre externo
-        # ("newcastle" ⊂ "newcastle united"). Si encajan dos o más equipos, no se adivina.
-        if not exactos:
-            tk = set(k.split())
-            contenidos = [eid for eid, claves in equipos.items()
-                          if any(c and set(c.split()) <= tk for c in claves)]
-            if len(contenidos) == 1:
-                return self._asignar(fuente, nombre, contenidos[0], previo)
-        puntajes = sorted(((max(difflib.SequenceMatcher(None, k, c).ratio() for c in claves), eid)
-                           for eid, claves in equipos.items()), reverse=True)
-        if puntajes:
-            mejor, eid = puntajes[0]
-            segundo = puntajes[1][0] if len(puntajes) > 1 else 0.0
-            if len(exactos) == 0 and mejor >= self.similitud_min and mejor - segundo >= self.margen_min:
-                return self._asignar(fuente, nombre, eid, previo)
-            self._pendiente(fuente, nombre, liga_id, eid, round(mejor, 3))
-        else:
+        # Ni compartir palabras («Botafogo-SP» y Botafogo) ni parecerse («Athletic» y Atlético) dicen que sea el mismo club: solo sirven de sugerencia.
+        # Si las palabras apuntan a un equipo y el parecido a otro, no se sugiere ninguno.
+        puntajes = [(max(difflib.SequenceMatcher(None, k, c).ratio() for c in claves), eid) for eid, claves in equipos.items()]
+        contenidos = {eid for eid, claves in equipos.items() if any(c and set(c.split()) <= set(k.split()) for c in claves)}
+        similitud, sugerido = max(puntajes, default=(0.0, None))
+        if sugerido is None or contenidos and sugerido not in contenidos:
             self._pendiente(fuente, nombre, liga_id, None, None)
+        else:
+            self._pendiente(fuente, nombre, liga_id, sugerido, round(similitud, 3))
         return None
