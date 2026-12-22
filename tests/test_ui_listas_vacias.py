@@ -19,11 +19,12 @@ from golmodel.api import main  # noqa: E402
 from golmodel.integracion import benchmark as bm  # noqa: E402
 from golmodel.modelos.mercados import GRUPO_DE, GRUPOS  # noqa: E402
 from golmodel.servicios.liquidacion import liquidar  # noqa: E402
+from tests.impuestos import paga  # noqa: E402
 from tests.test_integracion import JORNADA  # noqa: E402
 from tests.test_integracion_benchmark import _ticket_con_partidos_reales  # noqa: E402
 from tests.test_ui_paridad import (VISTAS, _controles, _correr, _elegir_dia, _entrar, _filtro_ligas, _get, _huella,  # noqa: E402
                                    _metrica, _mover_todo, _tablas_de_picks, _tarjetas, rol)  # noqa: F401
-from tests.test_ui_smoke import bd, cadenas, cargado, cfg, dsn, entorno, mundo, poblada  # noqa: E402,F401
+from tests.test_ui_smoke import _textos, bd, cadenas, cargado, cfg, dsn, entorno, mundo, poblada  # noqa: E402,F401
 
 OPORTUNIDADES = "#### 💡 Oportunidades del día"
 SIN_PARTIDOS, SIN_ANALISIS = 1, 2                                                           # días después de HOY
@@ -45,11 +46,11 @@ def completa(bd, cfg, mundo):  # noqa: F811
         con_pick, libres = [p for p in dia if p["picks"]], [p for p in dia if not p["picks"]]
         assert len(con_pick) == 3 and len(libres) >= 3
 
-        # cuotas de la casa: una con valor, una marginal y un SGP
+        # cuotas de la casa: una con valor (15 % neto), una marginal (2 % neto) y un SGP
         p_local = {p["partido_id"]: next(m["p_adj"] for m in p["mercados"] if m["seleccion"] == "1X2:1") for p in libres}
         con_valor, marginal = sorted(p_local, key=p_local.get)[-2:]
-        items = [{"partido_id": con_valor, "seleccion": "1X2:1", "cuota": round(1.15 / p_local[con_valor], 3)},
-                 {"partido_id": marginal, "seleccion": "1X2:1", "cuota": round(1.02 / p_local[marginal], 3)}]
+        items = [{"partido_id": con_valor, "seleccion": "1X2:1", "cuota": round(paga(1.15 / p_local[con_valor]), 3)},
+                 {"partido_id": marginal, "seleccion": "1X2:1", "cuota": round(paga(1.02 / p_local[marginal]), 3)}]
         assert cli.post("/cuotas/manual/lote", json={"items": items}).status_code == 201
         assert cli.post("/cuotas/manual", json={"partido_id": con_valor, "seleccion": "1X2:1", "seleccion_b": "OU:2.5:over",
                                                 "cuota": 3.1}).status_code == 201
@@ -126,6 +127,41 @@ def test_sin_oportunidades_a_la_vista_queda_el_resto_del_analisis(completa, rol,
 
     at = _correr(_filtro_ligas(at).set_value(["EPL", *elegidas]))                           # vuelve en cuanto hay algo que mostrar
     assert _encabezados(at) == antes and _graficas_ev(at) == 1
+
+
+# ------------------------------------------------------------------ lo que no descuenta impuestos lo dice
+
+def _vista(rol: str, vista: str) -> tuple[AppTest, str]:
+    at = _entrar(rol, *VISTAS[vista])
+    return at, _textos(at)
+
+
+def test_la_tabla_de_picks_dice_que_cifras_no_descuentan_impuestos(completa, rol):  # noqa: F811
+    at, textos = _vista(rol, "analisis")
+    tablas = _tablas_de_picks(at)
+    assert tablas and all({"EV al registrar", "Ganancia antes de impuestos (u)"} <= set(t.columns) for t in tablas)
+    assert not any({"EV", "Ganancia (u)"} & set(t.columns) for t in tablas)
+    assert textos.count("Los picks registrados antes de descontar impuestos llevan su EV y su stake sin descontarlos") == len(tablas)
+    at = _correr(next(b for b in at.button if b.label == "Generar resumen del día").click())
+    assert "los registrados antes de descontar impuestos llevan su stake sin descontarlos" in at.code[0].value
+
+
+def test_los_parlays_dicen_que_van_antes_de_impuestos(completa, rol):  # noqa: F811
+    at, textos = _vista(rol, "parlay")
+    metricas = [m for m in at.metric if m.label == "EV antes de impuestos"]
+    assert len(metricas) == 2 and not any(m.label == "EV" for m in at.metric)                # el Ticket V3 y uno de los anteriores
+    assert all("antes de impuestos" in m.help for m in at.metric if m.label in ("Cuota justa", "Stake"))
+    assert "El EV y el stake de este parlay están calculados antes de impuestos." in textos
+
+
+def test_el_clv_y_la_guia_no_prometen_ganancias_netas(completa, rol):  # noqa: F811
+    at, _ = _vista(rol, "clv")
+    graficas = b"".join(g.proto.SerializeToString() for g in at.get("vega_lite_chart"))        # el nombre de cada línea va en los datos
+    assert b"Ganancia antes de impuestos (u)" in graficas and b"Ganancia acumulada" not in graficas
+    resumen = next(t.value for t in at.dataframe if "n_picks" in t.value.columns)
+    assert "ganancia antes de impuestos (u)" in resumen.columns and "ganancia_u" not in resumen.columns
+    _, guia = _vista(rol, "guia")
+    assert "«antes de impuestos»: Ticket V3 y demás parlays, soñadoras y ganancia de lo ya liquidado" in guia
 
 
 # ------------------------------------------------------------------ todas las vistas, con cada filtro y en cada día

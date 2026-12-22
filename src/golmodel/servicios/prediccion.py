@@ -7,6 +7,8 @@ Política de paper trading (para que ROI y CLV no se inflen):
 * Un pick ya registrado nunca se borra: si pierde valor recibe el evento 'valor_perdido'.
 * Un pick ocupa su parte del tope diario desde que se crea, aunque pierda valor o se liquide. Solo la suelta si se anula o si la
   persona lo descarta antes del partido.
+* EV, Kelly y stake salen de la cuota neta de impuestos (ADR 0016). Un pick registrado antes de descontarlos se sigue revaluando en bruto,
+  contra el umbral con el que nació: pierde valor si baja el precio o la probabilidad, no porque cambió la cuenta.
 * El Ticket V3 aprobado ocupa el mismo tope. Otra decisión lo reemplaza o lo retira mientras no empiece su primer partido; desde ahí está
   en juego y cuenta todo el día. Cada decisión guarda qué tickets estaban en juego al llegar (`en_juego`): vale lo que se sabía entonces,
   y un cambio de hora posterior no quita un ticket de la cuenta ni regresa uno retirado.
@@ -26,7 +28,8 @@ import pandas as pd
 from psycopg.errors import UndefinedTable
 from psycopg.types.json import Jsonb
 
-from golmodel.config import cargar_v3, hash_config
+from golmodel.casas import PerfilImpuestos, hash_reglas, perfil_activo
+from golmodel.config import cargar_v3
 from golmodel.ingesta.competiciones import compiten, copas_sin_seguir
 from golmodel.integracion import beta as modo_beta
 from golmodel.modelos import crs as crs_mod
@@ -39,13 +42,11 @@ from golmodel.modelos.mercados import CONDICIONES, GRUPO_DE, GRUPOS, PUSH, proba
 from golmodel.motor.bankroll import (
     Apuesta,
     asignar_exposicion,
-    kelly,
-    kelly_push,
-    log_crecimiento,
-    log_crecimiento_push,
+    kelly_neto,
+    log_crecimiento_neto,
     stake_u,
 )
-from golmodel.motor.valor import Umbral, clasificar, ev, ev_con_push, p_suficiente, umbral_efectivo, umbral_sin_mercado
+from golmodel.motor.valor import Umbral, clasificar, ev_neto, p_suficiente, umbral_efectivo, umbral_sin_mercado
 from golmodel.servicios.modelo import alpha_para
 from golmodel import repositorio as repo
 
@@ -450,11 +451,25 @@ def p_decision(s: str, sels: dict[str, dict], m, m_mercado, cfg: dict) -> PDecis
     return PDecision(p, 1 - p - push, "derivada", False, umbral_efectivo(cfg, alpha_calibrado=False, referencia_sustituta=consenso))
 
 
-def _ev_y_kelly(f: dict, s: str, cuota: float) -> tuple[float, float]:
-    """(EV, f*) de una selección. ValueError si su cuota o su probabilidad no son válidas."""
-    if s in PUSH:
-        return ev_con_push(f["p_adj"], f["p_adj_pierde"], cuota), kelly_push(f["p_adj"], f["p_adj_pierde"], cuota)
-    return ev(f["p_adj"], cuota), kelly(f["p_adj"], cuota)
+def _p_pierde(f: dict, s: str) -> float | None:
+    return f["p_adj_pierde"] if s in PUSH else None
+
+
+def _ev_y_kelly(f: dict, s: str, cuota: float, perfil: PerfilImpuestos) -> tuple[float, float]:
+    """(EV, f*) de una selección, netos de impuestos, con la cuota que publica la casa. ValueError si su cuota o su probabilidad no son
+    válidas."""
+    p, pierde = f["p_adj"], _p_pierde(f, s)
+    return ev_neto(p, cuota, perfil, p_pierde=pierde), kelly_neto(p, cuota, perfil, p_pierde=pierde)
+
+
+EN_BRUTO = PerfilImpuestos("en_bruto", (("ninguna", 0.0),), "pago_bruto", "verificada")      # la cuenta de los picks anteriores al ADR 0016
+
+
+def _cuenta_del_pick(pk: dict, perfil: PerfilImpuestos) -> PerfilImpuestos:
+    """Con qué cuenta se registró el pick: la neta de `perfil` o la bruta. La tabla no lo dice, pero su EV salió de su propia cuota y su
+    propia p con una de las dos: es la que lo reproduce. Con 7 % sobre el pago, un pick con valor da más de 7 puntos entre una y otra."""
+    pierde = 1.0 - pk["p_adj"] - pk["p_push"] if pk["seleccion"] in PUSH else None
+    return min((perfil, EN_BRUTO), key=lambda x: abs(pk["ev"] - ev_neto(pk["p_adj"], float(pk["cuota_sugerida"]), x, p_pierde=pierde)))
 
 
 def _anotar_no_valida(avisos: list[str], partido_id: int, s: str, error: ValueError) -> None:
@@ -464,9 +479,9 @@ def _anotar_no_valida(avisos: list[str], partido_id: int, s: str, error: ValueEr
         avisos.append(aviso)
 
 
-def simples(ctx: Contexto, cfg: dict, avisos: list[str] | None = None) -> list[dict]:
-    """Selecciones del Módulo 1 con valor (EV >= umbral efectivo y p mínima) y cuota vigente. Una con datos no válidos se deja
-    fuera, con su aviso en `avisos`, sin afectar a las demás."""
+def simples(ctx: Contexto, cfg: dict, avisos: list[str] | None = None, *, perfil: PerfilImpuestos) -> list[dict]:
+    """Selecciones del Módulo 1 con valor (EV neto >= umbral efectivo y p mínima) y cuota vigente. La `cuota` que devuelve es la que
+    publica la casa; lo demás es neto. Una con datos no válidos se deja fuera, con su aviso en `avisos`, sin afectar a las demás."""
     b = cfg["bankroll"]
     vetadas = set(ctx.crs.selecciones_vetadas) if (ctx.crs.veto and cfg["crs"]["veto"]["aplica_simples"]) else set()
     out = []
@@ -478,7 +493,7 @@ def simples(ctx: Contexto, cfg: dict, avisos: list[str] | None = None) -> list[d
         u = umbral_efectivo(cfg, alpha_calibrado=f["alpha_calibrado"] and not derivado,
                             referencia_sustituta=s in ctx.sustitutas)
         try:
-            v, k = _ev_y_kelly(f, s, q["cuota"])
+            v, k = _ev_y_kelly(f, s, q["cuota"], perfil)
         except ValueError as e:
             _anotar_no_valida([] if avisos is None else avisos, ctx.partido["id"], s, e)
             continue
@@ -486,9 +501,7 @@ def simples(ctx: Contexto, cfg: dict, avisos: list[str] | None = None) -> list[d
             continue
         st = stake_u(k, fraccion=b["kelly_fraccion_simple"], max_u=b["stake_max_simple_u"],
                      unidad_pct=b["unidad_pct_banca"])
-        fr = st * b["unidad_pct_banca"]
-        g = (log_crecimiento_push(f["p_adj"], f["p_adj_pierde"], q["cuota"], fr) if s in PUSH
-             else log_crecimiento(f["p_adj"], q["cuota"], fr))
+        g = log_crecimiento_neto(f["p_adj"], q["cuota"], st * b["unidad_pct_banca"], perfil, p_pierde=_p_pierde(f, s))
         out.append({"seleccion": s, "ev": v, "umbral": u.valor, "kelly": k, "stake_u": st, "log_crec": g, **q})
     return out
 
@@ -497,9 +510,10 @@ def simples(ctx: Contexto, cfg: dict, avisos: list[str] | None = None) -> list[d
 
 def _picks_abiertos(conn, dia: date) -> list[dict]:
     return conn.execute("""
-        SELECT p.*, pa.inicio, dia_mx(pa.inicio) AS dia,
+        SELECT p.*, pa.inicio, dia_mx(pa.inicio) AS dia, s.p_push,
                (SELECT tipo FROM pick_eventos e WHERE e.pick_id = p.id ORDER BY creado_en DESC LIMIT 1) AS ultimo
         FROM picks p JOIN partidos pa ON pa.id = p.partido_id
+        JOIN predicciones_seleccion s ON s.prediccion_id = p.prediccion_id AND s.seleccion = p.seleccion
         WHERE p.origen IN ('paper','real') AND dia_mx(pa.inicio) = %s
           AND NOT EXISTS (SELECT 1 FROM pick_liquidaciones l WHERE l.pick_id = p.id)
     """, (dia,)).fetchall()
@@ -633,7 +647,8 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
     hist = repo.historial(conn, hasta=ahora)
     resumen = {"predicciones": 0, "omitidos": [], "picks_nuevos": 0, "valor_perdido": 0,
                "cuota_no_vigente": 0, "parlays_registrados": 0, "crs_alta": 0, "avisos": []}
-    ch = hash_config(cfg)
+    perfil = perfil_activo()
+    ch = hash_reglas(cfg, perfil)
     b = cfg["bankroll"]
     for dia in dias:
         ctxs: list[Contexto] = []
@@ -677,7 +692,7 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
                 continue
             vetado = c.crs.veto and pk["seleccion"] in c.crs.selecciones_vetadas
             try:
-                v = None if f["p_adj"] is None else _ev_y_kelly(f, pk["seleccion"], q["cuota"])[0]
+                v = None if f["p_adj"] is None else _ev_y_kelly(f, pk["seleccion"], q["cuota"], _cuenta_del_pick(pk, perfil))[0]
             except ValueError as e:                      # sin un dato válido no se sabe si perdió valor: el pick queda como estaba
                 _anotar_no_valida(resumen["avisos"], pk["partido_id"], pk["seleccion"], e)
                 continue
@@ -698,7 +713,7 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
         # 3) Candidatos: simples (Módulo 1)
         apuestas, cand = [], {}
         for c in ctxs:
-            for s in simples(c, cfg, resumen["avisos"]):
+            for s in simples(c, cfg, resumen["avisos"], perfil=perfil):
                 pid = c.partido["id"]
                 if pid in con_simple or (pid, s["seleccion"]) in ya:
                     continue

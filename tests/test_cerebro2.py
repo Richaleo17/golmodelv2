@@ -370,6 +370,7 @@ def test_gate_duros_producen_rechazado():
         assert v.estado == "RECHAZADO", gate
         assert any(g.gate == gate and g.severidad == "FALLA" for g in v.gates), gate
         assert v.categoria == "rechazo_sustantivo"
+        assert all("antes de impuestos" in g.razon for g in v.gates if g.gate.startswith("ev_cons") and g.severidad == "FALLA"), gate
 
 
 def test_gates_de_aviso_producen_con_reservas():
@@ -386,6 +387,7 @@ def test_gates_de_aviso_producen_con_reservas():
         v = _eval(salida, m)
         assert v.estado == "CON_RESERVAS", (gate, v.razon_principal)
         assert any(g.gate == gate and g.severidad == "AVISO" for g in v.gates), gate
+        assert all("antes de impuestos" in g.razon for g in v.gates if g.gate.startswith("ev_cons") and g.severidad == "AVISO"), gate
 
 
 def test_frescura_propia_de_cerebro2_abstencion_si_la_info_es_demasiado_antigua_o_del_futuro():

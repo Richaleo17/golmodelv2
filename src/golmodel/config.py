@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -68,12 +69,41 @@ def cargar_v3(ruta: Path | str = RUTA_V3) -> dict[str, Any]:
     return cfg
 
 
+def _sin_claves_repetidas(nodo: yaml.Node | None) -> None:
+    """YAML se queda con la última de dos claves iguales sin avisar. Aquí es un error, con su línea."""
+    if isinstance(nodo, yaml.MappingNode):
+        vistas = set()
+        for clave, valor in nodo.value:
+            if isinstance(clave, yaml.ScalarNode):
+                if (clave.tag, clave.value) in vistas:
+                    raise ValueError(f"casas.yaml: la clave '{clave.value}' está repetida (línea {clave.start_mark.line + 1})")
+                vistas.add((clave.tag, clave.value))
+            _sin_claves_repetidas(valor)
+    elif isinstance(nodo, yaml.SequenceNode):
+        for x in nodo.value:
+            _sin_claves_repetidas(x)
+
+
 def cargar_casas(ruta: Path | str = RUTA_CASAS) -> dict[str, Any]:
     """Carga config/casas.yaml. Va aparte de `cargar`: no entra a la huella del modelo. Cada perfil lo valida casas.py."""
-    cfg = yaml.safe_load(Path(ruta).read_text(encoding="utf-8"))
+    try:
+        texto = Path(ruta).read_text(encoding="utf-8")
+        cfg = yaml.safe_load(texto)
+        _sin_claves_repetidas(yaml.compose(texto, Loader=yaml.SafeLoader))
+    except UnicodeDecodeError as e:
+        raise ValueError(f"casas.yaml no está guardado en UTF-8: {e}") from e
+    except yaml.YAMLError as e:
+        raise ValueError(f"casas.yaml no es un YAML válido: {e}") from e
     if not isinstance(cfg, dict) or not cfg.get("impuestos_por_defecto") or not isinstance(cfg.get("impuestos"), dict):
         raise ValueError("casas.yaml incompleto: debe traer impuestos_por_defecto e impuestos")
+    if not isinstance(cfg["impuestos_por_defecto"], str):
+        raise ValueError(f"casas.yaml: impuestos_por_defecto={cfg['impuestos_por_defecto']!r} debe ser el nombre de un perfil, en texto")
     return cfg
+
+
+def impuestos_elegidos() -> str:
+    """El perfil de impuestos que pide este despliegue; vacío, el del repo. Lo valida casas.py."""
+    return os.environ.get("GOLMODEL_IMPUESTOS", "")
 
 
 def hash_config(cfg: dict[str, Any]) -> str:

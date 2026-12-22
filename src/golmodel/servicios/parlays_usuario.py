@@ -19,8 +19,9 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from golmodel.casas import PerfilImpuestos, perfil_activo
 from golmodel.momios import cuota_min_mostrada
-from golmodel.motor.valor import cuota_minima, umbral_sin_mercado
+from golmodel.motor.valor import cuota_bruta, cuota_minima, umbral_sin_mercado
 
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
@@ -46,7 +47,7 @@ def _sel(clave: str, pick: str, lado: str | None) -> str | None:
             "mas25": "OU:2.5:over" if si else "OU:2.5:under", "menos35": "OU:3.5:under" if si else "OU:3.5:over"}.get(clave)
 
 
-def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict) -> list[dict]:
+def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict, *, perfil: PerfilImpuestos) -> list[dict]:
     """TODAS las jugadas razonables de cada partido (Gana, doble oportunidad, PA(1), goles, ambos, el otro anota, córners…). Cada una
     lleva el umbral que le puso el panel; si no trae, el más alto."""
     cp = cfg.get("parlays_usuario") or {}
@@ -83,7 +84,7 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict) -> lis
             out.append({"partido_id": p["partido_id"], "dia": str(dia), "dia_texto": f"{DIAS_SEMANA[dia.weekday()]} {dia.day:02d}/{dia.month:02d}",
                         "hora": p["hora"], "inicio": inicio.isoformat(), "liga": p.get("liga_nombre") or p["liga"],
                         "partido": f"{p['local']} vs {p['visitante']}", "tipo": tipo, "jugada": jugada, "detalle": detalle,
-                        "p": prob, "cuota_justa": 1 / prob, **cuota_min_mostrada(cuota_minima(prob, u)),
+                        "p": prob, "cuota_justa": 1 / prob, **cuota_min_mostrada(cuota_minima(prob, u, perfil=perfil)),
                         "confianza": p.get("confianza"), "fuente": p.get("fuente"), "sel": sel, **_escudos(p)})
     return out
 
@@ -122,9 +123,9 @@ def elegir_por_partido(cands: list[dict], cfg: dict) -> list[dict]:
     return out
 
 
-def piernas_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict) -> list[dict]:
+def piernas_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict, *, perfil: PerfilImpuestos) -> list[dict]:
     """Una pierna por partido de un panel de fútbol (sin la auditoría de Cerebro 2, que necesita la base)."""
-    return elegir_por_partido(candidatos_de_panel(pan, dia, ahora, cfg), cfg)
+    return elegir_por_partido(candidatos_de_panel(pan, dia, ahora, cfg, perfil=perfil), cfg)
 
 
 def auditar(conn, cfg: dict, cands: list[dict], ahora: datetime) -> dict:
@@ -251,10 +252,11 @@ def una_por_partido(piernas: list[dict]) -> list[dict]:
 def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
     from golmodel.servicios import sugerencias
     cp = cfg.get("parlays_usuario") or {}
+    perfil = perfil_activo()
     dias = [dia + timedelta(days=k) for k in range(int(cp.get("dias", 3)))]
     cands: list[dict] = []
     for d in dias:
-        cands += candidatos_de_panel(sugerencias.panel(conn, cfg, d, ahora), d, ahora, cfg)
+        cands += candidatos_de_panel(sugerencias.panel(conn, cfg, d, ahora), d, ahora, cfg, perfil=perfil)
     from zoneinfo import ZoneInfo
     zona = ZoneInfo(cfg["zona_horaria"])
     hasta = datetime(dias[-1].year, dias[-1].month, dias[-1].day, tzinfo=zona) + timedelta(days=1)
@@ -274,7 +276,8 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
         try:
             extra = fn(conn, cfg, ahora, hasta, float(cp.get("p_min", 0.55)))
             conn.execute(f"RELEASE SAVEPOINT parlays_{clave}")
-            cands += [{**x, **cuota_min_mostrada(x["cuota_min"])} for x in extra]      # cada deporte trae la suya; aquí solo se redondea
+            # Cada deporte trae lo mínimo que hay que cobrar por unidad; aquí se pasa a la cuota que tiene que publicar la casa
+            cands += [{**x, **cuota_min_mostrada(cuota_bruta(x["cuota_min"], perfil))} for x in extra]
             extras[clave] = len(extra)
         except Exception as e:                                   # noqa: BLE001
             conn.execute(f"ROLLBACK TO SAVEPOINT parlays_{clave}")
@@ -311,7 +314,9 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
             "nota": "Fútbol: de cada partido, la jugada más segura del menú (gana, doble oportunidad, PA(1) = anota el primer gol, goles, "
                     "ambos anotan, el otro anota) que pague al menos 1.08, auditada por Cerebro 2 con el consenso de varias casas. NFL, NBA y "
                     "tenis: moneyline o líneas alternativas (una sola fuente de líneas, sin auditoría multicasa). Probabilidad del parlay = "
-                    "producto de sus piernas (partidos distintos). Ninguna combinada es segura."}
+                    "producto de sus piernas (partidos distintos). «Mete si paga» es la cuota que debe publicar tu casa si apuestas esa jugada "
+                    "sola, con los impuestos ya descontados; en un parlay se cobran una sola vez, sobre lo que paga el boleto completo. "
+                    "Ninguna combinada es segura."}
 
 
 CAMPOS_PIERNA = ("partido_id", "liga", "partido", "inicio", "tipo", "jugada", "p")

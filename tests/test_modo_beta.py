@@ -276,7 +276,7 @@ def test_la_ui_solo_muestra_stake_en_un_ticket_aprobado_y_la_exposicion_es_la_de
     assert [m.value for m in at.metric if m.label == "Stake"] == [muestra] and texto in _textos(at)
     at = _ir_a_panel(AppTest.from_file(APP, default_timeout=60))
     tarjeta = next(m.value for m in at.markdown if m.value.startswith('<div class="parlay"><h4>🎫 Ticket V3'))
-    assert texto in tarjeta.replace("Suma", "suma") and ("Stake propuesto" in tarjeta) is (estado == "APROBADO")
+    assert texto in tarjeta.replace("Suma", "suma") and ("Stake propuesto, antes de impuestos:" in tarjeta) is (estado == "APROBADO")
     nav = next(r for r in at.radio if r.key == "nav")
     at = nav.set_value(nav.options[2]).run(timeout=60)                          # «Análisis»
     assert next(m.value for m in at.metric if m.label == "Exposición") == f"{usado:.1f} u"

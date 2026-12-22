@@ -13,6 +13,7 @@ from golmodel.config import cargar
 from golmodel.motor_nfl import datos as nd
 from golmodel.motor_nfl import mercados as mk
 from golmodel.motor_nfl import modelo as md
+from tests.impuestos import MX, SIN
 
 CFG = cargar()
 EQ = list(nd.NOMBRES)
@@ -78,8 +79,10 @@ def test_mercados_normal_discretizada_con_push():
     assert mk.spread(3.0, 13.5, -3.5)["push"] == 0.0                   # línea .5: sin push
     t = mk.totales(44.0, 10.0, 44.5)
     assert t["push"] == 0 and abs(t["over"] + t["under"] - 1) < 1e-9 and t["over"] < 0.5
-    assert mk.ev(0.55, 0.0, 2.0) == pytest.approx(0.10)
-    assert mk.ev(0.5, 0.1, 2.0) == pytest.approx(0.5 - 0.4)            # el push devuelve la apuesta
+    assert mk.ev(0.55, 0.0, 2.0, SIN) == pytest.approx(0.10)
+    assert mk.ev(0.5, 0.1, 2.0, SIN) == pytest.approx(0.5 - 0.4)       # el push devuelve la apuesta
+    assert mk.ev(0.55, 0.0, 2.0, MX) == pytest.approx(0.023)           # a 2.00 se cobra 1.86: 0.55 · 1.86 − 1
+    assert mk.ev(0.5, 0.1, 2.0, MX) == pytest.approx(0.5 * 0.86 - 0.4)  # y lo devuelto no paga impuestos
 
 
 def test_calibracion_del_spread_en_sintetico():
@@ -186,6 +189,9 @@ def test_servicio_nfl_carga_y_predice_con_cuotas(bd):
     assert abs(mercados[("Moneyline", "local")]["p_modelo"] + mercados[("Moneyline", "visitante")]["p_modelo"] - 1) < 1e-9
     assert mercados[("Spread", "local")]["linea"] == -2.5 and "ev" in mercados[("Spread", "local")]
     assert mercados[("Total", "over")]["linea"] == 48.5
+    con_cuota = [m for x in sem["juegos"] for m in x["mercados"] if m.get("p_mercado") is not None]
+    assert con_cuota and all(m["ev"] == pytest.approx(m["p_final"] * (m["cuota"] * 0.93 - 1) - (1 - m["p_final"] - m["p_push"])) for m in con_cuota)
+    assert all(m["ev"] > 0 for m in con_cuota if m["valor"])          # el valor es neto de impuestos
     assert abs(sum(mercados[("Moneyline", s)]["p_mercado"] for s in ("local", "visitante")) - 1) < 1e-9   # sin margen
     sf = {x["juego_id"]: x for x in sem["juegos"]}.get("2026_12_LA_SF")
     assert sf is None or sf["modelo"]["mu_margen"] == pytest.approx(sf["modelo"]["margen_elo"])

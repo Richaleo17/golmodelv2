@@ -1,6 +1,7 @@
 # golmodelv2 · datos de las casas y de los impuestos de cada despliegue. Lo lee config.py::cargar_casas.
 # No entra a la huella del modelo: no cambia ninguna probabilidad.
-# Estado: las cifras de la app siguen en bruto. Este perfil se aplica cuando el dueño firme el ADR 0016.
+# Con este perfil se calculan el valor, el stake de los picks y la cuota mínima (ADR 0016). Las cuotas se guardan y se muestran como las
+# publica la casa.
 
 impuestos_por_defecto: mx_cdmx      # el que vale si el despliegue no elige otro con la variable GOLMODEL_IMPUESTOS
 

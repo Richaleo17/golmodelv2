@@ -52,10 +52,12 @@ const PANEL = {
       bloques: [BLOQUE("10:30", "Arsenal", "Chelsea", "Más de 1.5 goles", 0.8, 1.35), BLOQUE("12:00", "Lyon", "Niza", "Más de 1.5 goles", 0.78, 1.4)] } },
 };
 const ESTADO = { llaves: { API_FOOTBALL_KEY: true, ODDS_API_KEY: true, FOOTBALL_DATA_ORG_KEY: false, ANTHROPIC_API_KEY: true }, ahora_local: "10/11/2026 07:30", alertas: ["Cuotas vencidas: los picks se marcan 'Cuota no vigente'."], frescura: { Cuotas: { minutos: 2178, local: "08/11 10:43", utc: "x" }, Resultados: { minutos: 30, local: "10/11 07:00", utc: "x" } },
-  consumo_api: { odds_api: { periodo: "mes", limite: 500, usado: 120, restante_reportado: null } }, alias_pendientes: 3, conflictos_abiertos: 0, modelo: { version_id: 7, tipo: "semanal", creado: "09/11 10:00", calibrado: true },
+  consumo_api: { odds_api: { periodo: "mes", limite: 500, usado: 120, restante_reportado: null } }, alias_pendientes: 3, conflictos_abiertos: 0,
+  impuestos: { perfil: "mx_cdmx", tasa: 0.07, base: "pago_bruto", base_estado: "sin_resolver" }, modelo: { version_id: 7, tipo: "semanal", creado: "09/11 10:00", calibrado: true },
   cobertura_ligas: [{ codigo: "EPL", finalizados: 2000, proximos: 0, pendientes: 1, problema: "Hay partidos sin guardar porque 1 nombres esperan revisión." }], ultima_ejecucion: { tipo: "recalcular", estado: "ok", etapas: [{ etapa: "recalculo_modulos", estado: "ok", error: null }] } };
+const MINIMAS = { 0.8: MINIMA(1.3978, 1.4, -251), 0.75: MINIMA(1.5484, 1.55, -182), 0.7: MINIMA(1.5975, 1.6, -167) };    // por la p de la pierna
 const PIERNA = (id, dia, hora, partido, jugada, p) => ({ partido_id: id, dia: "2026-11-14", dia_texto: dia, hora, inicio: "2026-11-14T" + hora, liga: "Premier League",
-  partido, tipo: String(jugada).startsWith("PA(1)") ? "primer_gol" : "ganador", jugada, detalle: "gana el partido (sin empate)", p, cuota_justa: 1 / p, ...MINIMA(1.06, 1.06, -1666) / p, confianza: 8,
+  partido, tipo: String(jugada).startsWith("PA(1)") ? "primer_gol" : "ganador", jugada, detalle: "gana el partido (sin empate)", p, cuota_justa: 1 / p, ...MINIMAS[p], confianza: 8,
   c2: String(jugada).startsWith("PA(1)") ? { estado: "con_reservas", p: p - 0.05, casas: 6, nota: "la app ve 5 pts más que el mercado" } : { estado: "confirmada", p, casas: 7, nota: "confirmada" },
   alternativas: [{ jugada: "Doble oportunidad: <b>X</b> o empate", p: 0.9 }] });
 const PU = { dias: ["2026-11-14", "2026-11-15", "2026-11-16"], piernas_disponibles: 9, nota: "Cada pierna es «Gana» o «PA(1)».",
@@ -403,6 +405,8 @@ async function simular(page) {
     ok(/Si no la encuentras: Doble oportunidad: <b>X<\/b> o empate 90%/.test(meter), "Qué meter: alternativas del mismo partido (escapadas)");
     ok(!(await page.$("#vista b b")), "Qué meter: el HTML de los nombres se escapa");
     ok(/Entrada/.test(meter) && /Momio/.test(meter) && /2\.38x/.test(meter) && /Ganancia/.test(meter), "Qué meter: boleto estilo Draftea (entrada, momio, ganancia)");
+    const minimas = (await page.$$eval("#vista .dtk-p", (ps) => ps.map((x) => x.textContent.match(/mete si paga ≥ (.*?\))/)))).map((x) => x && x[1]);
+    ok(minimas.join(" · ") === "1.40 (−251) · 1.55 (−182) · 1.60 (−167)", "Qué meter: cada pierna trae su cuota mínima");
     await page.fill("#vista .dtk-monto", "100");
     const gan = await page.textContent("#vista .dtk-gan");
     ok(/\$238\.00/.test(gan), "Qué meter: la ganancia se recalcula con el monto (100 × 2.38)");
@@ -463,6 +467,7 @@ async function simular(page) {
   const datos = await page.textContent("#vista");
   ok(/Actualizar datos/.test(datos) && /Cobertura por liga/.test(datos) && /Frescura/.test(datos) && /Llaves del servidor/.test(datos), "Datos: botones de actualizar, frescura, cobertura y llaves");
   ok((await page.$$("button[data-tipo]")).length === 4, "Datos: los 4 botones de actualización (administrador)");
+  if (MODO === "mock") ok(/Perfil mx_cdmx: 7% sobre todo lo que paga la casa/.test(datos), "Datos: dice con qué impuestos se calcula el valor");
   if (MODO === "mock") ok(/Costo: odds_api 2/.test(await page.textContent("#costo-actualizar_todo")), "Datos: muestra el costo estimado de cada actualización");
   if (MODO === "mock") {
     await page.click("#comp-rev");

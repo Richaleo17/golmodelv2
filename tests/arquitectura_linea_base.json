@@ -131,8 +131,7 @@
       "motor_nfl/servicio.py",
       "motor_tenis/servicio.py",
       "servicios/boleto.py",
-      "servicios/liquidacion.py",
-      "servicios/sugerencias.py"
+      "servicios/liquidacion.py"
     ],
     "R30": [
       "api/main.py",

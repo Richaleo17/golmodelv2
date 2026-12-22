@@ -10,6 +10,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
+from golmodel.casas import PerfilImpuestos
 from golmodel.modelos import corners as mc
 from golmodel.modelos import props as mp
 from golmodel.modelos.incertidumbre import FactorSamplerJerarquico
@@ -86,14 +87,15 @@ def _linea_mosaico(pmf_total, lineas: list[float], objetivo: float, p_min: float
 
 
 def mosaicos_extra(conn, cfg: dict, liga: str, liga_id: int, local_id: int, visitante_id: int, arbitro: str | None,
-                   ahora: datetime) -> list[dict]:
+                   ahora: datetime, *, perfil: PerfilImpuestos) -> list[dict]:
     """Mosaicos de córners y tarjetas para el Diario (y por lo tanto Ranking y Boletos de 7). Vacío si no hay modelo. Salen solo del
     modelo, así que su cuota mínima lleva todos los recargos."""
     u = umbral_sin_mercado(cfg).valor
     out = []
 
     def mos(clave, titulo, pick, p):
-        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "umbral": u, **cuota_min_mostrada(cuota_minima(p, u)),
+        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "umbral": u,
+                **cuota_min_mostrada(cuota_minima(p, u, perfil=perfil)),
                 "cuota_min_estimada": True, "aprox": False,
                 "nivel": "ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA"}
     if liga in cfg["corners"]["ligas"]:

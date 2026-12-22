@@ -197,7 +197,7 @@ docker compose run --rm api python scripts/cargar_historico.py --temporadas 5 --
 
 ## 12. Diario y Qué meter
 - **📅 Diario:** una tarjeta por partido: quién gana (con empate), primer gol (aproximado), «el otro anota», forma reciente (G/E/P), goles esperados y confianza. Las probabilidades mezclan el modelo con el mercado.
-- **🎯 Qué meter:** las jugadas del día con su probabilidad, cuota justa y **cuota mínima** (la más baja a la que vale la pena). Si capturaste las cuotas de tu casa, dice ✅ vale o ❌ no vale. También: partidos que **rompen parlays** (con una alternativa más segura) y tres parlays por perfil (seguro, equilibrado, ambicioso).
+- **🎯 Qué meter:** las jugadas del día con su probabilidad, cuota justa y **cuota mínima** (la más baja que debe publicar tu casa para que valga la pena, con los impuestos ya descontados). Si capturaste las cuotas de tu casa, dice ✅ vale o ❌ no vale. También: partidos que **rompen parlays** (con una alternativa más segura) y tres parlays por perfil (seguro, equilibrado, ambicioso).
 - **Honestidad del panel:** ninguna jugada es segura (82% falla 1 de cada 5). Un parlay que paga 20x acierta ~4 de cada 100; ganar uno así es varianza, no un sistema. «Confianza» mide el respaldo de los datos, no la probabilidad de acertar.
 - **Límite actual:** solo conoce las ligas locales. Champions, Europa League y copas todavía no están: un equipo no rinde igual en liga que en Champions, y eso exige parámetros propios por competición (siguiente paso).
 
@@ -253,7 +253,7 @@ Todo esto son **módulos paralelos**: Dixon-Coles (1X2 y goles), los tickets V3 
 
 **SGP correlacionado** (`motor/dependencia_mercados.py`). Simula el partido completo: marcador de Dixon-Coles, córners ligados a los goles por una cópula con la correlación **medida** en el histórico, goles del jugador por reparto de los de su equipo y tiros al arco ligados a los goles de su equipo. API: `POST /sgp/probabilidad` con `{partido_id, selecciones: ["1X2:1","OU:2.5:over","JUG:123:tiros_arco:2"]}` → conjunta, la ingenua por independencia y el lift.
 
-**Soñadoras analíticas** (pestaña Soñadoras, abajo). Eliges un rango (p. ej. 20x–50x) y se arma el ticket **más probable** dentro de él con goles, córners y jugadores, y su probabilidad real. Etiqueta **De Valor (+EV)** solo si todas las piernas tienen cuota real de casa y el EV con la probabilidad conservadora es positivo; si no, **Ticket de Entretenimiento**. La cuota combinada es teórica: en un SGP la casa paga menos (descuenta la correlación).
+**Soñadoras analíticas** (pestaña Soñadoras, abajo). Eliges un rango (p. ej. 20x–50x) y se arma el ticket **más probable** dentro de él con goles, córners y jugadores, y su probabilidad real. Etiqueta **De Valor (+EV)** solo si todas las piernas tienen cuota real de casa y el EV con la probabilidad conservadora, antes de impuestos, es positivo; si no, **Ticket de Entretenimiento**. La cuota combinada es teórica: en un SGP la casa paga menos (descuenta la correlación).
 
 **NFL** (`motor_nfl/`, pestaña 🏈). Margen ~ Normal con μ = mezcla de Elo (estilo FiveThirtyEight) y EPA por jugada (nflverse); total ~ Normal; σ estimadas con los residuos. Moneyline, spread y totales con push en líneas enteras; cuota de **una** casa (Pinnacle si está). DVOA es de pago y no se usa. «Actualizar NFL» (solo administrador) baja calendario y EPA de nflverse (gratis) y cuotas de The Odds API (≈ 3 créditos, del mismo presupuesto que el fútbol). Límite: los números clave 3 y 7 no se modelan aparte.
 

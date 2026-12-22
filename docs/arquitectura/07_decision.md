@@ -39,7 +39,9 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
 - La casa de cada despliegue sale de `GOLMODEL_CASA` (objetivo). Mientras no exista, se admite la fila `manual`.
   `mercado.casa_manual_nombre` es solo el nombre que se ve en pantalla.
 
-## El dinero (R29) **(objetivo)**
+## El dinero (R29)
+**Se cumple hoy: en parte.** El fútbol ya lo cumple en picks, panel, detalle y piernas de parlay; lo que falta está en la tabla
+de excepciones de abajo.
 - **Una sola fórmula por cifra.** EV, cuota mínima, stake y ganancia salen solo de `motor/valor.py` y
   `motor/bankroll.py`. Ni servicios ni pantallas los recalculan.
 - **Siempre con cuota neta**, la que queda después de impuestos. El perfil por defecto es `mx_cdmx`: 7% (1% ISR + 6%
@@ -51,10 +53,14 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
   hacia arriba. Ejemplo: gana 0.50, pierde 0.30, se devuelve 0.20 y el umbral es 4%: neta 1.68, bruta 1.81.
 - **Lo que ya se cumple en el fútbol:** la cuota mínima del panel, el detalle, los mosaicos y los parlays sale de una sola
   función, `motor/valor.py::cuota_minima`, con el umbral de cada selección. El servidor la redondea hacia arriba, en decimal
-  y en americano (`momios.py::momio_minimo`), y las pantallas solo la pintan. Las cuentas netas ya están en
-  `motor/`, pero ninguna cifra las usa todavía: descontar el impuesto sigue como (objetivo).
-- El perfil de impuestos y la casa **no** entran a la huella del modelo; **sí** entran a la huella de las reglas de
-  decisión, para no mezclar regímenes al medir.
+  y en americano (`momios.py::momio_minimo`), y las pantallas solo la pintan. EV, umbral, «con valor», Kelly y stake salen de
+  la cuota neta. La cuota que se guarda y se muestra es la que publica la casa.
+- **Siguen en bruto a propósito:** quitar el margen, el consenso, el CLV, la comprobación aritmética al leer un boleto y la
+  señal de EV sospechoso, que duda del dato y no mide dinero.
+- **Un pick no cambia de cuenta.** Los registrados antes de descontar impuestos se revalúan con la cuenta con la que
+  nacieron y contra su umbral (`servicios/prediccion.py::_cuenta_del_pick`); su EV y su stake guardados no se tocan.
+- El perfil de impuestos **no** entra a la huella del modelo; **sí** a la de las reglas de decisión que lleva cada pick
+  (`casas.py::hash_reglas`), para no mezclar regímenes al medir. La casa hará lo mismo (objetivo).
 
 ## Excepciones conocidas de R29, R30 y R32
 Igual que las demás listas, solo se encogen ([README](README.md), «Cómo se cambia la arquitectura»). La prueba de
@@ -63,8 +69,7 @@ cuota va en neto y los valores fijos del YAML; el modo sombra lo comprueban las 
 
 | Regla | Dónde se incumple hoy |
 |---|---|
-| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/sugerencias.py`, `servicios/boleto.py`, `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/mercados.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py`, `web/app.js` |
-| R29 · usa las funciones de `motor/`, pero con cuota bruta | `servicios/prediccion.py`, `servicios/vistas.py`, `servicios/parlays_usuario.py` |
+| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/boleto.py`, `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py`, `web/app.js` |
 | R30 | `servicios/prediccion.py`, `servicios/sugerencias.py`, `servicios/captura.py`, `servicios/vistas.py`, `servicios/liquidacion.py`, `integracion/candidatas.py`, `integracion/mercados_extendidos.py`, `api/main.py` |
 | R32 · los elige el código en cada calibración | α de clubes (`servicios/modelo.py::calibrar_alpha`), ξ y `w_xg` (`servicios/modelo.py::calibrar`), Elo (`modelos/elo_clubes.py`) |
 | R32 · valores fijos de `config/config.yaml`, puestos antes de esta norma | α de selecciones nacionales (`selecciones_modelo.alpha`) y los demás coeficientes de `selecciones_modelo`; `modelo.xg_tiros`; la regularización (`modelo.l2_lambda_inicial`, `modelo.l2_ascendidos` y las claves `l2` de cada modelo); `mercado.metodo_devig`; `corners`, `tarjetas` y `props`; `factores_partido`, `nfl` y `tenis` |

@@ -713,13 +713,33 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 
 * **Motivo:** la tarjeta del Diario, la jugada, la pierna de parlay y el detalle deben pedir la misma cuota a la misma selección, y el número
   mostrado nunca debe pagar menos que el que hace falta.
-* **Umbral de tarjetas y piernas:** el de la selección que las respalda (`servicios/prediccion.py::p_decision`), no el 4 % base. Lo que sale
-  solo de un modelo (primer gol, córners, tarjetas y todo partido sin cuotas) lleva los dos recargos: 8 %. Ninguna mínima baja con este cambio.
+* **Umbral de tarjetas y piernas de fútbol:** el de la selección que las respalda (`servicios/prediccion.py::p_decision`), no el 4 % base. Lo
+  que sale solo de un modelo (primer gol, córners, tarjetas y todo partido sin cuotas) lleva los dos recargos: 8 %. Ninguna mínima baja con
+  este cambio. NFL, NBA y tenis conservan el 4 % base.
 * **Devolución:** la mínima es `1 + (umbral + p_pierde) / p_gana`. Sin devolución posible es `(1 + umbral) / p`, como antes.
 * **Redondeo:** hacia arriba, en decimal y en americano (`momios.py::momio_minimo`): 1.5032 se muestra 1.51 y −198. Lo hace el servidor
   (`cuota_min_mostrar` y `momio_min`); las pantallas solo lo pintan.
 * **Detalle (`/dia`):** la cuota justa de una selección sin precio propio sale de la misma probabilidad que el panel; `p_origen` dice cuál es.
 * **Impuestos (ADR 0016):** `config/casas.yaml` guarda el perfil `mx_cdmx` y `motor/valor.py` y `motor/bankroll.py` ya tienen las
-  cuentas netas, pero nadie las usa. EV, umbral, stake y cuota mínima siguen en bruto hasta el cambio que las aplique. El dueño firmó el ADR el
-  2026-12-22.
+  cuentas netas; las aplica el cambio del 2026-12-22, el día en que el dueño firmó el ADR.
+* **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 · El valor, el stake y la cuota mínima ya descuentan los impuestos
+
+* **Motivo:** se decide con lo que de verdad se cobra (ADR 0016). Con `mx_cdmx` la casa retiene 7 % de todo lo que paga: una cuota de 1.50
+  deja 1.395.
+* **Qué es neto:** EV, umbral, «con valor», Kelly, stake y cuota mínima en picks, «Qué meter», Diario, detalle, mosaicos y piernas de parlay.
+  También el EV de la tabla de la NFL y la cuota mínima de las piernas de NFL, NBA y tenis. Los umbrales no cambian.
+* **Qué se ve:** las cuotas siguen siendo las que publica la casa. La cuota mínima es la que hay que buscar ahí: sube 7.5 % (1 / 0.93).
+* **Una sola vez:** la cuota mínima de una pierna vale para apostarla sola. En un parlay el impuesto va sobre el pago del boleto completo.
+* **Una devolución** regresa lo apostado sin retención. Una cuota que después de impuestos queda en 1 o menos no tiene valor ni stake.
+* **Picks abiertos al cambiar:** la tabla no dice con qué cuenta nació un pick, pero su EV guardado solo sale de una. Los registrados en bruto
+  se siguen revaluando en bruto, contra el umbral con el que nacieron, hasta su partido. Pasarlos a neto los cerraría casi todos sin que
+  hubiera cambiado ni el precio ni la probabilidad. Su stake no cambia.
+* **Medir por separado:** la huella que guarda cada pick (`config_hash`) incluye la base y la tasa del perfil; la del modelo no.
+* **Siguen antes de impuestos, y la pantalla y la API lo dicen:** el EV y el stake del Ticket V3. Sus umbrales están prerregistrados y no se
+  pueden mover sin su propio cambio. También siguen en bruto las soñadoras, los boletos leídos, la ganancia de los parlays, la liquidación y el
+  backtest.
+* **`config/casas.yaml` estricto:** una clave repetida o un perfil con nombre que no es texto detienen la carga y dicen cuál es.
+* **EV sospechoso:** mide cuánto se aleja la cuota de la probabilidad, para dudar del dato. Se compara sin impuestos, como antes.
 * **Datos ya guardados:** no se tocan.

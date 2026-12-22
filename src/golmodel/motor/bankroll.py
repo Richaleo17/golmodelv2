@@ -65,6 +65,12 @@ def log_crecimiento_push(p_gana: float, p_pierde: float, cuota: float, f: float)
     return p_gana * math.log1p(f * (cuota - 1.0)) + p_pierde * math.log1p(-f)
 
 
+def log_crecimiento_neto(p_gana: float, cuota: float, f: float, perfil: PerfilImpuestos, *, p_pierde: float | None = None) -> float:
+    """El crecimiento con lo que de verdad se cobra. Recibe la cuota BRUTA de la casa, como `kelly_neto`."""
+    neta = cuota_neta(cuota, perfil)
+    return log_crecimiento(p_gana, neta, f) if p_pierde is None else log_crecimiento_push(p_gana, p_pierde, neta, f)
+
+
 def stake_u(f_estrella: float, *, fraccion: float, max_u: float, unidad_pct: float) -> float:
     """Stake en unidades (1u = unidad_pct de la banca). 0 si f* <= 0; ValueError si f* no es un número finito."""
     if not math.isfinite(f_estrella):

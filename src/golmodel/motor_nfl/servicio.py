@@ -6,6 +6,7 @@ import logging
 from collections import defaultdict
 from datetime import datetime, timedelta
 
+from golmodel.casas import perfil_activo
 from golmodel.modelos.devig import quitar_margen
 from golmodel.motor_nfl import derivados as dv
 from golmodel.motor_nfl import evaluacion as ev
@@ -154,8 +155,10 @@ def semanas_pendientes(conn, temporada: int, ahora: datetime) -> list[dict]:
 
 def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> dict:
     """Juegos por jugar de UNA semana (la más próxima si no se pide otra) con sus mercados. `semanas` lista las que quedan
-    (filtro de la app): antes se mostraban los próximos N días y se mezclaban dos semanas (el jueves de la siguiente)."""
+    (filtro de la app): antes se mostraban los próximos N días y se mezclaban dos semanas (el jueves de la siguiente). El EV es neto
+    de impuestos."""
     n = cfg["nfl"]
+    perfil = perfil_activo()
     actual = temporada_actual(ahora)
     semanas = semanas_pendientes(conn, actual, ahora)
     if semana_sel is None or all(s["semana"] != semana_sel for s in semanas):
@@ -185,7 +188,7 @@ def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> d
                     "cuota_justa": 1.0 / ml[lado] if ml[lado] > 0 else None}
             if h2h:
                 fila.update(casa=h2h["casa"], cuota=h2h[lado]["cuota"], p_mercado=h2h["p_mercado"][lado],
-                            ev=mk.ev(ml[lado], 0.0, h2h[lado]["cuota"]))
+                            ev=mk.ev(ml[lado], 0.0, h2h[lado]["cuota"], perfil))
             salida["mercados"].append(fila)
         sp = _mercado(cuotas, "spreads", casas)
         linea_sp = sp["local"]["linea"] if sp else (-float(j["spread_cierre"]) if j["spread_cierre"] is not None else None)
@@ -197,7 +200,7 @@ def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> d
                         "cuota_justa": (1 - ps["push"]) / ps[lado] if ps[lado] > 0 else None}
                 if sp and sp["local"]["linea"] == linea_sp:
                     fila.update(casa=sp["casa"], cuota=sp[lado]["cuota"], p_mercado=sp["p_mercado"][lado],
-                                ev=mk.ev(ps[lado], ps["push"], sp[lado]["cuota"]))
+                                ev=mk.ev(ps[lado], ps["push"], sp[lado]["cuota"], perfil))
                 salida["mercados"].append(fila)
         tt = _mercado(cuotas, "totals", casas)
         linea_t = tt["over"]["linea"] if tt else (float(j["total_cierre"]) if j["total_cierre"] is not None else None)
@@ -208,14 +211,14 @@ def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> d
                         "cuota_justa": (1 - pt["push"]) / pt[lado] if pt[lado] > 0 else None}
                 if tt:
                     fila.update(casa=tt["casa"], cuota=tt[lado]["cuota"], p_mercado=tt["p_mercado"][lado],
-                                ev=mk.ev(pt[lado], pt["push"], tt[lado]["cuota"]))
+                                ev=mk.ev(pt[lado], pt["push"], tt[lado]["cuota"], perfil))
                 salida["mercados"].append(fila)
         for f in salida["mercados"]:
             # p_final: mezcla con el mercado (walk-forward 2020-25: el Elo solo tiene Brier 0.2223 vs 0.2096 de Las Vegas; la
             # mezcla evita que cualquier diferencia del modelo se marque como «valor»).
             if f.get("p_mercado") is not None:
                 f["p_final"] = alfa * f["p_modelo"] + (1 - alfa) * f["p_mercado"]
-                f["ev"] = mk.ev(f["p_final"], f["p_push"], f["cuota"])
+                f["ev"] = mk.ev(f["p_final"], f["p_push"], f["cuota"], perfil)
             else:
                 f["p_final"] = f["p_modelo"]
             f["valor"] = bool(f.get("p_mercado") is not None and f["p_final"] - f["p_mercado"] >= umbral and f.get("ev", -1) > 0)

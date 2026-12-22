@@ -5,6 +5,7 @@ import pytest
 
 from golmodel.config import cargar
 from golmodel.servicios import parlays_usuario as pu
+from tests.impuestos import MX, SIN, despliegue_sin_impuestos
 
 CFG = cargar()
 AHORA = datetime(2026, 11, 14, 12, 0, tzinfo=timezone.utc)      # 06:00 en CDMX
@@ -21,7 +22,7 @@ def test_elige_la_mas_probable_y_filtra():
     pan = {"partidos": [_p(1, 0.70, 0.74), _p(2, 0.80, 0.60), _p(3, 0.50, 0.52), _p(4, 0.9, 0.8, conf=2.0),
                         _p(5, 0.9, 0.8, hora="05:00"), _p(6, 0.9, 0.8, estado="finalizado"), _p(7, 0.9, 0.8)],
            "rompe": [{"partido_id": 7}]}
-    pi = pu.piernas_de_panel(pan, DIA, AHORA, CFG)
+    pi = pu.piernas_de_panel(pan, DIA, AHORA, CFG, perfil=MX)
     assert {x["partido_id"] for x in pi} == {1, 2}                 # 3 bajo p_min, 4 confianza baja, 5 ya empezó, 6 jugado, 7 rompe
     por = {x["partido_id"]: x for x in pi}
     assert por[1]["tipo"] == "primer_gol" and por[1]["jugada"].startswith("PA(1)") and por[2]["tipo"] == "ganador"
@@ -86,7 +87,7 @@ def test_menu_abierto_toma_la_mas_segura_que_pague():
         _pm(1, [_m("ganador", "L1", 0.60), _m("mas15", "Sí", 0.84), _m("corners", "Más de 7.5", 0.90)]),   # DC 0.85 > Más 1.5; córners no entra
         _pm(2, [_m("ganador", "L2", 0.90), _m("mas15", "Sí", 0.96)], empate=0.07),                         # DC 0.97 y Más 1.5 0.96 > p_max
         _pm(3, [_m("ganador", "V3", 0.55), _m("menos35", "Sí", 0.70)], empate=0.25, lado="visitante")]}
-    por = {x["partido_id"]: x for x in pu.piernas_de_panel(pan, DIA, AHORA, CFG)}
+    por = {x["partido_id"]: x for x in pu.piernas_de_panel(pan, DIA, AHORA, CFG, perfil=MX)}
     assert por[1]["tipo"] == "dc" and por[1]["sel"] == "DC:1X" and por[1]["p"] == pytest.approx(0.85)
     assert por[2]["tipo"] == "ganador" and por[2]["p"] == 0.90                                              # la que todavía paga (≥ 1.08)
     assert por[3]["tipo"] == "dc" and por[3]["sel"] == "DC:X2" and por[3]["jugada"] == "Doble oportunidad: L3 o empate"
@@ -166,22 +167,29 @@ def test_auditar_marca_cada_pierna_y_deja_fuera_el_calendario_dudoso(monkeypatch
 
 def test_las_piernas_usan_la_probabilidad_de_decision_no_la_recalibrada():
     recalibrado = {**_m("ganador", "L1", 0.66), "p_original": 0.58, "calibrado": "v3"}
-    c = {x["tipo"]: x for x in pu.candidatos_de_panel({"partidos": [_pm(1, [recalibrado], gana=0.58)]}, DIA, AHORA, CFG)}
+    c = {x["tipo"]: x for x in pu.candidatos_de_panel({"partidos": [_pm(1, [recalibrado], gana=0.58)]}, DIA, AHORA, CFG, perfil=MX)}
     assert c["ganador"]["p"] == 0.58 and c["ganador"]["cuota_justa"] == pytest.approx(1 / 0.58)
     assert c["dc"]["p"] == pytest.approx(0.58 + 0.25)
 
 
-def test_la_pierna_pide_lo_que_pide_la_tarjeta():
+@pytest.mark.parametrize("perfil, cobra, minima_dc", [
+    (MX, 0.93, (1.38, -267)),                      # 1.06 / 0.83 = 1.2771 y en la casa 1.2771 / 0.93 = 1.3732; −268 paga 1.3731
+    (SIN, 1.0, (1.28, -360)),                      # −361 paga 1.2770
+], ids=["neto", "sin impuestos"])
+def test_la_pierna_pide_lo_que_pide_la_tarjeta(perfil, cobra, minima_dc):
     """El umbral lo pone el panel, selección por selección; una pierna que llega sin él lleva el más alto."""
     mas15, corners = _m("mas15", "Sí", 0.80) | {"umbral": 0.04}, _m("corners", "Más de 7.5", 0.72)
     p = _pm(1, [mas15, corners], gana=0.58)
     p["gana"]["umbral_doble"], p["otro_anota"] = 0.06, {"equipo": "V1", "p": 0.70, "umbral": 0.06}
-    c = {x["tipo"]: x for x in pu.candidatos_de_panel({"partidos": [p]}, DIA, AHORA, CFG)}
-    assert {k: x["cuota_min"] * x["p"] - 1 for k, x in c.items()} == pytest.approx({"mas15": 0.04, "corners": 0.08, "dc": 0.06, "otro": 0.06})
-    assert (c["dc"]["cuota_min_mostrar"], c["dc"]["momio_min"]) == (1.28, -360)                 # 1.06 / 0.83 = 1.2771; −361 paga 1.2770
+    c = {x["tipo"]: x for x in pu.candidatos_de_panel({"partidos": [p]}, DIA, AHORA, CFG, perfil=perfil)}
+    neto = {k: x["cuota_min"] * cobra * x["p"] - 1 for k, x in c.items()}
+    assert neto == pytest.approx({"mas15": 0.04, "corners": 0.08, "dc": 0.06, "otro": 0.06})
+    assert (c["dc"]["cuota_min_mostrar"], c["dc"]["momio_min"]) == minima_dc
 
 
-def test_las_piernas_de_otros_deportes_llevan_la_minima_para_mostrar(monkeypatch):
+@pytest.mark.parametrize("sin_impuestos", [False, True], ids=["neto", "sin impuestos"])
+def test_las_piernas_de_otros_deportes_llevan_la_minima_para_mostrar(monkeypatch, tmp_path, sin_impuestos):
+    """Cada deporte dice cuánto hay que cobrar; la pantalla, qué cuota buscar en la casa."""
     from golmodel.motor_nba import servicio as nba
     from golmodel.servicios import sugerencias
     inicio = (AHORA + timedelta(hours=9)).isoformat()
@@ -192,6 +200,11 @@ def test_las_piernas_de_otros_deportes_llevan_la_minima_para_mostrar(monkeypatch
     monkeypatch.setattr(sugerencias, "panel", lambda *a: {"partidos": []})
     cfg = {**CFG, "parlays_usuario": {**CFG["parlays_usuario"], "incluir_nfl": False, "incluir_tenis": False, "incluir_nba": True},
            "nba": {**CFG["nba"], "activo": True}}
+    if sin_impuestos:
+        despliegue_sin_impuestos(monkeypatch, tmp_path)
     r = pu.armar(type("C", (), {"execute": lambda self, *a: None})(), cfg, DIA, AHORA)
     legs = r["que_meter"][0]["piernas"]
-    assert len(legs) == 3 and {(x["cuota_min"], x["cuota_min_mostrar"], x["momio_min"]) for x in legs} == {(1.04 / 0.70, 1.49, -205)}
+    # 1.04 / 0.70 = 1.4857; entre 0.93, 1.5975
+    esperada = (1.04 / 0.70, 1.49, -205) if sin_impuestos else (pytest.approx(1.04 / 0.70 / 0.93), 1.60, -167)
+    assert len(legs) == 3 and all((x["cuota_min"], x["cuota_min_mostrar"], x["momio_min"]) == esperada for x in legs)
+    assert "con los impuestos ya descontados" in r["nota"] and "una sola vez" in r["nota"]

@@ -1,6 +1,9 @@
 """Decisión del panel (`sugerencias.analizar_partido`) con valores a mano: EV, cuota mínima, «valor», veto y categoría.
 
 Sin base de datos. Solo se ofrecen las selecciones que cada prueba pone en `sels` con su probabilidad de decisión.
+
+Las cuentas usan lo que se cobra: `_paga(2.14)` es la cuota de la casa que deja 2.14 después de impuestos. Cada prueba corre con el
+perfil del repo (7 % sobre el pago) y sin impuestos, donde la cuota publicada es la que se cobra: las cifras netas son las mismas.
 """
 from __future__ import annotations
 
@@ -15,11 +18,23 @@ from golmodel.config import cargar
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.servicios.parlays_usuario import candidatos_de_panel
 from golmodel.servicios.sugerencias import _calibrar_tarjetas, _puntaje, analizar_partido, texto_panel
+from tests.impuestos import MX, SIN, paga
 
 CFG = cargar()
+PERFIL = MX
 ZONA = ZoneInfo("America/Mexico_City")
 MATRIZ = matriz_marcadores(1.6, 1.1, -0.05)
 OVER = "OU:2.5:over"
+
+
+@pytest.fixture(autouse=True, params=[MX, SIN], ids=["neto", "sin impuestos"])
+def perfil(request, monkeypatch):
+    monkeypatch.setitem(globals(), "PERFIL", request.param)
+    return request.param
+
+
+def _paga(neta: float) -> float:
+    return paga(neta, PERFIL)
 
 
 def _partido(**kw) -> dict:
@@ -46,7 +61,8 @@ def _analizar(extra: dict[str, float], cuotas: dict[str, float] | None = None, *
     for s in sin_mercado:
         sels[s] |= {"p_adj": None, "p_mercado": None}
     casa = {s: {"cuota": c, "casa_nombre": "Caliente"} for s, c in (cuotas or {}).items()}
-    info = analizar_partido(_partido(**partido), sels, {10: 30.0, 20: 30.0} if pesos is None else pesos, {}, casa, cfg, ZONA)
+    info = analizar_partido(_partido(**partido), sels, {10: 30.0, 20: 30.0} if pesos is None else pesos, {}, casa, cfg, ZONA,
+                            perfil=PERFIL)
     return {x.seleccion: x for x in info["_piernas"]} | {"_info": info}
 
 
@@ -61,12 +77,19 @@ def _analizar(extra: dict[str, float], cuotas: dict[str, float] | None = None, *
 def test_cuota_minima_usa_el_umbral_efectivo(calibrado, consenso, umbral, cuota_min):
     x = _analizar({OVER: 0.50}, calibrado=calibrado, consenso=consenso)[OVER]
     assert x.umbral == pytest.approx(umbral)
-    assert x.cuota_justa == pytest.approx(2.0) and x.cuota_min == pytest.approx(cuota_min)
+    assert x.cuota_justa == pytest.approx(2.0) and x.cuota_min == pytest.approx(_paga(cuota_min))
 
+
+def test_la_cuota_minima_es_la_que_hay_que_buscar_en_la_casa(perfil):
+    # p 0.50 con umbral de 4 %: hay que cobrar 2.08 y la casa debe publicar 2.08 / 0.93 = 2.2366; se muestra 2.24, que deja 4.16 %
+    x = _analizar({OVER: 0.50}, {OVER: 2.24})[OVER]
+    assert (x.cuota_min_mostrar, x.momio_min) == ((2.24, 124) if perfil is MX else (2.08, 108))
+    assert x.valor is True and x.ev == pytest.approx(0.0416 if perfil is MX else 0.12)
+    assert _analizar({OVER: 0.50}, {OVER: 2.23})[OVER].valor is (perfil is SIN)                      # deja 3.695 %
 
 def test_doble_oportunidad_es_derivada_y_lleva_recargo():
     x = _analizar({"DC:1X": 0.75})["DC:1X"]
-    assert x.derivada and x.umbral == pytest.approx(0.06) and x.cuota_min == pytest.approx(1.06 / 0.75)
+    assert x.derivada and x.umbral == pytest.approx(0.06) and x.cuota_min == pytest.approx(_paga(1.06 / 0.75))
 
 
 UNO_X_DOS = {"1X2:1", "1X2:X", "1X2:2"}
@@ -76,9 +99,9 @@ MERCADO = {"lambda_mercado_local": 1.5, "lambda_mercado_visitante": 1.2}      # 
 
 def test_panel_umbral_por_seleccion():
     """Cada jugada lleva el recargo de SU fuente: 1X2 de Pinnacle y Más de 2.5 de consenso, con α sin calibrar."""
-    r = _analizar({OVER: 0.50}, {OVER: 2.14, "1X2:1": 2.14}, calibrado=False, consenso=DE_CONSENSO)
-    assert r[OVER].umbral == pytest.approx(0.08) and r[OVER].cuota_min == pytest.approx(2.16)
-    assert r["1X2:1"].umbral == pytest.approx(0.06) and r["1X2:1"].cuota_min == pytest.approx(2.12)
+    r = _analizar({OVER: 0.50}, {OVER: _paga(2.14), "1X2:1": _paga(2.14)}, calibrado=False, consenso=DE_CONSENSO)
+    assert r[OVER].umbral == pytest.approx(0.08) and r[OVER].cuota_min == pytest.approx(_paga(2.16))
+    assert r["1X2:1"].umbral == pytest.approx(0.06) and r["1X2:1"].cuota_min == pytest.approx(_paga(2.12))
     assert r[OVER].ev == r["1X2:1"].ev == pytest.approx(0.07)
     assert (r[OVER].valor, r["1X2:1"].valor) == (False, True)
 
@@ -98,13 +121,13 @@ def test_el_consenso_del_1x2_no_encarece_lo_que_viene_de_pinnacle():
 def test_derivada_hereda_el_consenso_de_sus_insumos(consenso, umbral, con_fila):
     extra = {OVER: 0.50} | ({"BTTS:si": 0.55} if con_fila else {})
     x = _analizar(extra, consenso=consenso, sin_mercado=["BTTS:si"] if con_fila else [], **MERCADO)["BTTS:si"]
-    assert x.umbral == pytest.approx(umbral) and x.cuota_min == pytest.approx((1 + umbral) / x.p)
+    assert x.umbral == pytest.approx(umbral) and x.cuota_min == pytest.approx(_paga((1 + umbral) / x.p))
 
 
 def test_derivada_va_etiquetada_y_sin_bandera_de_valor():
     """Sin p de mercado propia el motor no apuesta: el panel la enseña como estimación y nunca «con valor»."""
     cfg = CFG | {"sugerencias": CFG["sugerencias"] | {"max_por_partido": 99}}
-    r = _analizar({OVER: 0.50, "BTTS:si": 0.55}, {"BTTS:si": 2.40, OVER: 2.40}, sin_mercado=["BTTS:si"], cfg=cfg, **MERCADO)
+    r = _analizar({OVER: 0.50, "BTTS:si": 0.55}, {"BTTS:si": _paga(2.40), OVER: _paga(2.40)}, sin_mercado=["BTTS:si"], cfg=cfg, **MERCADO)
     x = r["BTTS:si"]
     assert x.ev > x.umbral and x.p > CFG["sugerencias"]["valor_p_min"]        # lo único que le falta es mercado propio
     assert x.derivada is True and x.valor is False and x.cuota_min_estimada is True
@@ -115,16 +138,23 @@ def test_derivada_va_etiquetada_y_sin_bandera_de_valor():
 
 def test_doble_oportunidad_con_mercado_puede_tener_valor():
     """Su p es la suma del 1X2 de mercado y el motor sí la apuesta: panel y motor dicen lo mismo."""
-    x = _analizar({"DC:1X": 0.75}, {"DC:1X": 1.44})["DC:1X"]
+    x = _analizar({"DC:1X": 0.75}, {"DC:1X": _paga(1.44)})["DC:1X"]
     assert x.derivada and x.valor is True and x.cuota_min_estimada is False
 
 
-def test_el_texto_del_panel_marca_la_cuota_estimada():
+def test_el_texto_del_panel_marca_la_cuota_estimada(perfil):
     r = _analizar({OVER: 0.58, "BTTS:si": 0.55}, sin_mercado=["BTTS:si"], **MERCADO)
     pan = {"fecha": "2026-11-08", "rompe": [], "v3": None}
     con, sin = (texto_panel(pan | {"mejores": [asdict(r[s])]}) for s in ("BTTS:si", OVER))
     assert f"mín {r['BTTS:si'].cuota_min_mostrar:.2f} (estimada)" in con and "estimada" not in sin
-    assert r[OVER].cuota_min == pytest.approx(1.7931, abs=1e-4) and "mín 1.80 ·" in sin            # nunca menos de lo que hace falta
+    minima, mostrada = (1.9281, "mín 1.93 ·") if perfil is MX else (1.7931, "mín 1.80 ·")          # 1.04 / 0.58, y eso entre 0.93
+    assert r[OVER].cuota_min == pytest.approx(minima, abs=1e-4) and mostrada in sin                # nunca menos de lo que hace falta
+
+
+def test_el_texto_del_panel_dice_que_el_valor_es_neto():
+    x = asdict(_analizar({OVER: 0.50}, {OVER: _paga(2.14)})[OVER])
+    texto = texto_panel({"fecha": "2026-11-08", "mejores": [x], "rompe": [], "v3": None})
+    assert f"Caliente {_paga(2.14):.2f} (EV neto +7.0%)" in texto and "cuota mínima, con los impuestos ya descontados" in texto
 
 
 TODAS = {OVER: 0.56, "OU:1.5:over": 0.78, "OU:3.5:under": 0.72, "BTTS:si": 0.55, "DC:1X": 0.76, "ANOTA:visitante:si": 0.70}
@@ -135,7 +165,8 @@ CAMPOS_MINIMA = ("cuota_min", "cuota_min_mostrar", "momio_min")
 
 def _tarjetas_y_piernas(r: dict) -> tuple[dict, dict]:
     info = r["_info"]
-    piernas = candidatos_de_panel({"partidos": [info]}, date(2026, 11, 8), _partido()["inicio"] - timedelta(hours=5), CFG)
+    piernas = candidatos_de_panel({"partidos": [info]}, date(2026, 11, 8), _partido()["inicio"] - timedelta(hours=5), CFG,
+                                  perfil=PERFIL)
     return {m["clave"]: m for m in info["mercados"]}, {x["tipo"]: x for x in piernas}
 
 
@@ -155,38 +186,40 @@ def test_una_sola_cuota_minima_por_seleccion(calibrado, consenso, sin_mercado):
     assert set(EN_TARJETA) < set(tarjetas) and set(EN_PARLAY) < set(piernas)
 
 
-def test_la_tarjeta_lleva_el_recargo_de_su_seleccion():
-    # p 0.819 con α sin calibrar: 1.06 / 0.819 = 1.2943, que se muestra 1.30 y −339 (−340 paga 1.2941)
+def test_la_tarjeta_lleva_el_recargo_de_su_seleccion(perfil):
+    # p 0.819 con α sin calibrar: 1.06 / 0.819 = 1.2943, que se muestra 1.30 y −339 (−340 paga 1.2941). Con impuestos, 1.2943 / 0.93 =
+    # 1.3917: 1.40 y −255 (−256 paga 1.3906)
+    mostradas = (1.40, -255) if perfil is MX else (1.30, -339)
     r = _analizar({"1X2:1": 0.819, "1X2:X": 0.10, "1X2:2": 0.081}, calibrado=False)
     g = {m["clave"]: m for m in r["_info"]["mercados"]}["ganador"]
-    assert g["cuota_min"] == pytest.approx(1.06 / 0.819) and (g["cuota_min_mostrar"], g["momio_min"]) == (1.30, -339)
-    assert (r["1X2:1"].cuota_min_mostrar, r["1X2:1"].momio_min) == (1.30, -339)
+    assert g["cuota_min"] == pytest.approx(_paga(1.06 / 0.819)) and (g["cuota_min_mostrar"], g["momio_min"]) == mostradas
+    assert (r["1X2:1"].cuota_min_mostrar, r["1X2:1"].momio_min) == mostradas
 
 
 def test_el_lado_contrario_lleva_el_recargo_de_su_mercado():
     """«Más de 2.5: No» pide lo mismo que «Menos de 2.5»."""
     r = _analizar({OVER: 0.44, "OU:2.5:under": 0.56}, consenso=DE_CONSENSO)
     t = {m["clave"]: m for m in r["_info"]["mercados"]}["mas25"]
-    assert t["pick"] == "No" and t["cuota_min"] == pytest.approx(r["OU:2.5:under"].cuota_min) == pytest.approx(1.06 / 0.56)
+    assert t["pick"] == "No" and t["cuota_min"] == pytest.approx(r["OU:2.5:under"].cuota_min) == pytest.approx(_paga(1.06 / 0.56))
 
 
 def test_sin_precio_de_mercado_la_cuota_minima_lleva_todos_los_recargos():
     """El primer gol sale solo del modelo, y sin cuotas de referencia todo sale solo del modelo: 4 % + 2 % + 2 %."""
     con = {m["clave"]: m for m in _analizar(TODAS, **MERCADO)["_info"]["mercados"]}
-    assert con["primer_gol"]["cuota_min"] == pytest.approx(1.08 / con["primer_gol"]["p"]) and con["primer_gol"]["cuota_min_estimada"] is True
+    assert con["primer_gol"]["cuota_min"] == pytest.approx(_paga(1.08 / con["primer_gol"]["p"])) and con["primer_gol"]["cuota_min_estimada"] is True
     assert con["ganador"]["cuota_min_estimada"] is False
     r = _analizar(TODAS, sin_mercado=[*TODAS, *UNO_X_DOS])
     tarjetas, piernas = _tarjetas_y_piernas(r)
     for x in (*tarjetas.values(), *piernas.values()):
-        assert x["cuota_min"] == pytest.approx(1.08 / x["p"])
+        assert x["cuota_min"] == pytest.approx(_paga(1.08 / x["p"]))
     assert all(m["cuota_min_estimada"] is True for m in tarjetas.values())
 
 
 def test_la_recalibracion_por_kpi_conserva_el_recargo_de_la_tarjeta():
     info = _analizar(TODAS, calibrado=False)["_info"]
-    _calibrar_tarjetas(info, {"Más de 2.5": {"version": 3, "a": -0.10, "b": 0.90}}, CFG)
+    _calibrar_tarjetas(info, {"Más de 2.5": {"version": 3, "a": -0.10, "b": 0.90}}, CFG, perfil=PERFIL)
     t = {m["clave"]: m for m in info["mercados"]}["mas25"]
-    assert t["p"] != t["p_original"] and t["cuota_min"] == pytest.approx(1.06 / t["p"])
+    assert t["p"] != t["p_original"] and t["cuota_min"] == pytest.approx(_paga(1.06 / t["p"]))
     assert t["cuota_min"] <= t["cuota_min_mostrar"] < t["cuota_min"] + 0.01
 
 
@@ -198,15 +231,42 @@ def test_la_recalibracion_por_kpi_conserva_el_recargo_de_la_tarjeta():
     (2.14, 0.07, True),
 ])
 def test_valor_exige_ev_sobre_el_umbral(cuota, ev, valor):
-    x = _analizar({OVER: 0.50}, {OVER: cuota}, calibrado=False)[OVER]
+    x = _analizar({OVER: 0.50}, {OVER: _paga(cuota)}, calibrado=False)[OVER]
     assert x.ev == pytest.approx(ev) and x.valor is valor
-    assert x.cuota_casa == cuota and x.valor is (cuota >= x.cuota_min)
+    assert x.cuota_casa == _paga(cuota) and x.valor is (x.cuota_casa >= x.cuota_min)
+
+
+def test_ninguna_jugada_con_ev_neto_bajo_su_umbral_sale_con_valor():
+    con_valor = 0
+    for i in range(6, 19):
+        for k in range(40):
+            p, cuota = i / 20, 1.03 + 0.11 * k
+            x = _analizar({OVER: p}, {OVER: cuota}, calibrado=bool(k % 2)).get(OVER)
+            if x is not None:                                                        # fuera quedan las que pagan menos de lo que se ofrece
+                neto = p * cuota * PERFIL.factor - 1
+                assert x.ev == pytest.approx(neto) and x.valor is (neto >= x.umbral)
+                con_valor += x.valor
+    assert con_valor > 50
+
+
+def test_un_ev_muy_alto_se_mide_sin_impuestos(perfil):
+    """Es una duda del dato (la cuota queda lejos de la probabilidad), no del dinero: no depende del perfil."""
+    altas = _analizar({OVER: 0.50, "BTTS:si": 0.50}, {OVER: 2.42, "BTTS:si": 2.38})      # 21 % y 19 % sin impuestos
+    assert (altas[OVER].ev_sospechoso, altas["BTTS:si"].ev_sospechoso) == (True, False)
+    assert altas[OVER].ev == pytest.approx(0.1253 if perfil is MX else 0.21)
+
+
+@pytest.mark.parametrize("cuota", [1.04, 1.07])
+def test_una_cuota_que_ni_ganando_devuelve_lo_apostado_no_es_valor(cuota):
+    cfg = CFG | {"sugerencias": CFG["sugerencias"] | {"cuota_justa_minima": 1.0}}
+    x = _analizar({"OU:1.5:over": 0.96}, {"OU:1.5:over": cuota}, cfg=cfg)["OU:1.5:over"]
+    assert x.valor is (x.ev >= x.umbral) and (PERFIL is SIN or (x.ev < 0 and x.valor is False))
 
 
 def test_ev_igual_al_umbral_es_valor():
     cfg = copy.deepcopy(CFG)
     cfg["valor"]["umbral_edge"] = 0.0625                  # exacto en binario, igual que 0.53125 · 2 − 1
-    x = _analizar({OVER: 0.53125}, {OVER: 2.0}, cfg=cfg)[OVER]
+    x = _analizar({OVER: 0.53125}, {OVER: _paga(2.0)}, cfg=cfg)[OVER]
     assert x.ev == x.umbral == 0.0625 and x.valor is True
 
 
@@ -217,7 +277,7 @@ def test_sin_cuota_de_la_casa_no_hay_ev_ni_valor():
 
 def test_valor_exige_probabilidad_minima():
     # EV de 10% en los dos; solo pasa la que tiene al menos 30% de probabilidad
-    r = _analizar({OVER: 0.25, "BTTS:si": 0.40}, {OVER: 4.40, "BTTS:si": 2.75})
+    r = _analizar({OVER: 0.25, "BTTS:si": 0.40}, {OVER: _paga(4.40), "BTTS:si": _paga(2.75)})
     assert r[OVER].ev == pytest.approx(0.10) and r[OVER].valor is False
     assert r["BTTS:si"].ev == pytest.approx(0.10) and r["BTTS:si"].valor is True
 
@@ -260,7 +320,7 @@ def test_solo_mercado_nunca_se_recalibra():
     subramas = {k: {"version": 1, "a": 0.35, "b": 1.02, "estado": "activa"} for k in ("Ganador", "PA(1) primer gol", "Más de 2.5")}
     info = _analizar({OVER: 0.56}, solo_mercado=True)["_info"]
     antes = copy.deepcopy(info["mercados"])
-    _calibrar_tarjetas(info, subramas, CFG)
+    _calibrar_tarjetas(info, subramas, CFG, perfil=PERFIL)
     assert info["mercados"] == antes and antes[0]["p"] == pytest.approx(0.50)
 
 

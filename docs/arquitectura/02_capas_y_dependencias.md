@@ -25,8 +25,10 @@ base ← cálculo ← datos ← decisión ← integración ← servicios ← ent
 base para un caso de uso, en `servicios`. Si decide o audita un ticket, en la capa 3. Nunca en una ruta de la API, en un
 job ni en una pantalla.
 
-**`casas.py`**, en la capa base, valida y elige el perfil de impuestos; `motor/valor.py` y `motor/bankroll.py` lo importan.
-Recibe la configuración y el entorno como parámetros. El catálogo de casas y la casa activa también irán ahí (objetivo).
+**`casas.py`**, en la capa base, valida y elige el perfil de impuestos. El archivo y la variable de entorno los lee
+`config.py`. Cada servicio pide `perfil_activo()` al entrar y lo pasa hacia abajo como parámetro; `motor/` y los paquetes de
+deporte solo lo reciben, salvo `motor_nfl/servicio.py::semana`, que es la entrada de su vista. El catálogo de casas y la casa
+activa también irán ahí (objetivo).
 
 **(objetivo)** Un módulo nuevo: `servicios/actualizacion.py`, donde vivirá el orquestador.
 
@@ -38,7 +40,7 @@ La tabla exacta está en la prueba (`PUEDE_IMPORTAR`). En resumen:
 |---|---|
 | `config`, `db`, `momios`, `acceso`, `limites` | nada del proyecto |
 | `migraciones`, `usuarios` | `db` |
-| `casas` | `config` (hoy no importa nada del proyecto) |
+| `casas` | `config` |
 | `modelos`, `motor`, `backtest` | entre ellas; `config`, `momios`, `casas` |
 | `ingesta`, `repositorio` | entre ellas; `modelos`; base |
 | `motor_<x>` | a sí mismo; `ingesta.proveedores.http`, `modelos.devig`, `motor.valor`, `motor.bankroll`, `momios`, `config`, `casas`. Cuando exista (objetivo): `modelos.lineas` |

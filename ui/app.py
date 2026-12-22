@@ -663,7 +663,7 @@ def fila_jugada(x: dict, con_partido: bool = True) -> str:
     if x.get("cuota_casa"):                       # si vale la pena lo decide el servicio (`valor`), no la pantalla
         paga = f'{esc(x["casa"])} paga {x["cuota_casa"]:.2f}'
         if x["valor"]:
-            ver = f'<div class="ok">✅ {paga}: vale la pena (EV {x["ev"]:+.1%})</div>'
+            ver = f'<div class="ok">✅ {paga}: vale la pena (EV neto {x["ev"]:+.1%})</div>'
         elif x["cuota_min_estimada"]:
             ver = f'<div class="no">❌ {paga}: no cuenta como valor (sin precio de mercado propio, su cuota mínima es estimada)</div>'
         else:
@@ -703,7 +703,7 @@ def tarjeta_ticket_v3(v3: dict) -> str:
                     f'{esc(x["local"])} vs {esc(x["visitante"])} · {x["p_calibrada"]:.0%} · cuota {x["cuota"]:.2f}</span>{crs}</div>')
     sello = f' <span class="chip rojo">{esc(v3["sello"])}</span>' if v3.get("sello") else ""
     pie = (f'Sin stake: {esc(t["stake_motivo"])}.' if t["stake_motivo"] else
-           f'Stake propuesto {float(t["stake_u"]):.2f} u (Kelly fraccional sobre la probabilidad conservadora, con tope) · sello {esc(v3["sello"])}. '
+           f'Stake propuesto, antes de impuestos: {float(t["stake_u"]):.2f} u (Kelly fraccional sobre la probabilidad conservadora, con tope) · sello {esc(v3["sello"])}. '
            'Suma a la exposición del día.')
     return (f'<div class="parlay"><h4>🎫 Ticket V3{sello} · {esc(v3["estado"])} · {esc(t["n_bloques"])} partidos · paga ≈ {t["cuota_combinada"]:.1f}x</h4>'
             f'<div class="meta">Prob. conservadora <b>{t["p_parlay"]:.1%}</b> (media {t["p_media"]:.1%}; si los partidos fueran '
@@ -761,7 +761,7 @@ if VISTA == 0:
                 st.markdown(tarjeta_diario(p), unsafe_allow_html=True)
 
 if VISTA == 1:
-    titulo('02', 'QUÉ METER', 'Las jugadas del día con su probabilidad real, su cuota justa y la <b>cuota mínima</b> a la que vale la pena. Ninguna jugada es segura.')
+    titulo('02', 'QUÉ METER', 'Las jugadas del día con su probabilidad real, su cuota justa y la <b>cuota mínima</b> que debe publicar tu casa para que valga la pena, con los impuestos ya descontados. Ninguna jugada es segura.')
     if pan is None:
         st.error(f"No se pudieron armar las sugerencias: {err_pan}")
     else:
@@ -828,7 +828,7 @@ if VISTA == 1:
                                f'{esc(p["visitante"])} · cuota {p["cuota"]:.2f} · p cons. {p["p_conservadora"]:.0%}</span></div>' for p in x["piernas"])
                 st.markdown(f'<div class="parlay"><h4>🎰 {esc(x["n"])} selecciones · paga ≈ {x["cuota_combinada"]:.0f}x</h4>'
                             f'<div class="meta"><b>Probabilidad real: {esc(x["probabilidad_real_texto"])}</b> (1 de cada {x["uno_de_cada"]:,.0f}) · '
-                            f'EV según el modelo {x["ev_real"]:+.0%} por unidad apostada · si fueran independientes: {x["p_independencia"]:.2%}</div>'
+                            f'EV antes de impuestos según el modelo {x["ev_real"]:+.0%} por unidad apostada · si fueran independientes: {x["p_independencia"]:.2%}</div>'
                             f'<div class="no">⚠ Ese EV es optimista: una soñadora solo existe cuando el modelo cree que las cuotas superan a las justas, '
                             f'y eso casi siempre es error del modelo, no valor.</div>{legs}'
                             f'<div class="meta">Stake {son["stake_u"]:.2f} u ({esc(son["stake_tipo"])}) · Cerebro 2: <b>{esc(son["estado_cerebro2"])}</b> '
@@ -844,7 +844,7 @@ if VISTA == 2:
     k1, k2, k3, k4, k5 = st.columns(5)
     k1.metric("Partidos", len(partidos), help="Partidos del día en las ligas activas.")
     k2.metric("Con valor", sum(1 for _, m in oportunidades if m["clasificacion"] == "valor"),
-              help="Selecciones con EV mayor o igual al umbral (verde).")
+              help="Selecciones con EV, ya sin impuestos, mayor o igual al umbral (verde).")
     k3.metric("Picks registrados", len(picks_hoy), help="Apuestas de práctica registradas hoy (paper trading).")
     k4.metric("Exposición", f"{exposicion:.1f} u", help=f"Unidades comprometidas en el día ({len(en_tope)} picks, más el Ticket V3 si lleva stake), también las ya liquidadas. "
               "Un pick descartado o anulado no cuenta. Máximo diario: 5 u.")
@@ -855,11 +855,12 @@ if VISTA == 2:
         st.dataframe(pd.DataFrame([{
             "Selección": nombre(k["seleccion"]), "Casa": k.get("casa_nombre"),
             "Cuota": num(k["cuota_sugerida"], 3),
-            "EV": pct(float(k["ev"])), "Stake (u)": k["stake_u"],
+            "EV al registrar": pct(float(k["ev"])), "Stake (u)": k["stake_u"],
             "Estado": k["decision"] or k["estado"] or ("liquidado" if k["resultado"] else "activo"),
-            "Resultado": k["resultado"], "Ganancia (u)": k["ganancia_u"],
+            "Resultado": k["resultado"], "Ganancia antes de impuestos (u)": k["ganancia_u"],
             "CLV": pct(k["clv_ev"]) if k["clv_ev"] is not None else ("sin CLV" if k["sin_clv"] else "")}
             for k in p["picks"]]), hide_index=True, width="stretch")
+        st.caption("Los picks registrados antes de descontar impuestos llevan su EV y su stake sin descontarlos; los demás ya los descuentan.")
 
     cov = estado.get("cobertura_ligas") or []
     if cov:
@@ -899,7 +900,7 @@ if VISTA == 2:
                 for p, m in a_la_vista]).sort_values("EV", ascending=False).head(10)
             barras = alt.Chart(df_op).mark_bar(cornerRadiusEnd=4).encode(
                 y=alt.Y("etiqueta:N", sort="-x", title=None, axis=alt.Axis(labelColor=CAL, labelLimit=380)),
-                x=alt.X("EV:Q", title="Valor esperado (EV)", axis=alt.Axis(format="%", labelColor=CAL, titleColor=CAL)),
+                x=alt.X("EV:Q", title="Valor esperado (EV), neto de impuestos", axis=alt.Axis(format="%", labelColor=CAL, titleColor=CAL)),
                 color=alt.Color("Estado:N", scale=alt.Scale(domain=["Con valor", "Marginal"], range=[VERDE, GRIS]),
                                 legend=alt.Legend(orient="top", title=None, labelColor=CAL)),
                 tooltip=["etiqueta:N", alt.Tooltip("EV:Q", format=".1%"), alt.Tooltip("Probabilidad:Q", format=".1%"),
@@ -937,11 +938,11 @@ if VISTA == 2:
                     mj = p.get("mejor")
                     if mj and mj["clasificacion"] == "valor":
                         st.markdown(f'<div class="oport"><div class="t">Mejor oportunidad</div><div class="s">{esc(nombre(mj["seleccion"]))}</div>'
-                                    f'<div class="ev">EV {pct(mj["ev"])}</div><div class="meta">cuota {num(mj["cuota_casa"])} ({esc(mj.get("casa_nombre", ""))}) · '
+                                    f'<div class="ev">EV neto {pct(mj["ev"])}</div><div class="meta">cuota {num(mj["cuota_casa"])} ({esc(mj.get("casa_nombre", ""))}) · '
                                     f'justa {num(mj["cuota_justa"])} · prob. {pct(mj["p_adj"])}</div></div>', unsafe_allow_html=True)
                     elif mj:
                         st.markdown(f'<div class="oport gris"><div class="t">Edge marginal</div><div class="s">{esc(nombre(mj["seleccion"]))}</div>'
-                                    f'<div class="meta">EV {pct(mj["ev"])}: no alcanza el umbral de {pct(mj["umbral"], 0)}</div></div>',
+                                    f'<div class="meta">EV neto {pct(mj["ev"])}: no alcanza el umbral de {pct(mj["umbral"], 0)}</div></div>',
                                     unsafe_allow_html=True)
                     else:
                         st.markdown('<div class="oport gris"><div class="t">Sin valor</div><div class="meta">Ninguna cuota vigente '
@@ -959,7 +960,7 @@ if VISTA == 2:
                                           "Casa": m.get("casa_nombre") or "—",
                                           "Prob. mercado": pct(m["p_mercado"]), "Prob. modelo": pct(m["p_modelo"]),
                                           "Prob. decisión": pct(m["p_adj"]), "Cuota justa": num(m["cuota_justa"], 3),
-                                          "EV": pct(m.get("ev")),
+                                          "EV neto": pct(m.get("ev")),
                                           "Estado": ("Filtrado por CRS" if m["filtrado_crs"] else
                                                      {"valor": "VALOR", "marginal": "marginal", "sin_valor": "",
                                                       "cuota_no_vigente": "Cuota no vigente"}.get(m.get("clasificacion"), ""))})
@@ -1039,11 +1040,14 @@ if VISTA == 3:
                         unsafe_allow_html=True)
             c1, c2, c3, c4, c5 = st.columns(5)
             c1.metric("Cuota casa", num(par["cuota_combinada"]))
-            c2.metric("Cuota justa", num(par["cuota_justa"]), help="La cuota a la que el EV sería cero según el modelo.")
+            c2.metric("Cuota justa", num(par["cuota_justa"]), help="La cuota a la que el EV antes de impuestos sería cero según el modelo.")
             c3.metric("Prob. conservadora" if v3 else "Probabilidad", pct(par["p_parlay"]),
                       help="Cuantil bajo (q=0.25) de la probabilidad conjunta con dependencia entre partidos." if v3 else None)
-            c4.metric("EV", pct(par["ev"]))
-            c5.metric("Stake", "—" if par.get("stake_motivo") else f"{float(par['stake_u']):.2f} u")
+            c4.metric("EV antes de impuestos", pct(par["ev"]))
+            c5.metric("Stake", "—" if par.get("stake_motivo") else f"{float(par['stake_u']):.2f} u",
+                      help="Calculado antes de impuestos.")
+            if not v3:
+                st.caption("El EV y el stake de este parlay están calculados antes de impuestos.")
             df_b = pd.DataFrame([{
                 "bloque": f"{b['local']} vs {b['visitante']} · {nombre(b['seleccion_a'])}"
                           + (f" + {nombre(b['seleccion_b'])}" if b["seleccion_b"] else ""),
@@ -1063,9 +1067,9 @@ if VISTA == 3:
             if v3:
                 st.caption(f"Probabilidad media {pct(par['p_media'])} · si los partidos fueran independientes: "
                            f"{pct(par['p_independencia'])} · factor de dependencia {par['lift']:.2f}. "
-                           + (f"Sin stake: {par['stake_motivo']}." if par["stake_motivo"] else "Stake propuesto: suma a la exposición del día."))
+                           + (f"Sin stake: {par['stake_motivo']}." if par["stake_motivo"] else "Stake propuesto, calculado antes de impuestos: suma a la exposición del día."))
             if par["resultado"]:
-                st.caption(f"Resultado: {par['resultado']} · {par['ganancia_u']} u (los mismos bloques como simples: "
+                st.caption(f"Resultado: {par['resultado']} · ganancia antes de impuestos {par['ganancia_u']} u (los mismos bloques como simples: "
                            f"{par['ganancia_simples_u']} u)")
 
 # ------------------------------------------------------------------ Captura manual
@@ -1169,8 +1173,8 @@ if VISTA == 5:
         s = pd.DataFrame(c["serie"])
         s["inicio"] = pd.to_datetime(s["inicio"])
         s["CLV acumulado"] = s["clv_ev"].astype(float).cumsum()
-        s["Ganancia acumulada (u)"] = s["ganancia_u"].astype(float).cumsum()
-        larga = s.melt(id_vars="inicio", value_vars=["CLV acumulado", "Ganancia acumulada (u)"])
+        s["Ganancia antes de impuestos (u)"] = s["ganancia_u"].astype(float).cumsum()
+        larga = s.melt(id_vars="inicio", value_vars=["CLV acumulado", "Ganancia antes de impuestos (u)"])
         st.altair_chart(alt.Chart(larga).mark_line(point=True).encode(
             x=alt.X("inicio:T", title=None, axis=alt.Axis(labelColor=CAL)),
             y=alt.Y("value:Q", title=None, axis=alt.Axis(labelColor=CAL)),
@@ -1181,7 +1185,8 @@ if VISTA == 5:
         st.info("Aún no hay picks liquidados. El CLV aparece después de que terminan los partidos con picks.")
     if c["resumen"]:
         st.dataframe(pd.DataFrame(c["resumen"])[["liga", "mercado", "origen", "n_picks", "n_partidos", "clv_ev_medio",
-                                                 "ganancia_u", "stake_total_u"]], hide_index=True, width="stretch")
+                                                 "ganancia_u", "stake_total_u"]]
+                     .rename(columns={"ganancia_u": "ganancia antes de impuestos (u)"}), hide_index=True, width="stretch")
     if c["crs_efectividad"]:
         st.markdown("#### ¿Funciona el CRS?")
         st.caption("Por nivel de alerta: con qué frecuencia ganó el favorito frente a lo que decía el mercado.")
@@ -1198,20 +1203,20 @@ if VISTA == 6:
     for col, (t, d) in zip(st.columns(4), pasos):
         col.markdown(f'<div class="paso"><b>{t}</b><br>{d}</div>', unsafe_allow_html=True)
     st.markdown("### Colores")
-    st.markdown('<span class="chip ok">Verde = valor (EV ≥ umbral)</span><span class="chip">Gris = edge marginal</span>'
+    st.markdown('<span class="chip ok">Verde = valor (EV neto ≥ umbral)</span><span class="chip">Gris = edge marginal</span>'
                 '<span class="chip viejo">Ámbar = cuota vieja</span><span class="chip rojo">Rojo = filtrado por riesgo (CRS)</span>',
                 unsafe_allow_html=True)
     st.markdown("### Glosario")
     glosario = {
-        "Cuota mínima": "La cuota más baja a la que una jugada deja ganancia a la larga: (1 + umbral) ÷ probabilidad. Si tu casa paga menos, no conviene aunque sea probable.",
+        "Cuota mínima": "La cuota más baja a la que una jugada deja ganancia a la larga después de impuestos. Es la que publica la casa, antes de descontarlos. Si tu casa paga menos, no conviene aunque sea probable.",
         "Confianza (0–10)": "Cuánto respaldo tienen los datos del partido: historial de los equipos, cuotas de referencia, acuerdo entre modelo y mercado, riesgo CRS. NO es la probabilidad de acertar.",
         "Rompe parlays": "Partido donde el favorito se ve más seguro de lo que realmente es (el modelo discrepa del mercado, empate probable, riesgo CRS o pocos datos). Evítalo en combinadas.",
         "Ticket V3": "Combinada de 5-8 partidos con la probabilidad conjunta REAL (con dependencia entre partidos) y su cota conservadora. Mientras la calibración sea provisional no es promovible a apuesta de práctica ni real; si no hay un ticket defendible, el sistema se abstiene y dice por qué.",
         "Probabilidad del mercado": "Lo que piensa la casa de apuestas, después de quitarle su comisión (margen) con el método de Shin.",
         "Probabilidad del modelo": "Lo que calcula golmodelv2 con Dixon-Coles a partir de la historia de goles (y xG cuando hay).",
         "Probabilidad de decisión (p_adj)": "Mezcla de las dos: α·modelo + (1−α)·mercado. α se calibra con datos: si el mercado acierta más, pesa más el mercado. Todas las decisiones usan esta.",
-        "Cuota justa": "1 / probabilidad. Si la casa paga más que la cuota justa, hay valor.",
-        "EV (valor esperado)": "Ganancia promedio por cada peso apostado: probabilidad × cuota − 1. EV 5% = ganas 5 centavos por peso a la larga.",
+        "Cuota justa": "1 / probabilidad: la cuota con la que nadie gana ni pierde si no hubiera impuestos. Para que haya valor, la casa debe pagar la cuota mínima.",
+        "EV (valor esperado)": "Ganancia promedio por cada peso apostado: probabilidad × lo que cobras después de impuestos − 1. EV 5% = ganas 5 centavos por peso a la larga. Lo que todavía no los descuenta dice «antes de impuestos»: Ticket V3 y demás parlays, soñadoras y ganancia de lo ya liquidado.",
         "Umbral": "EV mínimo para apostar (4% en simples, 8% en SGP). Sube si los datos son menos confiables.",
         "CRS": "Riesgo de que el favorito tropiece (cansancio, motivación, defensa frágil...). Con 70 o más, no se apuesta al favorito.",
         "Unidad (u)": "1% de tu banca. Los stakes salen de Kelly fraccional, con topes de 2 u por apuesta y 5 u por día.",

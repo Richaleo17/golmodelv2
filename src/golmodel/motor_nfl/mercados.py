@@ -10,6 +10,9 @@ from __future__ import annotations
 import numpy as np
 from scipy.stats import norm
 
+from golmodel.casas import PerfilImpuestos
+from golmodel.motor.valor import ev_neto
+
 RANGO = np.arange(-80, 81)
 RANGO_TOTAL = np.arange(0, 121)
 
@@ -39,6 +42,6 @@ def totales(mu: float, sigma: float, linea: float) -> dict:
             "push": float(p[RANGO_TOTAL == linea].sum())}
 
 
-def ev(p_gana: float, p_push: float, cuota: float) -> float:
-    """EV por unidad con push (se devuelve la apuesta)."""
-    return p_gana * (cuota - 1.0) - (1.0 - p_gana - p_push)
+def ev(p_gana: float, p_push: float, cuota: float, perfil: PerfilImpuestos) -> float:
+    """EV por unidad, neto de impuestos, con push (se devuelve la apuesta)."""
+    return ev_neto(p_gana, cuota, perfil, p_pierde=1.0 - p_gana - p_push)

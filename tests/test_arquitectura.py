@@ -281,7 +281,6 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
         "motor_tenis/servicio.py",
         "servicios/boleto.py",
         "servicios/liquidacion.py",
-        "servicios/sugerencias.py",
     },
     "R30": {
         "api/main.py",

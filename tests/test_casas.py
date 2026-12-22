@@ -2,13 +2,21 @@
 from __future__ import annotations
 
 import copy
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
-from golmodel.casas import VARIABLE_IMPUESTOS, perfil_impuestos
+from golmodel import config
+from golmodel.casas import VARIABLE_IMPUESTOS, PerfilImpuestos, hash_reglas, perfil_activo, perfil_impuestos
 from golmodel.config import cargar, cargar_casas, hash_config
 
+RAIZ = Path(__file__).resolve().parents[1]
 CASAS = cargar_casas()
+MX = perfil_impuestos(CASAS, {})
 
 
 def _con(**cambios) -> dict:
@@ -86,3 +94,123 @@ def test_el_perfil_queda_fuera_de_la_huella_del_modelo(monkeypatch):
     antes = hash_config(cargar())
     monkeypatch.setenv(VARIABLE_IMPUESTOS, "otro_lugar")
     assert hash_config(cargar()) == antes and not {"casas", "impuestos", "impuestos_por_defecto"} & set(cargar())
+
+
+@pytest.mark.parametrize("contenido, dice", [
+    (b"impuestos: [sin cerrar\n", "YAML"),
+    (b"impuestos_por_defecto: mx_cdmx\n\timpuestos: {}\n", "YAML"),
+    ("impuestos_por_defecto: méxico\nimpuestos: {}\n".encode("latin-1"), "UTF-8"),
+    (b"impuestos_por_defecto: 7\nimpuestos: {}\n", "impuestos_por_defecto"),
+    (b"impuestos_por_defecto: [mx_cdmx]\nimpuestos: {}\n", "impuestos_por_defecto"),
+    (b"impuestos_por_defecto: true\nimpuestos: {}\n", "impuestos_por_defecto"),
+])
+def test_un_archivo_que_no_se_puede_leer_dice_cual_es_y_que_tiene(tmp_path, contenido, dice):
+    ruta = tmp_path / "casas.yaml"
+    ruta.write_bytes(contenido)
+    with pytest.raises(ValueError) as e:
+        cargar_casas(ruta)
+    assert "casas.yaml" in str(e.value) and dice in str(e.value)
+
+
+_PERFIL = "{retenciones: {isr: 0.01}, base: pago_bruto, base_estado: verificada, push: sin_retencion, parlay: una_vez_por_boleto}"
+
+
+@pytest.mark.parametrize("texto, clave, linea", [
+    (f"impuestos_por_defecto: a\nimpuestos:\n  a: {_PERFIL}\n  b: {_PERFIL}\n  a: {_PERFIL}\n", "a", 5),
+    (f"impuestos_por_defecto: a\nimpuestos:\n  a: {_PERFIL}\n  'a': {_PERFIL}\n", "a", 4),
+    ("impuestos_por_defecto: a\nimpuestos:\n  a:\n    retenciones:\n      isr: 0.01\n      isr: 0.06\n", "isr", 6),
+    (f"impuestos_por_defecto: a\nimpuestos_por_defecto: b\nimpuestos:\n  a: {_PERFIL}\n  b: {_PERFIL}\n", "impuestos_por_defecto", 2),
+])
+def test_una_clave_repetida_no_carga(tmp_path, texto, clave, linea):
+    ruta = tmp_path / "casas.yaml"
+    ruta.write_text(texto, encoding="utf-8")
+    with pytest.raises(ValueError) as e:
+        cargar_casas(ruta)
+    assert "casas.yaml" in str(e.value) and f"'{clave}' está repetida" in str(e.value) and f"línea {linea}" in str(e.value)
+
+
+def test_la_misma_clave_en_dos_perfiles_no_es_repetida(tmp_path):
+    ruta = tmp_path / "casas.yaml"
+    ruta.write_text(f"impuestos_por_defecto: a\nimpuestos:\n  a: &a {_PERFIL}\n  b: {_PERFIL}\n  c: *a\n", encoding="utf-8")
+    assert perfil_impuestos(cargar_casas(ruta), {VARIABLE_IMPUESTOS: "c"}).tasa == 0.01
+
+
+@pytest.mark.parametrize("nombre, dice", [("9", "9"), ("1.5", "1.5"), ("true", "True"), ("null", "None")])
+@pytest.mark.parametrize("env", [{}, {VARIABLE_IMPUESTOS: "9"}])
+def test_un_perfil_sin_nombre_de_texto_lo_dice(tmp_path, nombre, dice, env):
+    ruta = tmp_path / "casas.yaml"
+    ruta.write_text(f"impuestos_por_defecto: a\nimpuestos:\n  a: {_PERFIL}\n  {nombre}: {_PERFIL}\n", encoding="utf-8")
+    with pytest.raises(ValueError) as e:
+        perfil_impuestos(cargar_casas(ruta), env)
+    assert "casas.yaml" in str(e.value) and f"perfil {dice} " in str(e.value) and "comillas" in str(e.value)
+
+
+# ------------------------------------------------------------------ el perfil activo del despliegue
+
+def _otro_archivo(tmp_path, monkeypatch) -> None:
+    """Un casas.yaml con un segundo perfil: 1 % sobre la ganancia."""
+    texto = config.RUTA_CASAS.read_text(encoding="utf-8")
+    ruta = tmp_path / "casas.yaml"
+    ruta.write_text(texto + """
+  otro_lugar:
+    retenciones: {isr: 0.01}
+    base: ganancia
+    base_estado: verificada
+    push: sin_retencion
+    parlay: una_vez_por_boleto
+""", encoding="utf-8")
+    monkeypatch.setattr(config, "RUTA_CASAS", ruta)
+
+
+def test_el_perfil_activo_sale_del_archivo_y_de_la_variable(tmp_path, monkeypatch):
+    monkeypatch.delenv(VARIABLE_IMPUESTOS, raising=False)
+    assert perfil_activo() == MX
+    _otro_archivo(tmp_path, monkeypatch)
+    assert perfil_activo() == MX
+    monkeypatch.setenv(VARIABLE_IMPUESTOS, "otro_lugar")
+    assert (perfil_activo().nombre, perfil_activo().tasa, perfil_activo().base) == ("otro_lugar", 0.01, "ganancia")
+    monkeypatch.setenv(VARIABLE_IMPUESTOS, "no_existe")
+    with pytest.raises(ValueError, match=VARIABLE_IMPUESTOS):
+        perfil_activo()
+
+
+@pytest.mark.parametrize("valor", [None, "", "mx_cdmx", "mx_cdxm"])
+def test_un_perfil_que_no_existe_detiene_el_arranque(valor):
+    """La app (`uvicorn golmodel.api.main:app`) no carga con un perfil desconocido y dice cuál es; sin la variable arranca."""
+    env = {k: v for k, v in os.environ.items() if k != VARIABLE_IMPUESTOS} | {"PYTHONPATH": str(RAIZ / "src")}
+    if valor is not None:
+        env[VARIABLE_IMPUESTOS] = valor
+    r = subprocess.run([sys.executable, "-c", "import golmodel.api.main"], cwd=RAIZ, env=env, capture_output=True, text=True, timeout=120)
+    if valor == "mx_cdxm":
+        assert r.returncode != 0
+        assert re.search(r"ValueError: GOLMODEL_IMPUESTOS='mx_cdxm' no es un perfil de config/casas\.yaml\. Hay: mx_cdmx", r.stderr), r.stderr
+    else:
+        assert r.returncode == 0, r.stderr
+
+
+def test_la_variable_esta_en_el_ejemplo_con_su_explicacion():
+    lineas = (RAIZ / ".env.example").read_text(encoding="utf-8").splitlines()
+    i = lineas.index(f"{VARIABLE_IMPUESTOS}=")
+    assert lineas[i - 1].startswith("#") and any(x.startswith(f"# {VARIABLE_IMPUESTOS}:") and "mx_cdmx" in x for x in lineas[:i])
+
+
+# ------------------------------------------------------------------ huellas
+
+def test_el_perfil_entra_en_la_huella_de_las_reglas():
+    """Dos perfiles que retienen distinto son reglas distintas; el nombre y si la base ya se comprobó no cambian ninguna cuenta."""
+    cfg = cargar()
+    mx = hash_reglas(cfg, MX)
+    assert re.fullmatch(r"[0-9a-f]{16}", mx) and mx == hash_reglas(cargar(), MX) != hash_config(cfg)
+    otros = [PerfilImpuestos("mx_cdmx", (("isr", 0.01),), "pago_bruto", "sin_resolver"),
+             PerfilImpuestos("mx_cdmx", (("isr", 0.01), ("local", 0.06)), "ganancia", "sin_resolver")]
+    assert len({mx, *(hash_reglas(cfg, x) for x in otros)}) == 3
+    assert hash_reglas(cfg, PerfilImpuestos("otro", (("todo", 0.07),), "pago_bruto", "verificada")) == mx
+    otra = copy.deepcopy(cfg)
+    otra["valor"]["umbral_edge"] = 0.05
+    assert hash_reglas(otra, MX) != mx
+
+
+@pytest.mark.parametrize("base", ["pago_bruto", "ganancia"])
+def test_sin_impuestos_las_reglas_son_las_de_siempre(base):
+    cfg = cargar()
+    assert hash_reglas(cfg, PerfilImpuestos("sin", (("isr", 0.0),), base, "verificada")) == hash_config(cfg)

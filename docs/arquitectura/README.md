@@ -96,7 +96,7 @@ y puesto al día con cada cambio que se une después.
 |---|---|---|
 | R8 | Las pantallas solo hablan con la API por HTTP; no calculan probabilidades ni dinero | en parte (imports: sí; `web/app.js` todavía calcula) |
 | R13 | Cada deporte es un paquete aislado `motor_<x>/` con el contrato de cuatro funciones y tablas `<x>_*` | sí |
-| R29 | EV, cuota mínima, stake y ganancia salen solo de `motor/valor.py` y `motor/bankroll.py`, con cuota neta de impuestos | (objetivo); la parte «neta», en el [ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md) |
+| R29 | EV, cuota mínima, stake y ganancia salen solo de `motor/valor.py` y `motor/bankroll.py`, con cuota neta de impuestos ([ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md)) | en parte (13 archivos en la lista de [07](07_decision.md)) |
 | R30 | Toda cuota manual, pick, boleto registrado y liquidación lleva el `casa_id` de una casa real; la casa de referencia nunca es la de ejecución | (objetivo); [ADR 0009](adr/0009-tres-probabilidades-y-casas.md) |
 | R32 | Nada que cambie una probabilidad mostrada o un stake se activa por ser el mínimo de una rejilla: exige prueba prerregistrada, histéresis y modo sombra | (objetivo); [ADR 0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) |
 
