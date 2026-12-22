@@ -69,13 +69,17 @@ La app corre en tu computadora (encendida, con Docker abierto); el celular o la 
 printf '\nAPP_PASSWORD=TuClaveAdmin\nAPP_VIEWER_PASSWORD=ClaveParaTuAmigo\n' >> .env
 ```
 ```bash
+printf '\nAPP_SECRET=%s\n' "$(openssl rand -hex 32)" >> .env
+```
+```bash
 docker compose up -d --force-recreate
 ```
 Cambia `TuClaveAdmin` y `ClaveParaTuAmigo` por claves largas, **solo letras y números**.
+- **Llave de las sesiones** (`APP_SECRET`, la crea el segundo comando): la pantalla completa (8501) y la API la comparten para reconocerse; si falta, la pantalla te dice cómo crearla. No la escribes al entrar ni se la das a nadie.
 - **Administrador** (`APP_PASSWORD`): todo, incluido actualizar, capturar cuotas y resolver nombres.
 - **Consulta** (`APP_VIEWER_PASSWORD`): ve todo, no puede cambiar nada. Es la que le das a tu amigo.
 - En el login puedes marcar **"Recordarme en este dispositivo (30 días)"**: el enlace de esa pestaña queda como llave; agrégala a la pantalla de inicio de tu celular. No compartas ese enlace.
-- 5 intentos fallidos bloquean el acceso 5 minutos. Cambiar cualquier contraseña invalida los enlaces "recordados".
+- 5 intentos fallidos bloquean el acceso 5 minutos. Cambiar cualquier contraseña o `APP_SECRET` cierra **todas** las sesiones y los enlaces "recordados", también los de quien no cambió de clave: cada quien vuelve a entrar.
 
 **En tu WiFi (casa):**
 ```bash
@@ -177,7 +181,7 @@ En **🎯 Qué meter → 🎫 Tickets**: las 3 combinaciones MÁS probables de 5
 Render sirve **la PWA y la API** (`https://<tu-servicio>.onrender.com/app/`, y `/` redirige ahí) con contraseña; el worker de cierre corre en el mismo contenedor. Streamlit ya no se expone en Render (sigue en tu computadora con `docker compose`).
 Si ya tienes el servicio `golmodelv2` y la base `golmodel-db` creados (no se crea nada nuevo ni se paga de más):
 1. **Rama:** el servicio sigue `main` con el código viejo. Cambia la rama del servicio a `v3` (Settings → Branch) o fusiona `v3` en `main`. Render redespliega solo.
-2. **Variables** (Environment del servicio, **nunca en el chat ni en el repo**): `APP_PASSWORD` (admin), `APP_VIEWER_PASSWORD` (solo consulta), `APP_SECRET` (si alguna vez pegaste un enlace con `?s=admin…` en un chat, **rota `APP_SECRET`**: invalida esos enlaces), `API_FOOTBALL_KEY`, `ODDS_API_KEY`, `FOOTBALL_DATA_ORG_KEY` y `ANTHROPIC_API_KEY` (lectura de capturas en Cuotas; opcional `ANTHROPIC_MODEL`). Sin `APP_PASSWORD` la API responde 503 a propósito.
+2. **Variables** (Environment del servicio, **nunca en el chat ni en el repo**): `APP_PASSWORD` (admin), `APP_VIEWER_PASSWORD` (solo consulta), `APP_SECRET` (**obligatoria**: la llave que firma las sesiones, un valor largo al azar como el que da `openssl rand -hex 32`; si alguna vez pegaste un enlace con `?s=admin…` en un chat, **rota `APP_SECRET`**: invalida esos enlaces), `API_FOOTBALL_KEY`, `ODDS_API_KEY`, `FOOTBALL_DATA_ORG_KEY` y `ANTHROPIC_API_KEY` (lectura de capturas en Cuotas; opcional `ANTHROPIC_MODEL`). Sin `APP_PASSWORD` o sin `APP_SECRET` la API responde 503 a propósito: la pantalla de acceso y el log del servicio («ACCESO CERRADO») dicen cuál falta. En Render, `UI_BIND` nunca abre la app sin contraseña.
 3. Las migraciones se aplican solas en la primera petición. Abre `https://<tu-servicio>.onrender.com/app/`, entra y revisa **Datos → Llaves del servidor**.
 4. **Calibrador validado:** el backtest real corrió en tu Mac, así que la versión `oos_real` vive en tu base local. Sin ella, Render queda en calibración provisional (Beta no se activa). Para llevarla, desde la carpeta del proyecto en tu Mac (Docker corriendo y la app de Render ya abierta una vez, para que existan las tablas): `bash scripts/copiar_calibracion_a_render.sh`. Te pide la External Database URL de Render (Render → `golmodel-db` → Connect → External) con entrada oculta, inserta solo esa versión (no duplica si lo repites) y verifica que coincide con la local. Después, en la app, **Datos → Actualizar datos → Recalcular con mis cuotas** para que los tickets salgan ya con la calibración validada. Límite honesto: la calibración se ajustó con los datos de tu base local; si el histórico de Render difiere mucho del tuyo, los números cambian algo.
 5. **Datos:** en la app, **Datos → Actualizar datos** y luego **Diario / Qué meter**. Si la base está vacía: `python scripts/cargar_historico.py --temporadas 5 --sin-xg` desde la pestaña Shell.

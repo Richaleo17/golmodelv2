@@ -3,8 +3,11 @@
 * Modo `abierto` (sin contraseñas y escuchando solo en la computadora local, `UI_BIND=127.0.0.1`): la API funciona como siempre (desarrollo, tests).
 * Modo `login` (hay `APP_PASSWORD`): toda ruta que no sea pública exige `Authorization: Bearer <token>`; el token lo emite `POST /auth/login`. El rol `lector` solo puede
   consultar (GET/HEAD/OPTIONS): cualquier otro método devuelve 403, aunque alguien manipule la pantalla.
-* Modo `sin_clave` (abierta a la red SIN contraseña) y `config_invalida` (contraseña de lector sin contraseña de administrador): nada se sirve (503). Fail-closed.
-* Sin `UI_BIND`, en Render (la plataforma define `RENDER`) se asume abierta a la red; fuera de Render, solo local.
+* Modo `sin_clave` (abierta a la red SIN contraseña), `config_invalida` (contraseña de lector sin contraseña de administrador) y `sin_secreto` (en Render, sin
+  `APP_SECRET`): nada se sirve (503). Fail-closed.
+* En Render (la plataforma define `RENDER`) la app siempre está abierta a la red, diga lo que diga `UI_BIND`; fuera de Render, sin `UI_BIND`, solo local.
+
+La pantalla de Streamlit (`ui/app.py`) decide con la misma función `modo`.
 
 Públicas: `/salud`, `/auth/*` y la PWA estática (`/app/...`, que no contiene datos). Los datos siempre pasan por el candado.
 """
@@ -15,9 +18,12 @@ from collections.abc import Mapping
 from golmodel import acceso
 
 PUBLICAS = {"/", "/salud", "/_stcore/health", "/auth/login", "/auth/estado"}
+_DONDE = "(en Render, en Environment del servicio; en tu computadora, en el archivo .env) y reinicia"
 MENSAJE_MODO = {
-    "sin_clave": "La app está abierta a la red pero no tiene contraseña: define APP_PASSWORD en .env y reinicia (docker compose up -d).",
-    "config_invalida": "Hay APP_VIEWER_PASSWORD pero falta APP_PASSWORD: define también la contraseña de administrador.",
+    "sin_clave": f"La app está abierta a la red pero no tiene contraseña: define APP_PASSWORD {_DONDE}.",
+    "config_invalida": f"Hay APP_VIEWER_PASSWORD pero falta APP_PASSWORD: define también la contraseña de administrador {_DONDE}.",
+    "sin_secreto": "Falta APP_SECRET, la llave que firma las sesiones: en Render, en Environment del servicio, agrégala con un valor largo al azar, "
+                   "guarda y vuelve a desplegar.",
 }
 METODOS_LECTURA = {"GET", "HEAD", "OPTIONS"}
 
@@ -27,8 +33,11 @@ def es_publica(ruta: str) -> bool:
 
 
 def modo(env: Mapping[str, str]) -> str:
+    """'abierto' | 'login' | los modos de `MENSAJE_MODO`, en los que no se sirve nada."""
+    en_render = bool(env.get("RENDER"))
     admin, lector = acceso.claves_desde_env(env)
-    return acceso.modo_acceso(admin, lector, env.get("UI_BIND", "0.0.0.0" if env.get("RENDER") else "127.0.0.1"))
+    m = acceso.modo_acceso(admin, lector, "0.0.0.0" if en_render else env.get("UI_BIND", "127.0.0.1"))
+    return "sin_secreto" if m == "login" and en_render and not acceso.app_secret(env) else m
 
 
 def decidir(metodo: str, ruta: str, authorization: str | None, env: Mapping[str, str]) -> tuple[int | None, str | None, str | None]:
