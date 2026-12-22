@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -150,7 +151,10 @@ def servidor(admin_dsn):
             admin.execute(orden)
 
         def bases(self) -> set[str]:
-            return {r[0] for r in admin.execute("SELECT datname FROM pg_database").fetchall()}
+            """Las que solo pueden venir de aquí, porque otros archivos de pruebas pueden estar creando las suyas en el mismo servidor: las
+            de estas pruebas y las que crea el script, por su nombre o por su número (lo elige él, de 2^30 en adelante)."""
+            return {r[0] for r in admin.execute("SELECT datname FROM pg_database WHERE oid >= 1073741824 "
+                                                "OR datname ~ '^golmodel_(resp|simulacro|retirada)_'").fetchall()}
 
         def crear_vacia(self) -> str:
             n = self.nombre()
@@ -659,10 +663,12 @@ def test_lo_que_dejo_un_corte_de_golpe_se_retira_y_se_avisa_en_el_siguiente(serv
 # ------------------------------------------------------------------ ✓ solo sobre una copia que sí se puede restaurar
 @pytest.fixture(scope="module")
 def otra_base(servidor) -> str:
+    """Comprimida pasa de 1 MB: se copia y se relee en varias partes."""
     base = servidor.crear_vacia()
     with servidor.conectar(base) as c:
         c.execute("CREATE SCHEMA golmodel")
-        c.execute("CREATE TABLE golmodel.otra AS SELECT g AS id, md5(g::text) AS t FROM generate_series(1, 5000) g")
+        c.execute("CREATE TABLE golmodel.otra AS SELECT g AS id, string_agg(md5(g || '-' || i), '') AS t "
+                  "FROM generate_series(1, 5000) g, generate_series(1, 20) i GROUP BY g")
     return base
 
 
@@ -700,6 +706,7 @@ def test_el_nombre_de_una_copia_terminada_no_se_vuelve_a_usar(servidor, origen, 
     primero = respaldar.respaldar(servidor.url_de(origen), tmp_path, ahora=AHORA)
     antes = primero.read_bytes()
     segundo = respaldar.respaldar(servidor.url_de(otra_base), tmp_path, ahora=AHORA)
+    assert segundo.stat().st_size > 1 << 20
     assert primero.read_bytes() == antes and _dumps(tmp_path) == sorted([primero.name, segundo.name])
     assert restaurar.restaurar(segundo, servidor.url)["filas"] == 5000
 
@@ -717,8 +724,82 @@ def test_la_rotacion_no_quita_copias_de_otra_base_ni_la_recien_hecha(servidor, o
     assert _dumps(tmp_path) == sorted([otra.name, tarde.name, lento[0].name])
 
 
-@pytest.mark.parametrize("dano", ["cortado", "de otra base"])
-def test_una_copia_que_no_trae_lo_que_se_conto_no_se_da_por_buena(servidor, origen, otra_base, tmp_path, monkeypatch, dano):
+@dataclass
+class Partes:
+    """Dónde empieza y acaba cada parte de un archivo de `pg_dump -Fc`: cabecera, índice y un bloque por tabla."""
+    cabecera: int                                                           # dónde acaba
+    indice: int
+    bloques: list[tuple[int, int]]                                          # (dónde empieza, dónde acaba)
+
+    @property
+    def mayor(self) -> tuple[int, int]:
+        return max(self.bloques, key=lambda b: b[1] - b[0])
+
+
+def _partes(datos: bytes) -> Partes:
+    """Lee la estructura como pg_restore (formato 1.16, el de PostgreSQL 17 y 18; ver pg_backup_archiver.c y pg_backup_custom.c)."""
+    assert datos[:8] == b"PGDMP\x01\x10\x00", "otra versión del formato: hay que revisar esta función"
+    entero, posicion, p = datos[8], datos[9], 12                            # cuánto miden; siguen el formato y la compresión
+
+    def numero() -> int:
+        nonlocal p
+        p += 1 + entero
+        return int.from_bytes(datos[p - entero:p], "little") * (-1 if datos[p - entero - 1] else 1)
+
+    def texto() -> bool:
+        nonlocal p
+        largo = numero()
+        p += max(largo, 0)
+        return largo >= 0
+
+    def varios(leer, n: int) -> None:
+        for _ in range(n):
+            leer()
+
+    varios(numero, 7)                                                       # la fecha
+    varios(texto, 3)                                                        # la base y las dos versiones
+    cabecera, con_datos = p, 0
+    for _ in range(numero()):
+        varios(numero, 2)
+        varios(texto, 4)
+        numero()
+        varios(texto, 6)
+        numero()
+        varios(texto, 2)
+        while texto():                                                      # de qué otras entradas depende
+            pass
+        con_datos += datos[p] != 3                                          # 3: esa entrada no tiene bloque
+        p += 1 + posicion
+    indice, bloques = p, []
+    for _ in range(con_datos):
+        inicio, p = p, p + 1
+        assert datos[inicio] == 1                                           # 1: datos de una tabla
+        numero()
+        while trozo := numero():
+            p += trozo
+        bloques.append((inicio, p))
+    return Partes(cabecera, indice, bloques)
+
+
+# Un corte en cada parte del archivo. Se calculan de su estructura: lo que mide cada parte cambia con la versión y la compresión.
+CORTES = {
+    "vacío": lambda x: 0,
+    "a media cabecera": lambda x: x.cabecera // 2,
+    "a medio índice": lambda x: (x.cabecera + x.indice) // 2,
+    "sin ningún bloque": lambda x: x.indice,
+    "a medio bloque": lambda x: sum(x.mayor) // 2,
+    "al acabar un bloque": lambda x: x.mayor[1],
+    "sin el último bloque": lambda x: x.bloques[-1][0],
+    "sin el último byte": lambda x: x.bloques[-1][1] - 1,
+}
+
+
+def _alterar(datos: bytes, donde: int) -> bytes:
+    return datos[:donde] + bytes([datos[donde] ^ 1]) + datos[donde + 1:]
+
+
+@pytest.mark.parametrize("dano", [*CORTES, "bytes de más", "índice alterado", "bloque alterado", "de otra base"])
+def test_si_lo_que_quedo_en_el_disco_no_es_lo_que_entrego_pg_dump_no_se_da_por_bueno(servidor, origen, otra_base, tmp_path, monkeypatch, dano):
     """pg_dump terminó sin error, pero lo que quedó en el disco no es lo que dice el manifiesto."""
     ajena = respaldar.respaldar(servidor.url_de(otra_base), tmp_path / "ajena")
     copias = tmp_path / "copias"
@@ -726,12 +807,69 @@ def test_una_copia_que_no_trae_lo_que_se_conto_no_se_da_por_buena(servidor, orig
 
     def danar(destino: Path) -> None:
         datos = destino.read_bytes()
-        destino.write_bytes(datos[:len(datos) * 3 // 4] if dano == "cortado" else ajena.read_bytes())
+        partes = _partes(datos)
+        if dano in CORTES:
+            datos = datos[:CORTES[dano](partes)]
+        elif dano == "bytes de más":
+            datos += b"\0"
+        elif dano == "de otra base":
+            datos = ajena.read_bytes()
+        else:
+            datos = _alterar(datos, datos.index(b"CREATE TABLE") if dano == "índice alterado" else sum(partes.mayor) // 2)
+        destino.write_bytes(datos)
 
     _a_media_copia(monkeypatch, "después", danar)
-    with pytest.raises(respaldar.Error):
+    with pytest.raises(respaldar.Error, match="no es lo que entregó pg_dump"):
         respaldar.respaldar(servidor.url_de(origen), copias, conservar=1, ahora=AHORA + timedelta(days=7))
     assert sorted(copias.iterdir()) == sorted([buena, respaldar.manifiesto_de(buena)])
+
+
+def test_si_pg_dump_entrega_menos_y_dice_que_termino_bien_no_se_da_por_bueno(servidor, origen, tmp_path, monkeypatch):
+    completo = respaldar.respaldar(servidor.url_de(origen), tmp_path / "completo").read_bytes()
+    entregado, copias, original = tmp_path / "entregado", tmp_path / "copias", respaldar.Cliente.orden
+    monkeypatch.setattr(respaldar.Cliente, "orden", lambda self, herramienta, *a: (["cat", str(entregado)], dict(os.environ))
+                        if herramienta == "pg_dump" else original(self, herramienta, *a))
+    for nombre, corte in CORTES.items():
+        entregado.write_bytes(completo[:corte(_partes(completo))])
+        with pytest.raises(respaldar.Error, match="pg_restore no pudo leer"):
+            pytest.fail(f"{nombre}: {respaldar.respaldar(servidor.url_de(origen), copias)}")
+        assert list(copias.iterdir()) == [], nombre
+    entregado.write_bytes(completo)
+    assert respaldar.respaldar(servidor.url_de(origen), copias).read_bytes() == completo
+
+
+def test_una_copia_que_no_trae_lo_que_se_conto_no_se_da_por_buena(servidor, origen, tmp_path, monkeypatch):
+    original = respaldar.contar
+    monkeypatch.setattr(respaldar, "contar", lambda s: {**original(s), "golmodel.cuotas": 1_000_000})
+    with pytest.raises(respaldar.Error, match="golmodel.cuotas: se contaron 1000000 y trae 9"):
+        respaldar.respaldar(servidor.url_de(origen), tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("modo", ["r+b", "ab"])
+def test_el_archivo_acaba_con_su_ultimo_bloque(servidor, origen, tmp_path, monkeypatch, modo):
+    """Después no queda nada, porque ahí un corte no se notaría. Tampoco donde todo lo que se escribe va al final («ab»), y lo que pg_dump
+    quisiera reescribir al terminar quedaría como una cola."""
+    abrir, veces = Path.open, []
+
+    def open_(ruta, mode="r", *a, **kw):
+        if ruta.suffix == ".parcial" and mode == "r+b":
+            veces.append(mode)
+            mode = modo
+        return abrir(ruta, mode, *a, **kw)
+
+    monkeypatch.setattr(Path, "open", open_)
+    datos = respaldar.respaldar(servidor.url_de(origen), tmp_path).read_bytes()
+    assert veces and _partes(datos).bloques[-1][1] == len(datos)
+
+
+def test_restaurar_rechaza_un_archivo_cortado_alterado_o_con_bytes_de_mas_antes_de_conectarse(archivo_cualquiera, monkeypatch):
+    monkeypatch.setattr(restaurar, "elegir_cliente", lambda *a, **kw: pytest.fail("no debió conectarse"))
+    bueno = archivo_cualquiera.read_bytes()
+    for malo in [*(bueno[:n] for n in range(len(bueno))), *(_alterar(bueno, n) for n in range(len(bueno))), bueno + b"\0", bueno * 2]:
+        archivo_cualquiera.write_bytes(malo)
+        with pytest.raises(respaldar.Error, match="huella"):
+            restaurar.restaurar(archivo_cualquiera, "postgresql://no-se-usa/x")
 
 
 def test_una_copia_compartible_se_restaura_aunque_otras_tablas_dependan_de_las_personas(servidor, tmp_path):
@@ -963,14 +1101,15 @@ def test_en_base_vacia_no_deja_nada_si_algo_no_cuadra(servidor, origen, tmp_path
     archivo = respaldar.respaldar(servidor.url_de(origen), tmp_path)
     vacia, completo = servidor.crear_vacia(), archivo.read_bytes()
     bueno = json.loads(respaldar.manifiesto_de(archivo).read_text(encoding="utf-8"))
-    if dano == "conteos":
-        _editar_manifiesto(archivo, conteos={**bueno["conteos"], "golmodel.cuotas": 1_000_000})
-    else:
-        archivo.write_bytes(completo[:len(completo) * 3 // 4])
-        _editar_manifiesto(archivo, sha256=respaldar.huella(archivo))
-    with pytest.raises(respaldar.Error):
-        restaurar.restaurar(archivo, servidor.url_de(vacia), en_base_vacia=True)
-    assert _tablas(servidor, vacia) == []
+    for corte in CORTES.values() if dano == "archivo cortado" else [None]:
+        if corte:                                                           # aunque la huella no lo hubiera notado
+            archivo.write_bytes(completo[:corte(_partes(completo))])
+            _editar_manifiesto(archivo, sha256=respaldar.huella(archivo))
+        else:
+            _editar_manifiesto(archivo, conteos={**bueno["conteos"], "golmodel.cuotas": 1_000_000})
+        with pytest.raises(respaldar.Error, match="pg_restore no pudo leer" if corte else "golmodel.cuotas"):
+            restaurar.restaurar(archivo, servidor.url_de(vacia), en_base_vacia=True)
+        assert _tablas(servidor, vacia) == []
     archivo.write_bytes(completo)
     _editar_manifiesto(archivo, **bueno)
     restaurar.restaurar(archivo, servidor.url_de(vacia), en_base_vacia=True)                # y se puede repetir en la misma
@@ -1033,16 +1172,11 @@ class Creando:
         self.p.communicate()
 
 
-def _de_estas_pruebas(servidor) -> set[str]:
-    """Las bases que solo pueden venir de aquí: otros archivos de pruebas pueden estar creando las suyas en el mismo servidor."""
-    return {b for b in servidor.bases() if b.startswith(("golmodel_resp_", "golmodel_simulacro_", "golmodel_retirada_"))}
-
-
 @pytest.mark.parametrize("senal, al_grupo", [(signal.SIGTERM, False), (signal.SIGINT, False), (signal.SIGINT, True)])
 @pytest.mark.parametrize("modo", ["--base", "--simulacro"])
 def test_una_senal_mientras_se_crea_la_base_no_la_deja_olvidada(servidor, origen, tmp_path, senal, al_grupo, modo):
     archivo = respaldar.respaldar(servidor.url_de(origen), tmp_path)
-    antes, nueva = _de_estas_pruebas(servidor), servidor.nombre()
+    antes, nueva = servidor.bases(), servidor.nombre()
     with Creando(servidor, archivo, *([modo, nueva] if modo == "--base" else [modo])) as r:
         if al_grupo:
             os.killpg(r.p.pid, senal)                                       # Ctrl-C en la terminal le llega a todo el grupo
@@ -1052,7 +1186,7 @@ def test_una_senal_mientras_se_crea_la_base_no_la_deja_olvidada(servidor, origen
         r.soltar()
         err = r.terminar()
     assert r.p.returncode == 1 and "✗ Interrumpido" in err and "se retiró" in err and "Traceback" not in err
-    assert _de_estas_pruebas(servidor) == antes
+    assert servidor.bases() == antes
     if modo == "--base":
         assert restaurar.restaurar(archivo, servidor.url, base=nueva)["filas"] > 0           # y el nombre sigue libre
 
@@ -1070,7 +1204,7 @@ def test_si_no_se_pudo_retirar_la_base_se_avisa_cual_es(servidor, origen, tmp_pa
 
 def test_una_senal_mientras_se_borra_la_copia_de_prueba_no_la_deja(servidor, origen, tmp_path, monkeypatch, capfd):
     archivo = respaldar.respaldar(servidor.url_de(origen), tmp_path)
-    antes, original, hecho = _de_estas_pruebas(servidor), respaldar.Sesion.filas, []
+    antes, original, hecho = servidor.bases(), respaldar.Sesion.filas, []
 
     def filas(self, sql):
         if sql.startswith("DROP DATABASE") and not hecho:
@@ -1085,7 +1219,7 @@ def test_una_senal_mientras_se_borra_la_copia_de_prueba_no_la_deja(servidor, ori
     with pytest.raises(SystemExit):
         restaurar.main([str(archivo), "--simulacro"])
     assert hecho and "se retiró" in "".join(capfd.readouterr())
-    assert _de_estas_pruebas(servidor) == antes
+    assert servidor.bases() == antes
 
 
 def test_retirar_busca_la_base_por_su_numero_y_dice_si_no_la_encuentra(servidor):
