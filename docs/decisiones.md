@@ -743,3 +743,26 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **`config/casas.yaml` estricto:** una clave repetida o un perfil con nombre que no es texto detienen la carga y dicen cuál es.
 * **EV sospechoso:** mide cuánto se aleja la cuota de la probabilidad, para dudar del dato. Se compara sin impuestos, como antes.
 * **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 (b) · La configuración se valida al cargar, con topes de dinero escritos
+
+* **Qué hace:** `config.py` compara `config/config.yaml` y `config/v3_umbrales.yaml` con un esquema (`ESQUEMA`, `ESQUEMA_V3`): claves, tipos y
+  rangos. Si algo no cuadra no carga, y el mensaje trae todas las fallas juntas: archivo, clave y qué hacer.
+* **Detiene la carga:** una clave desconocida o repetida, una que se usa y falta, un tipo o un rango imposible, un decimal con coma.
+* **No la detiene:** que falte una clave que ningún código lee. Esas claves se siguen aceptando hasta que se borren.
+* **Política de topes** (invariantes 4, 5 y 10). El archivo puede ser más prudente, nunca pasarse:
+
+| Qué | Tope |
+|---|---|
+| Fracción de Kelly en simples / en parlays (también en modo Beta) | 0.25 / 0.10 |
+| Stake máximo por simple / por parlay (también las soñadoras) | 2u / 0.5u |
+| Exposición diaria | 5u |
+| 1u, como parte de la banca | 5 % |
+| Casas para el consenso, en los dos archivos | 3 o más |
+| Recargo del umbral sin la casa de referencia | 0.02 o más |
+| Reserva de cada proveedor | hasta 30 % de su plan |
+
+* **Cómo se cambia un tope:** primero aquí, con su motivo, y después en `config.py` y `tests/test_config.py`.
+* **Casas:** la de ejecución y las listas de casas se pasan a minúsculas al cargar.
+* **Ningún valor cambió:** lo cargado y su huella son los mismos que antes.
+* **Datos ya guardados:** no se tocan.
