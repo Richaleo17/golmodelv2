@@ -369,6 +369,8 @@ def test_tarjetas_modelo_y_mosaicos_del_diario(bd):
     assert claves == {"corners", "tarjetas"}
     for m in mos:
         assert 0.55 <= m["p"] < 1 and (m["pick"].startswith("Más de") or m["pick"].startswith("Menos de"))
+        assert m["cuota_min"] == pytest.approx(1.08 / m["p"]) and m["cuota_min_estimada"] is True          # solo modelo: todos los recargos
+        assert m["cuota_min"] <= m["cuota_min_mostrar"] < m["cuota_min"] + 0.01 and m["umbral"] == pytest.approx(0.08)
     assert mx.mosaicos_extra(bd, cfg, "MX1", liga["id"], ids[0], ids[1], None, AHORA) == []   # liga sin estadísticas
 
 

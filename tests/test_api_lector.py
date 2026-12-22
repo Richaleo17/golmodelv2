@@ -179,7 +179,7 @@ def _avisos_de_la_app() -> list[str]:
             salida += cadena.obtener(Solicitud(cap, "LIGA_MX")).avisos
     salida += [a.removeprefix("DEGRADA:").strip() for a in validador_casa_referencia("pinnacle")([])]
     ap = [Apuesta(f"s:{i}:{sel}", "simple", frozenset({i // 2}), stake, 0.1) for i, (sel, stake) in
-          enumerate([("1X2:1", 2.0), ("OU:2.5:over", 1.25), ("AH:-1.0:local", 2.0), ("BTTS:si", 0.0), ("DC:1X", 2.0), ("ANOTA:local:si", 1.5)])]
+          enumerate([("1X2:1", 2.0), ("OU:2.5:over", 1.25), ("AH:-1.0:local", 2.0), ("BTTS:si", 0.0), ("DC:1X", 2.0), ("ANOTA:local:si", 1.5), ("1X2:X", float("nan"))])]
     for tope in (3.0, 2.0):
         salida += [f"{a.id}: {a.nota}" for a in asignar_exposicion(ap, max_diaria_u=tope, max_simples_por_partido=1).excluidas if a.nota]
     return sorted(set(salida))
@@ -190,6 +190,7 @@ def _avisos_de_la_app() -> list[str]:
     "Sin partidos programados en los próximos días: no se consultaron cuotas (así no se gastan créditos).",
     "V3: config/v3_umbrales.yaml no cargada; sin ticket V3 (no se usa independencia).",
     "Modelo con 9 días sin reajuste",
+    "Partido 41 · AH:local:-1.0: cuota o probabilidad no válida; no se evaluó.",
 ])
 def test_los_avisos_de_la_app_llegan_iguales_al_lector(aviso):
     assert lector.frase(aviso) == aviso

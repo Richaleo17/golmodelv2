@@ -10,17 +10,44 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from golmodel.casas import PerfilImpuestos
+from golmodel.motor.valor import cuota_neta
+
+
+def _validar(cuota: float, *probabilidades: float) -> None:
+    """ValueError si la cuota no es finita y mayor que 1 o si una probabilidad no está en (0, 1). Un dato así no dice que falte valor
+    (eso es f* <= 0): dice que no se puede calcular, y quien llama decide qué hacer. Con NaN las dos comparaciones son falsas."""
+    if not 1.0 < cuota < math.inf:
+        raise ValueError(f"cuota={cuota} inválida")
+    if not all(0.0 < p < 1.0 for p in probabilidades):
+        raise ValueError(f"probabilidad fuera de (0, 1): {probabilidades}")
+
 
 def kelly(p: float, cuota: float) -> float:
+    _validar(cuota, p)
     b = cuota - 1.0
     return (b * p - (1.0 - p)) / b
 
 
 def kelly_push(p_gana: float, p_pierde: float, cuota: float) -> float:
+    _validar(cuota, p_gana, p_pierde)
+    if p_gana + p_pierde > 1.0 + 1e-9:
+        raise ValueError(f"p_gana + p_pierde = {p_gana + p_pierde} pasa de 1")
     b = cuota - 1.0
-    if p_gana + p_pierde <= 0:
-        return 0.0
     return (b * p_gana - p_pierde) / (b * (p_gana + p_pierde))
+
+
+def kelly_neto(p_gana: float, cuota: float, perfil: PerfilImpuestos, *, p_pierde: float | None = None) -> float:
+    """f* con lo que de verdad se cobra. Recibe la cuota BRUTA de la casa. 0 si ni ganando se recupera lo apostado (cuota neta de 1 o
+    menos): el dato es válido, pero no hay apuesta. ValueError si la cuota o las probabilidades no son válidas."""
+    probabilidades = (p_gana,) if p_pierde is None else (p_gana, p_pierde)
+    _validar(cuota, *probabilidades)
+    if sum(probabilidades) > 1.0 + 1e-9:
+        raise ValueError(f"p_gana + p_pierde = {sum(probabilidades)} pasa de 1")
+    neta = cuota_neta(cuota, perfil)
+    if neta <= 1.0:
+        return 0.0
+    return kelly(p_gana, neta) if p_pierde is None else kelly_push(p_gana, p_pierde, neta)
 
 
 def log_crecimiento(p: float, cuota: float, f: float) -> float:
@@ -39,7 +66,9 @@ def log_crecimiento_push(p_gana: float, p_pierde: float, cuota: float, f: float)
 
 
 def stake_u(f_estrella: float, *, fraccion: float, max_u: float, unidad_pct: float) -> float:
-    """Stake en unidades (1u = unidad_pct de la banca). 0 si f* <= 0."""
+    """Stake en unidades (1u = unidad_pct de la banca). 0 si f* <= 0; ValueError si f* no es un número finito."""
+    if not math.isfinite(f_estrella):
+        raise ValueError(f"f*={f_estrella} inválida")
     if f_estrella <= 0:
         return 0.0
     return round(min(fraccion * f_estrella / unidad_pct, max_u), 3)
@@ -69,12 +98,23 @@ def asignar_exposicion(apuestas: list[Apuesta], *, max_diaria_u: float,
 
     Simples y parlays comparten el límite. Un partido que aparece en varias
     apuestas cuenta en cada una (exposición correlacionada).
+
+    El límite se lleva en milésimas de unidad, como se guarda el stake: ninguna apuesta se acepta con stake 0. Sin un límite
+    que sea un número, o con un stake que no lo sea, no se asigna nada.
     """
+    max_diaria_u = round(max_diaria_u, 3) if math.isfinite(max_diaria_u) else 0.0
     restante = max_diaria_u
     simples_por_partido: dict[int, int] = {}
     aceptadas, excluidas = [], []
-    for a in sorted(apuestas, key=lambda x: x.log_crec, reverse=True):
-        if a.stake_u <= 0:
+    validas = []
+    for a in apuestas:
+        if math.isfinite(a.stake_u) and not math.isnan(a.log_crec):
+            validas.append(a)
+        else:
+            a.nota = "stake no válido"
+            excluidas.append(a)
+    for a in sorted(validas, key=lambda x: x.log_crec, reverse=True):
+        if round(a.stake_u, 3) <= 0:
             a.nota = "sin stake (f* <= 0)"
             excluidas.append(a)
             continue
@@ -91,7 +131,7 @@ def asignar_exposicion(apuestas: list[Apuesta], *, max_diaria_u: float,
         a.stake_final_u = round(min(a.stake_u, restante), 3)
         if a.stake_final_u < a.stake_u:
             a.nota = f"recortada por límite diario ({a.stake_u} -> {a.stake_final_u})"
-        restante -= a.stake_final_u
+        restante = round(restante - a.stake_final_u, 3)
         if a.tipo == "simple":
             simples_por_partido[pid] = simples_por_partido.get(pid, 0) + 1
         aceptadas.append(a)

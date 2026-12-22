@@ -36,6 +36,7 @@ from golmodel.migraciones import aplicar
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
 from golmodel.servicios import modelo as svc_modelo, prediccion, vistas
+from golmodel.servicios.liquidacion import liquidar
 
 RAIZ = Path(__file__).resolve().parents[1]
 
@@ -290,6 +291,48 @@ def test_3_solo_cuotas_sin_duplicar_y_valor_perdido(dsn, cfg, mundo):
     assert perdidos == antes                                    # todos perdieron valor; ninguno se borró
     assert conn.execute("SELECT count(*) AS n FROM predicciones").fetchone()["n"] == 2 * len(HOY)   # versión nueva
     conn.close()
+
+
+def test_valor_que_vuelve_no_duplica(dsn, cfg, mundo):
+    conn = db.conectar(dsn)
+    antes = conn.execute("SELECT id, partido_id, seleccion, stake_u FROM picks ORDER BY id").fetchall()
+    conn.close()
+    mundo.sobrepago = True                                     # el valor que se había perdido vuelve
+    conn, eid, et = correr(dsn, cfg, mundo, "solo_cuotas", AHORA + timedelta(minutes=60))
+    mundo.sobrepago = False
+    assert all(v["estado"] == "ok" for v in et.values()), et
+    assert conn.execute("SELECT id, partido_id, seleccion, stake_u FROM picks ORDER BY id").fetchall() == antes
+    assert et["recalculo_modulos"]["resumen"]["picks_nuevos"] == 0
+    assert sum(float(p["stake_u"]) for p in antes) <= cfg["bankroll"]["exposicion_diaria_max_u"]
+    conn.close()
+
+
+def test_tope_diario_no_se_rellena_al_liquidar(dsn, cfg, mundo):
+    """Los partidos tempranos se juegan y se liquidan; por la tarde sigue habiendo valor en los demás. Nada de esto se guarda."""
+    conn = db.conectar(dsn)
+    try:
+        picks = conn.execute("SELECT partido_id, stake_u FROM picks").fetchall()
+        assert sum(float(p["stake_u"]) for p in picks) == pytest.approx(cfg["bankroll"]["exposicion_diaria_max_u"])
+        ids, ahora = [p["partido_id"] for p in picks], AHORA + timedelta(minutes=90)
+        conn.execute("""UPDATE partidos SET inicio = %s, estado = 'finalizado', goles_local = 2, goles_visitante = 1,
+                        resultado_confirmado = true WHERE id = ANY(%s)""", (AHORA - timedelta(hours=2), ids))
+        for pid in ids:
+            repo.insertar_cuotas(conn, pid, repo.casa_id(conn, "bet365"), [("1X2:1", 2.0), ("OU:2.5:over", 2.0)], "cierre", "odds_api", AHORA)
+        assert liquidar(conn, cfg, ahora)["picks"] == len(picks)
+        libres = [r["id"] for r in conn.execute("SELECT id FROM partidos WHERE estado = 'programado' AND inicio = %s",
+                                                (pd.Timestamp(JORNADA).to_pydatetime(),))]
+        for pid in libres:                                     # la casa paga de más en todos los partidos de la tarde
+            p = conn.execute("""SELECT s.p_adj FROM predicciones_seleccion s JOIN predicciones pr ON pr.id = s.prediccion_id
+                                WHERE pr.partido_id = %s AND s.seleccion = '1X2:1' ORDER BY pr.id DESC LIMIT 1""", (pid,)).fetchone()["p_adj"]
+            repo.insertar_cuotas(conn, pid, repo.casa_id(conn, "bet365"), [("1X2:1", round(1.3 / p, 3))], "actual", "odds_api", ahora)
+        vid, modelo, hp = svc_modelo.cargar_modelo(conn)
+        dia = AHORA.astimezone(ZoneInfo(cfg["zona_horaria"])).date()
+        r = prediccion.recalcular(conn, cfg, modelo, vid, hp, [dia], ahora)
+        assert r["predicciones"] == len(libres) and sum("límite diario alcanzado" in a for a in r["avisos"]) >= 1
+        assert r["picks_nuevos"] == 0 and conn.execute("SELECT count(*) AS n FROM picks").fetchone()["n"] == len(picks)
+    finally:
+        conn.rollback()
+        conn.close()
 
 
 # ------------------------------------------------------------------ cada partido se recalcula por separado

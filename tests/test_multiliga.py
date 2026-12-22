@@ -13,6 +13,8 @@ from golmodel import db
 from golmodel import repositorio as repo
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Pipeline, cargar_historico
+from golmodel.modelos.matriz import matriz_marcadores
+from golmodel.modelos.mercados import probabilidad, probabilidad_push
 from golmodel.servicios import prediccion, sugerencias, vistas
 from golmodel.servicios.modelo import cargar_modelo
 from tests.mundo_multiliga import LIGAS, Mundo, cadenas, configuracion
@@ -173,3 +175,51 @@ def test_panel_detalle_y_picks_coinciden_en_umbral_y_valor(corrida, monkeypatch)
                                                            ("mixta", 0.04), ("mixta", 0.08)}
     mejores = [p["mejor"] for p in dias if p["mejor"]]
     assert mejores and all(m["p_adj"] >= 0.30 for m in mejores)
+
+
+def test_detalle_y_panel_misma_cuota_justa_y_minima(corrida):
+    """El detalle del partido (`/dia`) y el panel dan la misma cuota justa y la misma mínima, también a lo que no tiene precio de
+    mercado propio: las dos salen de la probabilidad de decisión."""
+    mundo, cfg, conn, _, _ = corrida
+    cfg = cfg | {"sugerencias": cfg["sugerencias"] | {"max_por_partido": 99}}
+    dia, ahora = mundo.jornada.tz_convert("America/Mexico_City").date(), mundo.ahora + pd.Timedelta(minutes=1)
+    pan = {p["partido_id"]: p for p in sugerencias.panel(conn, cfg, dia, ahora)["partidos"] if p["prediccion"]}
+    det = {p["partido_id"]: {m["seleccion"]: m for m in p["mercados"]} for p in vistas.dia(conn, cfg, dia, ahora)}
+    campos = ("cuota_justa", "cuota_min", "cuota_min_mostrar", "momio_min", "cuota_min_estimada")
+    vistas_, difieren = {"propia": 0, "derivada": 0}, 0
+    for pid, p in pan.items():
+        for j in p["jugadas"]:
+            m = det[pid][j["seleccion"]]
+            assert [m[k] for k in campos] == [pytest.approx(j[k]) for k in campos], (pid, j["seleccion"])
+            vistas_[m["p_origen"]] += 1
+            difieren += m["p_origen"] == "derivada" and abs(1 / m["p_modelo"] - m["cuota_justa"]) > 0.01
+        ganador = next(t for t in p["mercados"] if t["clave"] == "ganador")
+        sel = "1X2:1" if p["gana"]["lado"] == "local" else "1X2:2"
+        assert ganador["cuota_min"] == pytest.approx(det[pid][sel]["cuota_min"])
+    assert all(vistas_.values()) and difieren                                    # se probaron las dos y el modelo solo decía otra cosa
+
+
+def test_el_detalle_cuenta_la_devolucion_en_la_cuota_minima(corrida):
+    """Hándicap entero: a la cuota mínima, el EV que descuenta la devolución es justo el umbral; a la cuota justa, cero."""
+    mundo, cfg, conn, _, _ = corrida
+    dia, ahora = mundo.jornada.tz_convert("America/Mexico_City").date(), mundo.ahora + pd.Timedelta(minutes=1)
+    vistas_ = 0
+    for p in vistas.dia(conn, cfg, dia, ahora):
+        if not p.get("prediccion"):
+            continue
+        pr = conn.execute("SELECT * FROM predicciones WHERE id = %s", (p["prediccion"]["id"],)).fetchone()
+        consenso = conn.execute("""SELECT bool_or(p_mercado_consenso) AS c FROM predicciones_seleccion
+                                   WHERE prediccion_id = %s AND seleccion IN ('1X2:1', 'OU:2.5:over')""", (pr["id"],)).fetchone()["c"]
+        umbral = 0.08 if consenso else 0.06                      # sin α propio; +2 % si el mercado del que sale es el consenso de casas
+        for m in p["mercados"]:
+            if m["seleccion"] not in ("AH:local:-1.0", "AH:local:+1.0"):
+                continue
+            mk = matriz_marcadores(pr["lambda_mercado_local"], pr["lambda_mercado_visitante"], pr["rho"])
+            a = m["alpha"]
+            gana = a * m["p_modelo"] + (1 - a) * probabilidad(mk, m["seleccion"])
+            devuelve = a * m["p_push"] + (1 - a) * probabilidad_push(mk, m["seleccion"])
+            ev = lambda cuota: gana * (cuota - 1) - (1 - gana - devuelve)                 # noqa: E731
+            assert m["p_origen"] == "derivada" and devuelve > 0
+            assert ev(m["cuota_justa"]) == pytest.approx(0, abs=1e-9) and ev(m["cuota_min"]) == pytest.approx(umbral, abs=1e-9)
+            vistas_ += 1
+    assert vistas_

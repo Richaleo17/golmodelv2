@@ -9,14 +9,18 @@ import numpy as np
 import psycopg
 
 from golmodel.modelos import crs as crs_mod
-from golmodel.modelos.matriz import Matriz
+from golmodel.modelos.matriz import Matriz, matriz_marcadores
 from golmodel.modelos.mercados import PUSH
-from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, ev, ev_con_push, p_suficiente, umbral_efectivo
+from golmodel.momios import cuota_min_mostrada
+from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, cuota_minima, ev, ev_con_push, p_suficiente
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
-from golmodel.servicios.prediccion import MOTIVO_ERROR, vigente
+from golmodel.servicios.prediccion import (
+    EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, p_decision, stake_comprometido, vigente,
+)
 from golmodel import repositorio as repo
 
 ETIQUETA_FUENTE = {"resultados_xg": "Resultados", "reajuste_modelo": "Modelo", "lesiones": "Lesiones", "cuotas": "Cuotas"}
+FUERA_DEL_CONTEO = ("cancelado", "abandonado", "pospuesto")      # los mismos estados que deja fuera el panel (`sugerencias._cargar`)
 
 
 def nombre_casa(clave: str | None, cfg: dict) -> str:
@@ -199,20 +203,31 @@ def ejecucion(conn, eid: int) -> dict | None:
 
 
 def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
-    """Módulo 1: última predicción de cada partido del día con su tabla de valor."""
+    """Módulo 1: última predicción de cada partido del día con su tabla de valor.
+
+    Los partidos del día son los del panel. Uno que quedó fuera de ese conteo solo aparece si tiene picks, con el motivo en
+    `fuera_del_conteo` y sin predicción ni mercados: el motor sigue contando su stake. Cada pick dice, con las reglas de
+    `prediccion.recalcular`, si se sigue revaluando (`abierto`) y si ocupa su parte del tope diario (`en_tope`), y cuál fue la última
+    decisión sobre él (`decision`: apostado, descartado o anulado). `exposicion_dia_u` es el total del día según el motor y es
+    igual en todos los partidos."""
     zona = ZoneInfo(cfg["zona_horaria"])
+    exposicion = stake_comprometido(conn, d)
     salida = []
     for p in conn.execute("""
-        SELECT p.*, l.codigo AS liga, el.nombre AS local, ev.nombre AS visitante
+        SELECT p.*, l.codigo AS liga, l.activa AS liga_activa, el.nombre AS local, ev.nombre AS visitante
         FROM partidos p JOIN ligas l ON l.id = p.liga_id JOIN equipos el ON el.id = p.local_id
-        JOIN equipos ev ON ev.id = p.visitante_id WHERE l.activa AND dia_mx(p.inicio) = %s ORDER BY p.inicio
-    """, (d,)).fetchall():
-        pr = conn.execute("SELECT * FROM predicciones WHERE partido_id = %s AND origen = 'produccion' "
-                          "ORDER BY creada_en DESC LIMIT 1", (p["id"],)).fetchone()
+        JOIN equipos ev ON ev.id = p.visitante_id WHERE dia_mx(p.inicio) = %s
+          AND ((l.activa AND p.estado <> ALL(%s))
+               OR EXISTS (SELECT 1 FROM picks k WHERE k.partido_id = p.id AND k.origen IN ('paper','real')))
+        ORDER BY p.inicio, l.codigo, el.nombre, p.id
+    """, (d, list(FUERA_DEL_CONTEO))).fetchall():
+        fuera = p["estado"] if p["estado"] in FUERA_DEL_CONTEO else (None if p["liga_activa"] else "liga desactivada")
+        pr = None if fuera else conn.execute("SELECT * FROM predicciones WHERE partido_id = %s AND origen = 'produccion' "
+                                             "ORDER BY creada_en DESC LIMIT 1", (p["id"],)).fetchone()
         item = {"partido_id": p["id"], "liga": p["liga"], "local": p["local"], "visitante": p["visitante"],
                 "inicio_local": p["inicio"].astimezone(zona).strftime("%H:%M"), "estado": p["estado"],
-                "marcador": None if p["goles_local"] is None else f"{p['goles_local']}-{p['goles_visitante']}",
-                "prediccion": None, "mercados": [], "picks": []}
+                "fuera_del_conteo": fuera, "marcador": None if p["goles_local"] is None else f"{p['goles_local']}-{p['goles_visitante']}",
+                "prediccion": None, "mercados": [], "picks": [], "exposicion_dia_u": exposicion}
         if pr:
             item["prediccion"] = {
                 "id": pr["id"], "creada": pr["creada_en"].astimezone(zona).strftime("%d/%m %H:%M"),
@@ -233,25 +248,30 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
                 for casa in (cfg["mercado"]["casa_ejecucion"], "manual"):
                     for r in cuotas[cuotas["casa"] == casa].itertuples():
                         ejec[r.seleccion] = (float(r.cuota), r.capturada_en, casa)
-            for s in conn.execute("SELECT * FROM predicciones_seleccion WHERE prediccion_id = %s ORDER BY seleccion",
-                                  (pr["id"],)).fetchall():
+            filas = conn.execute("SELECT * FROM predicciones_seleccion WHERE prediccion_id = %s ORDER BY seleccion", (pr["id"],)).fetchall()
+            sels = {s["seleccion"]: s for s in filas}
+            m_modelo = _matriz(pr["matriz"], pr["lambda_local"], pr["lambda_visitante"], pr["rho"])
+            m_mercado = (matriz_marcadores(pr["lambda_mercado_local"], pr["lambda_mercado_visitante"], pr["rho"])
+                         if pr["lambda_mercado_local"] else None)
+            for s in filas:
                 q = ejec.get(s["seleccion"])
                 fila = {"seleccion": s["seleccion"], "p_modelo": s["p_modelo"], "p_mercado": s["p_mercado"],
                         "p_adj": s["p_adj"], "p_push": s["p_push"], "p_modelo_crs": s["p_modelo_crs"],
                         "alpha": s["alpha"], "alpha_calibrado": s["alpha_calibrado"],
                         "filtrado_crs": pr["crs_veto"] and s["seleccion"] in pr["crs_selecciones_vetadas"]}
-                p_ref = s["p_adj"] if s["p_adj"] is not None else s["p_modelo"]
-                pierde = 1 - p_ref - s["p_push"]
-                fila["cuota_justa"] = cuota_justa_con_push(p_ref, pierde) if s["seleccion"] in PUSH else cuota_justa(p_ref)
+                d_ = p_decision(s["seleccion"], sels, m_modelo, m_mercado, cfg)      # la misma del panel: `p_origen` dice de dónde sale
+                con_push, u = s["seleccion"] in PUSH, d_.umbral
+                fila["p_origen"] = d_.origen
+                fila["cuota_justa"] = cuota_justa_con_push(d_.p, d_.p_pierde) if con_push else cuota_justa(d_.p)
+                fila.update(cuota_min_mostrada(cuota_minima(d_.p, u.valor, p_pierde=d_.p_pierde if con_push else None)),
+                            cuota_min_estimada=d_.origen != "propia")
                 if q:
                     vig = vigente(q[1], p["inicio"], ahora, cfg)
                     fila.update(cuota_casa=q[0], casa=q[2], casa_nombre=nombre_casa(q[2], cfg), cuota_vigente=vig,
                                 cuota_hace_min=int((ahora - q[1]).total_seconds() // 60))
                     if s["p_adj"] is not None:
-                        e = ev_con_push(s["p_adj"], pierde, q[0]) if s["seleccion"] in PUSH else ev(s["p_adj"], q[0])
                         # Mismo umbral y misma p mínima que usa el motor para crear picks (vista y decisión coinciden)
-                        u = umbral_efectivo(cfg, alpha_calibrado=s["alpha_calibrado"] and not s["seleccion"].startswith("DC:"),
-                                            referencia_sustituta=s["p_mercado_consenso"])
+                        e = ev_con_push(d_.p, d_.p_pierde, q[0]) if con_push else ev(d_.p, q[0])
                         fila.update(ev=e, umbral=u.valor, clasificacion=clasificar(e, u, p_ok=p_suficiente(cfg, s["p_adj"])) if vig
                                     else "cuota_no_vigente")
                 item["mercados"].append(fila)
@@ -265,16 +285,18 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
             item["mejor"] = max(con_ev, key=lambda m: m["ev"]) if con_ev else None
             mat = np.array(pr["matriz"]).reshape(11, 11)
             item["marcadores"] = [[float(mat[i, j]) for j in range(6)] for i in range(6)]
-        item["picks"] = conn.execute("""
+        item["picks"] = conn.execute(f"""
             SELECT p.id, p.seleccion, p.cuota_sugerida, p.ev, p.stake_u, p.creado_en, p.crs_total, p.crs_alerta,
                    (SELECT clave FROM casas_apuestas c WHERE c.id = p.casa_id) AS casa,
                    (SELECT tipo FROM pick_eventos e WHERE e.pick_id = p.id ORDER BY creado_en DESC LIMIT 1) AS estado,
-                   l.resultado, l.ganancia_u, l.clv_ev, l.sin_clv
+                   {SQL_DECISION} AS decision, l.resultado, l.ganancia_u, l.clv_ev, l.sin_clv
             FROM picks p LEFT JOIN pick_liquidaciones l ON l.pick_id = p.id
             WHERE p.partido_id = %s AND p.origen IN ('paper','real') ORDER BY p.creado_en
         """, (p["id"],)).fetchall()
         for k_ in item["picks"]:
             k_["casa_nombre"] = nombre_casa(k_["casa"], cfg)
+            k_["abierto"] = k_["resultado"] is None and k_["estado"] not in EVENTOS_CIERRAN
+            k_["en_tope"] = k_["decision"] not in EVENTOS_LIBERAN
         salida.append(item)
     return salida
 
@@ -369,7 +391,7 @@ def clv(conn, cfg: dict) -> dict:
         SELECT p.partido_id, min(pa.inicio) AS inicio, avg(l.clv_ev) AS clv_ev, sum(l.ganancia_u) AS ganancia_u
         FROM picks p JOIN pick_liquidaciones l ON l.pick_id = p.id AND NOT l.sin_clv AND l.clv_ev IS NOT NULL
         JOIN partidos pa ON pa.id = p.partido_id WHERE p.origen IN ('paper','real')
-        GROUP BY p.partido_id ORDER BY 2""").fetchall()
+        GROUP BY p.partido_id ORDER BY 2, p.partido_id""").fetchall()
     x = np.array([float(r["clv_ev"]) for r in serie])
     n = len(x)
     minimo = cfg["operacion"]["picks_min_paper"]
@@ -405,8 +427,19 @@ def resumen_texto(conn, cfg: dict, d: date, ahora: datetime) -> str:
         L.append(f"- {c['codigo']}: histórico {c['finalizados']} partidos · próximos 3 días {c['proximos']}"
                  + (f" · ⚠ {c['problema']}" if c["problema"] else ""))
     L += ["", "## Partidos"]
+
+    def picks(p: dict) -> list[str]:
+        return [f"  PICK {k['seleccion']} @ {float(k['cuota_sugerida']):.2f} ({k['casa_nombre']}) · stake {k['stake_u']} u · estado "
+                + (" · ".join(x for x in (k["decision"] or k["estado"], k["resultado"] and f"liquidado {k['resultado']}") if x) or "activo")
+                for k in p["picks"]]
+
     for p in dia(conn, cfg, d, ahora):
         pr = p["prediccion"]
+        if p["fuera_del_conteo"]:
+            L.append(f"- {p['inicio_local']} {p['liga']} {p['local']} vs {p['visitante']}: {p['fuera_del_conteo'].upper()} "
+                     "(fuera del conteo del día)")
+            L += picks(p)
+            continue
         if not pr:
             L.append(f"- {p['inicio_local']} {p['liga']} {p['local']} vs {p['visitante']}: sin predicción")
             continue
@@ -422,9 +455,7 @@ def resumen_texto(conn, cfg: dict, d: date, ahora: datetime) -> str:
         if mj:
             L.append(f"  Mejor: {mj['seleccion']} cuota {mj.get('cuota_casa')} ({mj.get('casa_nombre')}) · p {mj['p_adj']:.3f} · "
                      f"EV {100 * mj['ev']:+.1f}% (umbral {100 * mj['umbral']:.0f}%) → {mj['clasificacion']}")
-        for k in p["picks"]:
-            L.append(f"  PICK {k['seleccion']} @ {float(k['cuota_sugerida']):.2f} ({k['casa_nombre']}) · stake {k['stake_u']} u · "
-                     f"estado {k['estado'] or ('liquidado ' + str(k['resultado']) if k['resultado'] else 'activo')}")
+        L += picks(p)
     L += ["", "## Parlays"]
     pls = parlays(conn, d)
     L += [f"- #{x['ranking']} {x['n_bloques']} bloques · P {100 * x['p_parlay']:.1f}% · cuota {float(x['cuota_combinada']):.2f} "

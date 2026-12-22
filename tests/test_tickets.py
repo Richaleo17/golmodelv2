@@ -9,6 +9,7 @@ Los fixtures usan datos SINTÉTICOS y el config REAL (config/v3_umbrales.yaml): 
 no que los umbrales sean correctos (validación OOS real pendiente).
 """
 import copy
+import dataclasses
 import json
 import pathlib
 import tracemalloc
@@ -216,6 +217,16 @@ def test_trazabilidad_motivo_por_constraint_en_piernas():
     assert "dato_obsoleto" in motivos[3] and "seleccion_con_push" in motivos[4]
 
 
+def test_una_pierna_sin_favorito_se_rechaza_con_su_propio_motivo():
+    """El filtro prerregistrado sigue pidiendo un CRS medido; lo que cambia es que «no aplica» no se cuenta como dato que falta."""
+    pool = _pool()
+    pool[0] = dataclasses.replace(_cand(*DATOS_POOL[0], crs=None), crs_aplica=False)
+    pool[1] = _cand(*DATOS_POOL[1], crs=None)
+    a = _run(pool=pool).auditoria
+    motivos = {pr.partido_id: {r.constraint for r in pr.rechazos} for pr in a.rechazos_piernas}
+    assert motivos[1] == {"crs_no_aplica"} and motivos[2] == {"crs_no_disponible"}
+
+
 def test_dato_posterior_a_ahora_se_rechaza():
     pool = _pool()
     pool[0] = _cand(*DATOS_POOL[0], edad_h=-3)                       # info "del futuro" (look-ahead)
@@ -284,6 +295,13 @@ def test_auditoria_registra_por_cesta_ev_y_crecimiento_con_y_sin_tope():
     candidatas = alta or [c for c in s.auditoria.cestas if c.factible]
     assert candidatas
     assert max(candidatas, key=lambda c: c.log_crecimiento_sin_tope).partidos == s.ticket.partidos
+
+
+def test_cota_conservadora_en_cero_no_da_stake_y_un_dato_no_valido_no_pasa_por_sin_valor():
+    assert tk._crecimiento(0.0, 5.0, _cfg()) == (0.0, 0.0, 0.0) == tk._crecimiento(0.1, 5.0, _cfg())
+    for p, cuota in ((float("nan"), 5.0), (0.3, float("nan")), (0.3, float("inf")), (1.0, 5.0)):
+        with pytest.raises(ValueError):
+            tk._crecimiento(p, cuota, _cfg())
 
 
 def test_cestas_rechazadas_por_estructura_no_llevan_metricas():

@@ -324,6 +324,20 @@ def test_sin_crs_el_campo_es_none_explicito_no_cero(conn, cfg, v3):
     assert cs and all(c.crs_total is None and c.crs_veto is False for c in cs)
 
 
+def test_la_candidata_dice_si_el_crs_aplica(conn, cfg, v3):
+    """Sin favorito no aplica; con favorito y pocos datos sí aplica y falta. Las dos llegan sin número."""
+    base = _run(conn, cfg, v3)
+    con_fav = {r["partido_id"] for r in conn.execute(
+        "SELECT DISTINCT ON (partido_id) partido_id, crs_favorito FROM predicciones ORDER BY partido_id, creada_en DESC, id DESC").fetchall()
+        if r["crs_favorito"]}
+    assert all(c.crs_aplica is (c.partido_id in con_fav) for c in base.candidatas)
+    pid = next(c.partido_id for c in base.candidatas if c.crs_aplica)
+    _copiar_prediccion(conn, pid, AHORA + timedelta(minutes=5), sin_crs=True)                 # sin_crs: también sin favorito
+    r = _run(conn, cfg, v3, ahora=AHORA + timedelta(minutes=10))
+    cs = [c for c in r.candidatas if c.partido_id == pid]
+    assert cs and all(c.crs_total is None and c.crs_aplica is False for c in cs)
+
+
 def test_selecciones_no_aptas_para_parlay_no_son_candidatas(conn, cfg, v3):
     """Las que empujan (AH ±1.0) no son evaluables por dependencia.py ni aptas en tickets.py: no deben llegar."""
     pid = _run(conn, cfg, v3).candidatas[0].partido_id

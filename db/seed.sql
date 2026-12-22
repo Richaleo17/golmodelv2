@@ -1,6 +1,7 @@
 -- Datos iniciales del MVP. Los identificadores externos marcados
 -- # VERIFICAR deben confirmarse contra la documentación de cada proveedor
 -- antes de la primera ingesta.
+-- Se puede repetir: agrega lo que falte y no cambia lo que ya está.
 SET search_path TO golmodel, public;
 
 INSERT INTO ligas (codigo, nombre, pais, football_data_codigo, football_data_formato,
@@ -17,11 +18,11 @@ INSERT INTO ligas (codigo, nombre, pais, football_data_codigo, football_data_for
  ('ERE', 'Eredivisie',    'Países Bajos', 'N1',  'principal', 'soccer_netherlands_eredivisie', 88,  NULL,         false, NULL,        1),
  ('BEL', 'Pro League',    'Bélgica',      'B1',  'principal', 'soccer_belgium_first_div',      144, NULL,         false, NULL,        1),
  ('POR', 'Primeira Liga', 'Portugal',     'P1',  'principal', 'soccer_portugal_primeira_liga', 94,  NULL,         false, NULL,        1),
- ('MXF', 'Liga MX Femenil', 'México',     NULL,  NULL,        NULL,                            673, NULL,         false, NULL,        2);  -- # VERIFICAR id; clave de Odds API se descubre
+ ('MXF', 'Liga MX Femenil', 'México',     NULL,  NULL,        NULL,                            673, NULL,         false, NULL,        2) ON CONFLICT DO NOTHING;  -- # VERIFICAR id; clave de Odds API se descubre
 
 INSERT INTO casas_apuestas (nombre, clave, odds_api_key, football_data_prefijo, rol) VALUES
  ('Pinnacle',          'pinnacle', 'pinnacle', 'PS',  'ambos'),     -- referencia y ejecución en paper trading
  ('Bet365',            'bet365',   'bet365',   'B365','agregado'),
  ('Promedio mercado',  'promedio', NULL,       'Avg', 'agregado'),
  ('Máximo mercado',    'maximo',   NULL,       'Max', 'agregado'),
- ('Mi casa (manual)',  'manual',   NULL,       NULL,  'ejecucion');
+ ('Mi casa (manual)',  'manual',   NULL,       NULL,  'ejecucion') ON CONFLICT DO NOTHING;

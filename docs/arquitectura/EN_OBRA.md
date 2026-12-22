@@ -20,7 +20,7 @@ Durante la remodelación, las tareas se juntan en la rama `remodelacion` y llega
 
 ## Números de migración
 
-La última en `db/migraciones/` es la 022. El siguiente número libre es **023**.
+La última en `db/migraciones/` es la 023. El siguiente número libre es **024**.
 
 | Número | Apartado por | Tema |
 |---|---|---|

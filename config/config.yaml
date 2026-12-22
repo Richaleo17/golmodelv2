@@ -49,7 +49,7 @@ cadenas:
   alineaciones:  [api_football]
   cuotas:        [odds_api, api_football]
   cuotas_cierre: [odds_api, api_football, football_data_csv]
-  calendario:    [api_football]       # sin él, el parámetro de fatiga del CRS queda "no disponible"
+  calendario:    [api_football]       # copas que no están en `partidos`; sin él, la fatiga del CRS depende de `crs.copas`
 
 frescura:
   cuotas_max_min: 60
@@ -142,13 +142,16 @@ mercado:
 
 # CRS · Casinazo Risk Score (heurística de dominio; pesos y umbrales NO calibrados)
 crs:
-  version: crs_v1
-  factor_credibilidad: {MEDIA: 0.96, ALTA: 0.88}   # solo ordena combinaciones (la p mostrada no cambia)
+  # v2 (2026-12-21): la motivación usa las jornadas de cada liga y solo la fase regular.
+  # v3 (2026-12-21): la fatiga sale de `partidos` (las competiciones del equipo) y los puestos europeos cuentan como objetivo.
+  version: crs_v3
   pesos: {divergencia_xpts: 20, brecha_probabilidad: 25, fatiga: 20, motivacion: 20, fragilidad_defensiva: 15}
   umbrales:
     divergencia_xpts: {partidos: 5, puntos: 4}       # (puntos reales − xPts) > 4 en últimos 5
     brecha_probabilidad: 0.10                        # p_mercado(sin margen) − p_modelo del favorito
-    fatiga: {horas_descanso: 72, solo_si_previo_copa_o_fuera: true}
+    # dias_calendario: sin ningún partido jugado en ese plazo no se conoce el calendario del equipo y la fatiga no se mide (ver también `copas`). Cubre un parón
+    # largo dentro del torneo y deja fuera las vacaciones entre temporadas (los amistosos no se guardan).
+    fatiga: {horas_descanso: 72, solo_si_previo_copa_o_fuera: true, dias_calendario: 60}
     motivacion: {puntos_lucha: 3}
     fragilidad_defensiva: {partidos: 3, xga: 1.5}
   min_prob_favorito: 0.40          # por debajo no hay "favorito" y el CRS no aplica
@@ -161,20 +164,63 @@ crs:
   ajuste_favorito:
     modo: sombra                   # sombra = se calcula y guarda, NO entra a p_adj; activo tras validarlo
     reduccion_lambda: 0.10         # λ_favorito × (1 − 0.10) si CRS >= umbral de veto
+    # Vigente. Lo mide backtest/crs_eval.py::evaluar.
     criterio_activacion: "walk-forward: log-loss con ajuste < sin ajuste en partidos con CRS ALTA (n >= 200)"
-  # Fronteras de la tabla por liga: la posición b separa b de b+1.  VERIFICAR formatos 2026.
+    # PROPUESTA para sustituirlo, pendiente de aprobación del dueño (docs/v3_umbrales_prerregistro.md §2.15): con n_min partidos terminados
+    # de CRS >= crs_min, el favorito gana menos de lo que decía el mercado (IC95 < 0). La mide backtest/crs_eval.py::evaluar_senal.
+    criterio_propuesto: {crs_min: 40, n_min: 200}
+  # Partidos por equipo en la fase regular de UN torneo (Apertura y Clausura cuentan aparte): de aquí salen las jornadas restantes de la
+  # motivación. null = no se mide: la liga no tiene una sola tabla o el número cambia de un año a otro. Nunca se pone un número supuesto.
+  # Fuente de cada número: docs/decisiones.md, 2026-12-21 (d). Se revisa al cambiar el formato de una liga.
+  jornadas: {EPL: 38, LL: 38, SA: 38, BR1: 38, L1: 34, POR: 34, BUN: 34, ERE: 34, MX1: 17, MXF: null, MLS: null, BEL: null}
+  # Qué copas juegan los clubes de cada liga. Dice de quién es un partido de copa (el club femenil y los homónimos de otro país se llaman igual
+  # en The Odds API) y si se conoce todo el calendario de un equipo: solo entonces «no jugó» vale 0 de fatiga; si no, no se mide.
+  # `clave` = la de The Odds API; se sigue si la eligen `competiciones_mercado.patrones`. Sin clave = The Odds API no la ofrece; `meses` =
+  # cuándo se juega (sin meses, toda la temporada). Fuentes: docs/decisiones.md, 2026-12-21 (f). Se revisa cada temporada: pasada
+  # `vigente_hasta`, ninguna liga cuenta como completa.
+  copas:
+    vigente_hasta: "2027-06-30"
+    europeas:
+      - &champions {nombre: Champions League, clave: soccer_uefa_champs_league}
+      - &europa {nombre: Europa League, clave: soccer_uefa_europa_league}
+      - &conference {nombre: Conference League, clave: soccer_uefa_europa_conference_league}
+      - &verano {nombre: previas y supercopas de verano, meses: [7, 8]}
+    ligas:
+      EPL: [*champions, *europa, *conference, *verano, {nombre: FA Cup, clave: soccer_fa_cup}, {nombre: Copa de la Liga, clave: soccer_england_efl_cup}]
+      LL:  [*champions, *europa, *conference, *verano, {nombre: Copa del Rey, clave: soccer_spain_copa_del_rey},
+            {nombre: Supercopa de España, meses: [2]}]
+      SA:  [*champions, *europa, *conference, *verano, {nombre: Coppa Italia, clave: soccer_italy_coppa_italia}, {nombre: Supercoppa Italiana}]
+      L1:  [*champions, *europa, *conference, *verano, {nombre: Coupe de France, clave: soccer_france_coupe_de_france},
+            {nombre: Trophée des Champions}]
+      POR: [*champions, *europa, *conference, *verano, {nombre: Taça de Portugal}, {nombre: Taça da Liga}]
+      BR1: [{nombre: Copa Libertadores, clave: soccer_conmebol_copa_libertadores}, {nombre: Copa Sudamericana, clave: soccer_conmebol_copa_sudamericana},
+            {nombre: Copa do Brasil}, {nombre: campeonatos estatales}]
+      MX1: [{nombre: Leagues Cup, clave: soccer_concacaf_leagues_cup}, {nombre: Concacaf Champions Cup, meses: [2, 3, 4, 5, 6]},
+            {nombre: Campeón de Campeones, meses: [7]}, {nombre: Campeones Cup, meses: [9]}, {nombre: Copa Intercontinental, meses: [12]}]
+      MLS: [{nombre: Leagues Cup, clave: soccer_concacaf_leagues_cup}, {nombre: Concacaf Champions Cup}, {nombre: U.S. Open Cup},
+            {nombre: Canadian Championship}, {nombre: Campeones Cup}]
+      MXF: [{nombre: Concacaf W Champions Cup}]
+  # Fronteras de la tabla por liga: la posición b separa b de b+1. Solo los cortes que da la liga por sí sola, sin depender de quién gane una
+  # copa. Fuente y fecha de cada uno: docs/decisiones.md, 2026-12-21 (f). BR1: puestos de Libertadores de 2027 sin confirmar.
   objetivos:
-    EPL: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: descenso, ultima_posicion: 17}]
-    SA:  [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: descenso, ultima_posicion: 17}]
+    EPL: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: clasificacion, ultima_posicion: 5},
+          {tipo: descenso, ultima_posicion: 17}]
+    SA:  [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: clasificacion, ultima_posicion: 5},
+          {tipo: clasificacion, ultima_posicion: 6}, {tipo: descenso, ultima_posicion: 17}]
     BR1: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 6}, {tipo: descenso, ultima_posicion: 16}]
-    MX1: [{tipo: clasificacion, ultima_posicion: 6}, {tipo: playoff, ultima_posicion: 10}]   # sin descenso
+    MX1: [{tipo: clasificacion, ultima_posicion: 8}]   # los 8 primeros van directo a la Liguilla; sin play-in ni descenso
     MXF: [{tipo: clasificacion, ultima_posicion: 8}]   # liguilla de 8, sin descenso
     MLS: []                        # playoffs por conferencia: requiere equipo_temporada.grupo
-    LL:  [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: descenso, ultima_posicion: 17}]
-    BUN: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: descenso, ultima_posicion: 15}]
-    L1:  [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 3}, {tipo: descenso, ultima_posicion: 15}]
-    ERE: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: descenso, ultima_posicion: 15}]
-    POR: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: descenso, ultima_posicion: 15}]
+    LL:  [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: clasificacion, ultima_posicion: 5},
+          {tipo: clasificacion, ultima_posicion: 6}, {tipo: descenso, ultima_posicion: 17}]
+    BUN: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 4}, {tipo: clasificacion, ultima_posicion: 5},
+          {tipo: clasificacion, ultima_posicion: 6}, {tipo: descenso, ultima_posicion: 15}]
+    L1:  [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 3}, {tipo: clasificacion, ultima_posicion: 4},
+          {tipo: clasificacion, ultima_posicion: 5}, {tipo: clasificacion, ultima_posicion: 6}, {tipo: descenso, ultima_posicion: 15}]
+    ERE: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 2}, {tipo: clasificacion, ultima_posicion: 3},
+          {tipo: playoff, ultima_posicion: 7}, {tipo: descenso, ultima_posicion: 15}]
+    POR: [{tipo: titulo, ultima_posicion: 1}, {tipo: clasificacion, ultima_posicion: 2}, {tipo: clasificacion, ultima_posicion: 3},
+          {tipo: clasificacion, ultima_posicion: 4}, {tipo: clasificacion, ultima_posicion: 5}, {tipo: descenso, ultima_posicion: 15}]
     BEL: []                        # formato con playoffs: sin parámetro de motivación
 
 # Panel "Diario" y "Qué meter"

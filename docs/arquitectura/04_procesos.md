@@ -9,14 +9,15 @@ Reglas: R12, R14, R20, R22, R23, R27, R31. Decisiones: [ADR 0003](adr/0003-postg
 
 | Orden | Proceso | Qué hace |
 |---|---|---|
-| 1 | `scripts/iniciar_nube.py` (termina) | Espera la base; si no existe el esquema, lo crea |
+| 1 | `scripts/iniciar_nube.py` (termina) | Espera la base, crea lo que falte y aplica las migraciones. Si falla, no arranca nada más ([R19](03_datos.md)) |
 | 2 | `golmodel.jobs.cierre` | Toma la cuota de cierre de los partidos programados |
 | 3 | uvicorn con `golmodel.api.main:app` | API y PWA en un solo proceso. Aloja los hilos |
 
 Aparte corre el servicio de diagnóstico (`golmodel.diag:app`), sobre la misma base.
 
-**Local (`docker-compose.yml`):** cuatro contenedores: `db`, `api`, `worker` (el mismo proceso de cierre) y `ui`
-(Streamlit). El hilo automático no corre en local salvo con `GOLMODEL_AUTO=1` (`jobs/automatico.py::arrancar`).
+**Local (`docker-compose.yml`):** cinco contenedores: `db`, `migrar` (corre `scripts/iniciar_nube.py` y termina; `api` y
+`worker` esperan a que acabe bien), `api`, `worker` (el mismo proceso de cierre) y `ui` (Streamlit). El hilo automático no
+corre en local salvo con `GOLMODEL_AUTO=1` (`jobs/automatico.py::arrancar`).
 
 **Trabajos de fondo:**
 
@@ -28,7 +29,7 @@ Aparte corre el servicio de diagnóstico (`golmodel.diag:app`), sobre la misma b
 | Registro de parlays (`jobs/automatico.py::_registrar_parlays`) | El hilo automático | Hilo en uvicorn | propio (objetivo) |
 | Cuotas de cierre (`jobs/cierre.py::procesar_pendientes`) | Arranque del contenedor | Proceso aparte | propio (objetivo) |
 | Programar cierres (`servicios/prediccion.py::recalcular`) | Última etapa del pipeline | Hilo del pipeline | 727100 |
-| Migraciones (`migraciones.py::aplicar`) | Arranque | uvicorn | 727101 |
+| Migraciones (`migraciones.py::aplicar`) | Arranque | `scripts/iniciar_nube.py`, antes que los demás; la API solo comprueba | 727101 |
 
 Un cierre que falla o no encuentra cuota se reintenta en la vuelta siguiente, sin afectar a los demás. Al tercer fallo
 (`cierre.reintentos` en `config/config.yaml`) queda `fallido`.

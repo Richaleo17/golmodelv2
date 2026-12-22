@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import copy
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from golmodel.config import cargar
 from golmodel.modelos.matriz import matriz_marcadores
+from golmodel.servicios.parlays_usuario import candidatos_de_panel
 from golmodel.servicios.sugerencias import _calibrar_tarjetas, _puntaje, analizar_partido, texto_panel
 
 CFG = cargar()
@@ -122,7 +123,71 @@ def test_el_texto_del_panel_marca_la_cuota_estimada():
     r = _analizar({OVER: 0.58, "BTTS:si": 0.55}, sin_mercado=["BTTS:si"], **MERCADO)
     pan = {"fecha": "2026-11-08", "rompe": [], "v3": None}
     con, sin = (texto_panel(pan | {"mejores": [asdict(r[s])]}) for s in ("BTTS:si", OVER))
-    assert f"mín {r['BTTS:si'].cuota_min:.2f} (estimada)" in con and "estimada" not in sin
+    assert f"mín {r['BTTS:si'].cuota_min_mostrar:.2f} (estimada)" in con and "estimada" not in sin
+    assert r[OVER].cuota_min == pytest.approx(1.7931, abs=1e-4) and "mín 1.80 ·" in sin            # nunca menos de lo que hace falta
+
+
+TODAS = {OVER: 0.56, "OU:1.5:over": 0.78, "OU:3.5:under": 0.72, "BTTS:si": 0.55, "DC:1X": 0.76, "ANOTA:visitante:si": 0.70}
+EN_TARJETA = {"ganador": "1X2:1", "ambos": "BTTS:si", "mas15": "OU:1.5:over", "mas25": OVER, "menos35": "OU:3.5:under"}
+EN_PARLAY = EN_TARJETA | {"dc": "DC:1X", "otro": "ANOTA:visitante:si"}
+CAMPOS_MINIMA = ("cuota_min", "cuota_min_mostrar", "momio_min")
+
+
+def _tarjetas_y_piernas(r: dict) -> tuple[dict, dict]:
+    info = r["_info"]
+    piernas = candidatos_de_panel({"partidos": [info]}, date(2026, 11, 8), _partido()["inicio"] - timedelta(hours=5), CFG)
+    return {m["clave"]: m for m in info["mercados"]}, {x["tipo"]: x for x in piernas}
+
+
+@pytest.mark.parametrize("calibrado", [True, False])
+@pytest.mark.parametrize("consenso", [set(), DE_CONSENSO, UNO_X_DOS | {"DC:1X"}])
+@pytest.mark.parametrize("sin_mercado", [(), ("BTTS:si", "OU:1.5:over", "OU:3.5:under", "ANOTA:visitante:si")], ids=["propia", "derivada"])
+def test_una_sola_cuota_minima_por_seleccion(calibrado, consenso, sin_mercado):
+    """La tarjeta del Diario, la jugada sugerida y la pierna de parlay piden lo mismo a la misma selección."""
+    r = _analizar(TODAS, calibrado=calibrado, consenso=consenso, sin_mercado=sin_mercado, **MERCADO)
+    tarjetas, piernas = _tarjetas_y_piernas(r)
+    for clave, s in EN_PARLAY.items():
+        jugada = asdict(r[s])
+        for otra in (tarjetas.get(clave), piernas[clave]):
+            if otra is not None:
+                assert otra["p"] == pytest.approx(jugada["p"]), clave
+                assert [otra[k] for k in CAMPOS_MINIMA] == [pytest.approx(jugada[k]) for k in CAMPOS_MINIMA], clave
+    assert set(EN_TARJETA) < set(tarjetas) and set(EN_PARLAY) < set(piernas)
+
+
+def test_la_tarjeta_lleva_el_recargo_de_su_seleccion():
+    # p 0.819 con α sin calibrar: 1.06 / 0.819 = 1.2943, que se muestra 1.30 y −339 (−340 paga 1.2941)
+    r = _analizar({"1X2:1": 0.819, "1X2:X": 0.10, "1X2:2": 0.081}, calibrado=False)
+    g = {m["clave"]: m for m in r["_info"]["mercados"]}["ganador"]
+    assert g["cuota_min"] == pytest.approx(1.06 / 0.819) and (g["cuota_min_mostrar"], g["momio_min"]) == (1.30, -339)
+    assert (r["1X2:1"].cuota_min_mostrar, r["1X2:1"].momio_min) == (1.30, -339)
+
+
+def test_el_lado_contrario_lleva_el_recargo_de_su_mercado():
+    """«Más de 2.5: No» pide lo mismo que «Menos de 2.5»."""
+    r = _analizar({OVER: 0.44, "OU:2.5:under": 0.56}, consenso=DE_CONSENSO)
+    t = {m["clave"]: m for m in r["_info"]["mercados"]}["mas25"]
+    assert t["pick"] == "No" and t["cuota_min"] == pytest.approx(r["OU:2.5:under"].cuota_min) == pytest.approx(1.06 / 0.56)
+
+
+def test_sin_precio_de_mercado_la_cuota_minima_lleva_todos_los_recargos():
+    """El primer gol sale solo del modelo, y sin cuotas de referencia todo sale solo del modelo: 4 % + 2 % + 2 %."""
+    con = {m["clave"]: m for m in _analizar(TODAS, **MERCADO)["_info"]["mercados"]}
+    assert con["primer_gol"]["cuota_min"] == pytest.approx(1.08 / con["primer_gol"]["p"]) and con["primer_gol"]["cuota_min_estimada"] is True
+    assert con["ganador"]["cuota_min_estimada"] is False
+    r = _analizar(TODAS, sin_mercado=[*TODAS, *UNO_X_DOS])
+    tarjetas, piernas = _tarjetas_y_piernas(r)
+    for x in (*tarjetas.values(), *piernas.values()):
+        assert x["cuota_min"] == pytest.approx(1.08 / x["p"])
+    assert all(m["cuota_min_estimada"] is True for m in tarjetas.values())
+
+
+def test_la_recalibracion_por_kpi_conserva_el_recargo_de_la_tarjeta():
+    info = _analizar(TODAS, calibrado=False)["_info"]
+    _calibrar_tarjetas(info, {"Más de 2.5": {"version": 3, "a": -0.10, "b": 0.90}}, CFG)
+    t = {m["clave"]: m for m in info["mercados"]}["mas25"]
+    assert t["p"] != t["p_original"] and t["cuota_min"] == pytest.approx(1.06 / t["p"])
+    assert t["cuota_min"] <= t["cuota_min_mostrar"] < t["cuota_min"] + 0.01
 
 
 # ------------------------------------------------------------------ EV y marca de valor
@@ -197,3 +262,19 @@ def test_solo_mercado_nunca_se_recalibra():
     antes = copy.deepcopy(info["mercados"])
     _calibrar_tarjetas(info, subramas, CFG)
     assert info["mercados"] == antes and antes[0]["p"] == pytest.approx(0.50)
+
+
+# ------------------------------------------------------------------ CRS y orden
+
+def test_el_crs_solo_cambia_el_orden_por_la_confianza():
+    """El CRS baja la confianza y con ella el puntaje; la p mostrada es la misma y ningún texto promete otro descuento."""
+    por_alerta = {}
+    for alerta, total in (("BAJA", 10), ("MEDIA", 50), ("ALTA", 80)):
+        r = _analizar({OVER: 0.55}, crs_total=total, crs_alerta=alerta)
+        por_alerta[alerta] = r["1X2:1"]
+        assert not any("credibilidad" in x or "ordenar" in x for pierna in r["_info"]["_piernas"] for x in pierna.porque)
+        assert "crs_factor" not in asdict(r["1X2:1"])
+        assert any(x.startswith(f"CRS {total}") for x in r["1X2:1"].porque)
+    assert {x.p for x in por_alerta.values()} == {0.50}
+    assert por_alerta["BAJA"].puntaje > por_alerta["MEDIA"].puntaje > por_alerta["ALTA"].puntaje
+    assert "factor_credibilidad" not in CFG["crs"]

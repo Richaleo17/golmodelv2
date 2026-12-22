@@ -24,6 +24,7 @@ from golmodel.ingesta.tipos import (
     CuotaExterna,
     PartidoExterno,
     Solicitud,
+    fase_de,
 )
 
 BASE_URL = "https://v3.football.api-sports.io"
@@ -113,15 +114,17 @@ def parse_fixtures(cuerpo: dict, liga: str) -> list[PartidoExterno]:
             fuente="api_football", liga=liga, inicio=_parse_iso(fx["date"]),
             local=equipos["home"]["name"], visitante=equipos["away"]["name"],
             estado=estado, temporada=str(item.get("league", {}).get("season", "")) or None,
-            goles_local=gl, goles_visitante=gv, id_externo=str(fx["id"]),
+            goles_local=gl, goles_visitante=gv, id_externo=str(fx["id"]), fase=fase_de(item.get("league", {}).get("round")),
         ))
     return salida
 
 
 def parse_calendario(cuerpo: dict) -> list[CalendarioExterno]:
-    """Un registro por equipo y partido, de cualquier competición."""
+    """Un registro por equipo y partido, de cualquier competición. Sin los que no se jugaron en esa fecha (aplazados, cancelados, suspendidos)."""
     salida = []
     for item in cuerpo["response"]:
+        if ESTADOS.get(((item["fixture"].get("status") or {}).get("short")), "programado") in ("pospuesto", "cancelado", "abandonado"):
+            continue
         inicio = _parse_iso(item["fixture"]["date"])
         liga = item.get("league") or {}
         comp, cid = liga.get("name", "desconocida"), str(liga.get("id")) if liga.get("id") else None
