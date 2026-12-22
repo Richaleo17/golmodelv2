@@ -113,16 +113,15 @@ Reglas:
    conocidas: `motor_nfl/servicio.py`, `motor_tenis/servicio.py`, `usuarios.py`, `integracion/backtest_oos.py` y
    `servicios/vistas.py`.
 2. **En `src/`, toda conexión nace en `db.py::conectar`**, que fija el esquema y la zona UTC. La única otra es la de
-   `diag.py::conexion`, que fija lo mismo y lleva sus propias opciones de sesión. Fuera de `src/`, dos scripts abren la
-   suya: `scripts/iniciar_nube.py`, porque el esquema puede no existir todavía, y `scripts/demo_simulado.py`,
-   porque crea la base de la demostración.
+   `diag.py::conexion`, que fija lo mismo y lleva sus propias opciones de sesión. Fuera de `src/`, solo
+   `scripts/demo_simulado.py` abre la suya, porque crea la base de la demostración.
 3. **Los candados son de la base**, nunca en memoria. La tabla de números está en [04_procesos.md](04_procesos.md).
 4. **El servicio de diagnóstico es de solo consulta**, con consultas fijas. Estado: reservado.
 5. **(objetivo)** Las sentencias y las conexiones tienen tiempo límite.
 
 ## R19 · Esquema y migraciones
 - El esquema base es `db/schema.sql` + `db/seed.sql`. Lo crea Docker en local y `scripts/iniciar_nube.py` en Render si
-  aún no existe.
+  aún no existe. Si la base se quedó sin la semilla, ese script la completa sin tocar lo que ya esté.
 - `db/schema.sql` no se edita. Todo cambio posterior es un archivo `db/migraciones/NNN_tema.sql`, con el siguiente
   número, que solo agrega: no borra tablas, columnas ni filas, y no toca filas de una tabla inmutable. Ampliar un `CHECK`,
   sumar un trigger, cambiar un índice o una llave, o corregir un dato de una tabla mutable sí cabe. Es
@@ -130,9 +129,16 @@ Reglas:
 - Una migración no trae `BEGIN` ni `COMMIT` propios. `004_cerebro2.sql` y `005_version_calibrador_tickets.sql` son
   anteriores a esta regla y se quedan así.
 - El número se aparta en [EN_OBRA.md](EN_OBRA.md) antes de escribir la migración.
-- `migraciones.py::aplicar` las corre en orden y anota cada una. Hoy la llama la API al construir su `Servicio`.
-  **(objetivo)** Se aplican en un solo punto antes de arrancar cualquier proceso, **una que falla detiene el arranque**,
-  cada una guarda su huella y la espera del candado tiene tope.
+- `migraciones.py::aplicar` las corre en orden y anota cada una. La llama `scripts/iniciar_nube.py` antes de arrancar
+  cualquier otro proceso: en Render, desde `scripts/arranque_nube.sh`; en local, en el servicio `migrar` de
+  `docker-compose.yml`, del que dependen `api` y `worker`. La API la vuelve a llamar al construir su `Servicio`, como
+  comprobación: con la base al día solo lee. El servicio de diagnóstico no migra.
+- **Una que falla detiene el arranque.** El script sale con error y no arranca nada más; una API que se levantó sin pasar por
+  él tampoco trabaja con el esquema a medias. De la que falló no queda nada, y el siguiente arranque sigue desde ahí.
+- Cada espera, por el candado o por una tabla ocupada, dura a lo más 10 segundos (`migraciones.py::LOCK_TIMEOUT`).
+  `scripts/iniciar_nube.py` reintenta hasta 5 minutos y después sale con error.
+- Cada una guarda su huella (columna `migraciones.huella`, el sha256 del archivo). Si el archivo cambia después de
+  aplicarse, el arranque lo avisa en el registro y no lo vuelve a aplicar.
 - Una migración ya aplicada no se edita ni se renombra. Hay dos archivos con el número 004 (`004_cerebro2.sql` y
   `004_liga_mx_femenil.sql`); se quedan así, y no se repite otro número. Los comentarios de la 004 y la 005 que dicen que
   no están aplicadas son viejos: sí lo están.

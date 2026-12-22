@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import os
@@ -55,17 +56,28 @@ class Servicio:
         else:
             fotmob = None
         self.pipeline = Pipeline(self.cfg, cadenas, dsn=dsn, reloj=reloj, registrador=self.registrador, espn=espn, fotmob=fotmob)
-        try:    # cambios de esquema posteriores a la creación de la base
-            c = db.conectar(dsn)
+        self._revisar_base()
+
+    def _revisar_base(self) -> None:
+        """La base ya llega al día (scripts/iniciar_nube.py): esto lo comprueba y, si alguien arrancó la API sin pasar por ahí, aplica lo que falte.
+        Una migración que falla lanza `migraciones.Fallo` y no hay Servicio: la API no trabaja con un esquema a medias."""
+        log = logging.getLogger(__name__)
+        try:
+            c = db.conectar(self.dsn)
+        except psycopg.Error as e:
+            log.warning("La base no responde: no se revisaron las migraciones (%s)", type(e).__name__)
+            return
+        with contextlib.closing(c):
             migraciones.aplicar(c)
-            if self.registrador is not None:       # construcción real (producción/local); las pruebas inyectan proveedores simulados
+            if self.registrador is None:           # las pruebas inyectan proveedores simulados
+                return
+            try:
                 repo.sincronizar_ligas(c, self.cfg)
                 for nombre, dup, liga in repo.reparar_duplicados_mercado(c):
-                    logging.getLogger(__name__).warning("Equipo duplicado fundido: %s (%s → %s)", nombre, dup, liga)
+                    log.warning("Equipo duplicado fundido: %s (%s → %s)", nombre, dup, liga)
                 c.commit()
-            c.close()
-        except psycopg.Error as e:
-            logging.getLogger(__name__).warning("No se pudieron aplicar migraciones: %s", e)
+            except psycopg.Error as e:
+                log.warning("No se pudieron sincronizar las ligas ni fundir los equipos duplicados: %s", e)
 
     def sincronizar_presupuestos(self, conn) -> None:
         """El presupuesto en memoria arranca con lo ya gastado hoy/este mes (llamadas_api)."""
@@ -221,6 +233,8 @@ def _arrancar_automatico() -> None:
     if os.environ.get("RENDER") or os.environ.get("GOLMODEL_AUTO") == "1":
         try:
             automatico.arrancar(servicio())
+        except migraciones.Fallo:                                                # la base no quedó al día: uvicorn sale con error y no sirve
+            raise
         except Exception as e:                                                   # noqa: BLE001 — la API sigue sin el hilo
             logging.getLogger(__name__).warning("No arrancó el job automático: %s", e)
 

@@ -23,7 +23,7 @@ con el mercado y muestra el resultado en una app de celular. Decisión de forma:
 flowchart TB
   subgraph Render["Render (producción) · despliega main cuando pasan las pruebas"]
     subgraph C1["Servicio principal · un contenedor"]
-      INI["1. scripts/iniciar_nube.py<br/>crea el esquema si no existe y termina"]
+      INI["1. scripts/iniciar_nube.py<br/>deja la base al día y termina; si falla, nada arranca"]
       W["2. proceso: golmodel.jobs.cierre<br/>cuotas de cierre"]
       subgraph U["3. proceso: uvicorn golmodel.api.main:app"]
         API["API + PWA en /app/"]
@@ -43,7 +43,7 @@ flowchart TB
   AUTO --> EXT["Proveedores externos"]
   BTN --> EXT
   W --> EXT
-  subgraph Local["Local (docker compose): db · api · worker · ui"]
+  subgraph Local["Local (docker compose): db · migrar · api · worker · ui"]
     LUI["Streamlit"] -->|HTTP| LAPI["api"]
   end
 ```

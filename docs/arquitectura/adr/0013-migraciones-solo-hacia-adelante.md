@@ -1,6 +1,6 @@
 # ADR 0013 · Esquema base más migraciones numeradas, solo hacia adelante
 
-- **Estado:** propuesto. Los puntos 1 a 4 describen el código; 5 y 6 son objetivo.
+- **Estado:** propuesto. Describe el código.
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R19
 
@@ -9,7 +9,7 @@
   aplica las pendientes en orden, con un candado, y las anota en la tabla `migraciones`.
 - Hay dos archivos con el número 004, ya aplicados. Algunos comentarios de la 004 y la 005 dicen que no están aplicadas;
   eso ya no es cierto.
-- Hoy las migraciones las aplica la API al construir su `Servicio`.
+- Cuando se escribió, las migraciones las aplicaba la API al construir su `Servicio`.
 - Existe `db/migraciones_down/` con 2 archivos; ningún código los usa.
 
 ## Decisión
@@ -19,9 +19,10 @@
 2. Solo hacia adelante: para deshacer se escribe otra migración. `db/migraciones_down/` no se amplía.
 3. Una migración aplicada en producción no se edita ni se renombra (por eso las dos `004` se quedan).
 4. `db/schema.sql` no se modifica: una base nueva se arma con esquema, semilla y migraciones, y así se prueba.
-5. Las migraciones se aplican en un solo punto, antes de arrancar cualquier proceso. **Una que falla detiene el
-   arranque.** (objetivo)
-6. Cada migración guarda su huella, no trae `BEGIN` ni `COMMIT` propios y espera el candado con un tope. (objetivo)
+5. Las migraciones se aplican en un solo punto (`scripts/iniciar_nube.py`), antes de arrancar cualquier proceso. **Una
+   que falla detiene el arranque.**
+6. Cada migración guarda su huella, no trae `BEGIN` ni `COMMIT` propios (salvo la 004 y la 005) y espera el candado con un
+   tope.
 
 ## Alternativas consideradas
 | Alternativa | Por qué no |
