@@ -80,9 +80,14 @@ def test_el_partido_id_fija_el_ruido_con_otro_id_la_distribucion_cambia():
 
 
 def test_valores_dorados_de_la_ruta_de_tickets_no_cambiaron_con_la_unificacion():
-    """Capturados con el código ANTERIOR a la unificación (HEAD af5e29e): la ruta de tickets no debe moverse ni un bit."""
+    """Capturados con el código ANTERIOR a la unificación (HEAD af5e29e): la ruta de tickets no debe moverse.
+
+    La igualdad bit a bit solo vale dentro de una misma máquina (la vigila `_identico`). Entre máquinas, exp y el producto de matrices
+    redondean distinto y mueven el último dígito (~1e-15 relativo). `rel=1e-12` absorbe ese redondeo y nada más: el error de
+    Monte Carlo de este ticket es ~4e-3 relativo, así que otra semilla, otro flujo de ruido u otro percentil caen muy por fuera."""
     t = tk.generar_tickets(_pool(), _version(), _cfg(), modo_experimental=True, semilla=11, ahora=AHORA).ticket
-    assert (t.p_media, t.p_conservadora, t.p_independencia) == (0.3408726577068025, 0.29887761724372924, 0.34427851137144955)
+    assert (t.p_media, t.p_conservadora, t.p_independencia) == pytest.approx(
+        (0.3408726577068025, 0.29887761724372924, 0.34427851137144955), rel=1e-12, abs=0.0)
     assert t.n == 6
 
 

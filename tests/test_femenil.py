@@ -228,7 +228,7 @@ def _tsdb_mxf(dia_ev, *, falla_dia=None, otra_liga=False):
     visto, pausas = [], []
     prox = {"idEvent": "1", "strTimestamp": "2026-11-12T01:00:00", "strHomeTeam": "Club America W",
             "strAwayTeam": "Toluca W", "strStatus": "Not Started", "idLeague": "5206"}
-    lejos = {**prox, "idEvent": "2", "strTimestamp": "2026-12-30T02:00:00"}
+    lejos = {**prox, "idEvent": "2", "strTimestamp": f"{datetime.now(timezone.utc) + timedelta(days=60):%Y-%m-%dT%H:%M:%S}"}
 
     def h(req):
         ruta = req.url.path.rsplit("/", 1)[-1]
