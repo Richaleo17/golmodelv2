@@ -14,6 +14,7 @@ import logging
 from collections import defaultdict
 from datetime import datetime, timedelta
 
+from golmodel import repositorio as repo
 from golmodel.ingesta.normalizacion import ResolverEquipos
 from golmodel.ingesta.proveedores import espn as E
 
@@ -82,7 +83,7 @@ def sincronizar(conn, fuente, ahora: datetime, *, ventana_min: float = 100, hori
             equipos_espn[p["visitante_id"]] = (liga, ev.visitante_id)
             emparejados.append((p, ev, liga))
             if p["espn_id"] != ev.id:
-                conn.execute("UPDATE partidos SET espn_id = %s WHERE id = %s", (ev.id, p["id"]))
+                repo.fijar_id_externo(conn, p["id"], "espn", ev.id)
     # alineaciones publicadas (solo dentro de la ventana previa al partido y mientras no haya una guardada)
     for p, ev, liga in emparejados:
         if p["inicio"] - ahora > timedelta(minutes=ventana_min):
@@ -225,7 +226,7 @@ def sincronizar_fotmob(conn, fuente, ahora: datetime, *, horizonte_h: float = 48
                 continue
             res["emparejados"] += 1
             if p["fotmob_id"] != m["id"]:
-                conn.execute("UPDATE partidos SET fotmob_id = %s WHERE id = %s", (m["id"], p["id"]))
+                repo.fijar_id_externo(conn, p["id"], "fotmob", m["id"])
             cerca = p["inicio"] - ahora <= timedelta(minutes=ventana_min)
             espera = timedelta(minutes=refresco_cerca_min if cerca else refresco_min)
             if p["fotmob_bajas_en"] and ahora - p["fotmob_bajas_en"] < espera:
@@ -245,7 +246,7 @@ def sincronizar_fotmob(conn, fuente, ahora: datetime, *, horizonte_h: float = 48
                                         VALUES (%s, %s, %s, %s, %s, %s, 'fotmob', %s) ON CONFLICT DO NOTHING""",
                                      (p["id"], lado, j["nombre"], j["id"] or None, j["tipo"], j["regreso"], ahora))
                         res["bajas"] += 1
-                conn.execute("UPDATE partidos SET fotmob_bajas_en = %s WHERE id = %s", (ahora, p["id"]))
+                repo.marcar_bajas_revisadas(conn, p["id"], ahora)
             res["consultados"] += 1
     return res
 

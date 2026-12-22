@@ -34,7 +34,7 @@
     ],
     "R6": [],
     "R7": {
-      "api/main.py: .execute(": 16,
+      "api/main.py: .execute(": 10,
       "jobs/automatico.py: .execute(": 8,
       "jobs/cierre.py: .execute(": 3
     },
@@ -42,27 +42,16 @@
     "R9": [],
     "R10": [
       "api/main.py escribe alias_pendientes",
-      "api/main.py escribe conflictos_datos",
       "api/main.py escribe cuotas_sgp",
       "api/main.py escribe ejecuciones",
-      "api/main.py escribe equipo_alias",
       "api/main.py escribe equipos",
-      "api/main.py escribe partidos",
-      "ingesta/historico_api.py escribe equipo_temporada",
       "ingesta/pipeline.py escribe alineaciones",
       "ingesta/pipeline.py escribe ejecuciones",
-      "ingesta/pipeline.py escribe partidos",
       "jobs/automatico.py escribe ejecuciones",
-      "servicios/alineaciones.py escribe partidos",
-      "servicios/calendario_espn.py escribe partidos",
-      "servicios/catalogo.py escribe equipo_alias",
       "servicios/vistas.py escribe ejecucion_etapas",
       "servicios/vistas.py escribe ejecuciones"
     ],
-    "R10b": [
-      "api/main.py decide el resultado",
-      "servicios/calendario_espn.py decide el resultado"
-    ],
+    "R10b": [],
     "R11": [],
     "R12": {
       "api/main.py: Thread": 4

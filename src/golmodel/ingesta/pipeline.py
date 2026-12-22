@@ -451,9 +451,7 @@ class Pipeline:
                         detalle.append(resumen)                         # visible en el resumen de la etapa: qué eventos no encontraron su partido
                     continue
                 if q.id_partido_externo and r.proveedor == "odds_api" and not p["odds_api_id"]:
-                    st.conn.execute("""UPDATE partidos SET odds_api_id = %s WHERE id = %s
-                                       AND NOT EXISTS (SELECT 1 FROM partidos WHERE odds_api_id = %s)""",
-                                    (q.id_partido_externo, p["id"], q.id_partido_externo))
+                    repo.fijar_id_externo(st.conn, p["id"], "odds_api", q.id_partido_externo)
                 grupos[(p["id"], q.casa, q.capturada_en)].append((q.seleccion, q.cuota))
             for (pid, casa, capt), filas in grupos.items():
                 repo.insertar_cuotas(st.conn, pid, repo.casa_id(st.conn, casa), filas, tipo, r.proveedor, capt)

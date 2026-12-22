@@ -103,7 +103,7 @@ candado y llama a un servicio: tampoco lleva SQL.
 
 | Archivo | `.execute(` hoy | Objetivo |
 |---|---|---|
-| `api/main.py` | 16 | 0: cada sentencia pasa a una función del dueño de la tabla |
+| `api/main.py` | 10 | 0: cada sentencia pasa a una función del dueño de la tabla |
 | `jobs/automatico.py` | 8 | 0: la agenda pasa a `servicios/agenda.py` y las escrituras a `repositorio.py` |
 | `jobs/cierre.py` | 3 | 0: la lógica pasa a `servicios/cierre.py` |
 

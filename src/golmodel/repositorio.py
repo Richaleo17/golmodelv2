@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -90,6 +91,120 @@ def fijar_fase(conn, partido_id: int, fase: str) -> None:
     conn.execute("UPDATE partidos SET fase = %s WHERE id = %s", (fase, partido_id))
 
 
+_COL_ID = {"api_football": "api_football_id", "odds_api": "odds_api_id", "understat": "understat_id"}      # se fija una vez
+_COL_ID_CORREGIBLE = {"espn": "espn_id", "fotmob": "fotmob_id"}                                            # vale el último
+
+
+def fijar_id_externo(conn, partido_id: int, fuente: str, valor: str) -> None:
+    """Identificador que un proveedor le da al partido. Los de `_COL_ID` no se cambian ni se repiten en otro partido."""
+    if fuente in _COL_ID_CORREGIBLE:
+        conn.execute(f"UPDATE partidos SET {_COL_ID_CORREGIBLE[fuente]} = %s WHERE id = %s", (valor, partido_id))
+        return
+    col = _COL_ID[fuente]
+    val = int(valor) if col == "api_football_id" else valor
+    conn.execute(f"""UPDATE partidos SET {col} = %s WHERE id = %s AND {col} IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM partidos WHERE {col} = %s)""", (val, partido_id, val))
+
+
+def marcar_bajas_revisadas(conn, partido_id: int, cuando: datetime) -> None:
+    conn.execute("UPDATE partidos SET fotmob_bajas_en = %s WHERE id = %s", (cuando, partido_id))
+
+
+# ------------------------------------------------------------------ resultado y estado de un partido (R10b: solo aquí se deciden)
+
+class Politica(NamedTuple):
+    """Qué puede hacer con el marcador quien lo trae."""
+    confirma_sola: bool                    # queda confirmado sin esperar a que otra fuente coincida
+    sustituye: bool = False                # puede cambiar un marcador ya guardado
+
+
+POLITICA_CONFIRMACION = {
+    "equivalente": Politica(confirma_sola=True),
+    "no_equivalente": Politica(confirma_sola=False),              # p. ej. TheSportsDB
+    "espn": Politica(confirma_sola=True),
+    "persona": Politica(confirma_sola=True, sustituye=True),      # quien resuelve un conflicto
+}
+
+
+def _escribir_si(conn, sql: str, params: tuple) -> bool:
+    """Un UPDATE con condición. False = al llegar el turno ya no se cumplía: no se escribió y el partido no queda retenido por haberlo esperado."""
+    with conn.transaction():
+        if conn.execute(sql, params).rowcount:
+            return True
+        raise psycopg.Rollback
+    return False
+
+
+def aplicar_resultado(conn, partido: dict, goles: tuple[int, int], fuente: str, politica: str, *, inicio: datetime | None = None) -> str:
+    """Decide el marcador de un partido y si queda confirmado. Devuelve 'resultado' (lo guardó), 'confirmado', 'conflicto' o 'sin_cambios'.
+
+    Nunca pisa un marcador distinto: registra el conflicto. Solo lo cambia una persona (política «persona»).
+    `partido` puede haberse leído hace rato: se decide con la fila de ahora y solo se escribe si sigue como se leyó; si no, se vuelve a decidir.
+    Registrar un conflicto no retiene el partido: la corrida sigue consultando la red sin confirmar.
+    inicio: la hora que la fuente da junto con el marcador; None = la hora no se toca."""
+    pol, pid = POLITICA_CONFIRMACION[politica], partido["id"]
+    if pol.sustituye:
+        conn.execute("""UPDATE partidos SET goles_local = %s, goles_visitante = %s, resultado_fuente = %s, resultado_confirmado = %s
+                        WHERE id = %s""", (*goles, fuente, pol.confirma_sola, pid))
+        return "resultado"
+    if partido["resultado_confirmado"] and (partido["goles_local"], partido["goles_visitante"]) == goles:
+        return "sin_cambios"                                      # lo de casi siempre
+    while True:
+        p = conn.execute("SELECT goles_local, goles_visitante, resultado_fuente, resultado_confirmado FROM partidos WHERE id = %s", (pid,)).fetchone()
+        if p["goles_local"] is None:
+            if _escribir_si(conn, """UPDATE partidos SET estado = 'finalizado', inicio = COALESCE(%s::timestamptz, inicio), goles_local = %s,
+                                     goles_visitante = %s, resultado_fuente = %s, resultado_confirmado = %s WHERE id = %s AND goles_local IS NULL""",
+                            (inicio, *goles, fuente, pol.confirma_sola, pid)):
+                return "resultado"
+        elif (p["goles_local"], p["goles_visitante"]) != goles:
+            _conflicto(conn, pid, "resultado", f"{p['goles_local']}-{p['goles_visitante']}", f"{goles[0]}-{goles[1]}", fuente)
+            return "conflicto"
+        elif p["resultado_confirmado"] or not (pol.confirma_sola or fuente != p["resultado_fuente"]):
+            return "sin_cambios"
+        elif _escribir_si(conn, """UPDATE partidos SET resultado_confirmado = true WHERE id = %s AND NOT resultado_confirmado
+                                   AND goles_local = %s AND goles_visitante = %s AND resultado_fuente IS NOT DISTINCT FROM %s""",
+                          (pid, *goles, p["resultado_fuente"])):
+            return "confirmado"
+
+
+def marcar_estado(conn, partido_id: int, estado: str, inicio: datetime | None = None) -> bool:
+    """Estado, y hora si se da, que dice una fuente. Un partido terminado conserva los suyos: False = no se tocó."""
+    return conn.execute("""UPDATE partidos SET estado = %s, inicio = COALESCE(%s::timestamptz, inicio) WHERE id = %s AND estado <> 'finalizado'""",
+                        (estado, inicio, partido_id)).rowcount > 0
+
+
+def cancelar_duplicado(conn, partido_id: int) -> bool:
+    """Cancela un partido repetido que sigue sin resultado y sin evento propio en ESPN. False = ya no es el caso y no se tocó."""
+    return conn.execute("""UPDATE partidos SET estado = 'cancelado' WHERE id = %s AND estado NOT IN ('finalizado', 'cancelado', 'abandonado')
+                           AND goles_local IS NULL AND COALESCE(espn_id, '') = ''""", (partido_id,)).rowcount > 0
+
+
+def resolver_conflicto(conn, conflicto_id: int, correcto: str) -> dict | None:
+    """Una persona elige entre lo guardado ('actual') y lo que trajo la otra fuente ('nuevo'). None = no existe o ya estaba resuelto.
+    Devuelve el campo, cómo estaba el partido y lo que cambió."""
+    c = conn.execute("""SELECT c.*, p.goles_local, p.goles_visitante, p.resultado_fuente, p.resultado_confirmado, p.xg_local, p.xg_visitante
+                        FROM conflictos_datos c JOIN partidos p ON p.id = c.partido_id WHERE c.id = %s AND NOT c.resuelto FOR NO KEY UPDATE""",
+                     (conflicto_id,)).fetchone()
+    if c is None:
+        return None
+    antes = {k: c[k] for k in ("partido_id", "goles_local", "goles_visitante", "resultado_fuente", "resultado_confirmado", "xg_local", "xg_visitante")}
+    cambia: dict = {}
+    if correcto == "nuevo":
+        a, b = (float(x) for x in c["valor_nuevo"].split("-"))
+        if c["campo"] == "resultado":
+            cambia = {"goles_local": int(a), "goles_visitante": int(b), "resultado_fuente": c["fuente_nueva"], "resultado_confirmado": True}
+        else:
+            conn.execute("UPDATE partidos SET xg_local = %s, xg_visitante = %s WHERE id = %s", (a, b, c["partido_id"]))
+            cambia = {"xg_local": a, "xg_visitante": b}
+    elif c["campo"] == "resultado":
+        cambia = {"resultado_confirmado": True}
+    if c["campo"] == "resultado":
+        queda = {**antes, **cambia}
+        aplicar_resultado(conn, {"id": c["partido_id"]}, (queda["goles_local"], queda["goles_visitante"]), queda["resultado_fuente"], "persona")
+    conn.execute("UPDATE conflictos_datos SET resuelto = true WHERE id = %s", (conflicto_id,))
+    return {"campo": c["campo"], "antes": antes, "cambia": cambia}
+
+
 def _fase(conn, liga: dict, ext: PartidoExterno, local_id: int, visitante_id: int, jornadas: int | None) -> str | None:
     """La fase que dice la fuente. Si no la dice, en los torneos cortos (Apertura y Clausura: un partido contra cada rival) es de Liguilla
     el partido entre dos equipos que ya jugaron sus `jornadas`. None = no se sabe: el partido se queda como está."""
@@ -104,12 +219,9 @@ def _fase(conn, liga: dict, ext: PartidoExterno, local_id: int, visitante_id: in
     return "liguilla" if completos == 2 else None
 
 
-_COL_ID = {"api_football": "api_football_id", "odds_api": "odds_api_id", "understat": "understat_id"}
-
-
 def upsert_partido(conn, liga: dict, ext: PartidoExterno, local_id: int, visitante_id: int, *,
                    equivalente: bool = True, jornadas: int | None = None) -> tuple[int, str]:
-    """Inserta o actualiza. Nunca sobrescribe un resultado distinto: registra conflicto.
+    """Inserta o actualiza. El resultado lo decide `aplicar_resultado`.
 
     equivalente=False (p. ej. TheSportsDB): el resultado queda sin confirmar hasta que otra
     fuente coincida.
@@ -118,6 +230,7 @@ def upsert_partido(conn, liga: dict, ext: PartidoExterno, local_id: int, visitan
     jornadas: partidos por equipo en la fase regular de la liga (`crs.jornadas`).
     """
     fin = ext.estado == "finalizado" and ext.goles_local is not None
+    politica = "equivalente" if equivalente else "no_equivalente"
     p = buscar_partido(conn, liga["id"], local_id, visitante_id, ext.inicio)
     fase = _fase(conn, liga, ext, local_id, visitante_id, jornadas) if p is None or p["goles_local"] is None else None
     if p is None:
@@ -128,35 +241,20 @@ def upsert_partido(conn, liga: dict, ext: PartidoExterno, local_id: int, visitan
         """, (liga["id"], temporada_de(liga, ext.inicio), ext.inicio, local_id, visitante_id,
               ext.estado if (fin or ext.estado != "finalizado") else "programado",
               ext.goles_local if fin else None, ext.goles_visitante if fin else None,
-              ext.fuente if fin else None, fin and equivalente, fase or "regular")).fetchone()["id"]
+              ext.fuente if fin else None, fin and POLITICA_CONFIRMACION[politica].confirma_sola, fase or "regular")).fetchone()["id"]
         accion = "nuevo"
     else:
         pid, accion = p["id"], "sin_cambios"
         if fase and fase != p["fase"]:
             fijar_fase(conn, pid, fase)
         if fin:
-            if p["goles_local"] is None:
-                conn.execute("""UPDATE partidos SET estado='finalizado', goles_local=%s, goles_visitante=%s,
-                                resultado_fuente=%s, resultado_confirmado=%s WHERE id=%s""",
-                             (ext.goles_local, ext.goles_visitante, ext.fuente, equivalente, pid))
-                accion = "resultado"
-            elif (p["goles_local"], p["goles_visitante"]) == (ext.goles_local, ext.goles_visitante):
-                if not p["resultado_confirmado"] and (equivalente or ext.fuente != p["resultado_fuente"]):
-                    conn.execute("UPDATE partidos SET resultado_confirmado = true WHERE id = %s", (pid,))
-                    accion = "confirmado"
-            else:
-                _conflicto(conn, pid, "resultado", f"{p['goles_local']}-{p['goles_visitante']}",
-                           f"{ext.goles_local}-{ext.goles_visitante}", ext.fuente)
-                accion = "conflicto"
+            accion = aplicar_resultado(conn, p, (ext.goles_local, ext.goles_visitante), ext.fuente, politica)
         elif p["estado"] != "finalizado" and equivalente:
             if ext.estado != p["estado"] or abs((ext.inicio - p["inicio"]).total_seconds()) > 60:
-                conn.execute("UPDATE partidos SET estado=%s, inicio=%s WHERE id=%s", (ext.estado, ext.inicio, pid))
-                accion = "reprogramado"
-    col = _COL_ID.get(ext.fuente)
-    if col and ext.id_externo:
-        val = int(ext.id_externo) if col == "api_football_id" else ext.id_externo
-        conn.execute(f"""UPDATE partidos SET {col} = %s WHERE id = %s AND {col} IS NULL
-                         AND NOT EXISTS (SELECT 1 FROM partidos WHERE {col} = %s)""", (val, pid, val))
+                if marcar_estado(conn, pid, ext.estado, ext.inicio):
+                    accion = "reprogramado"
+    if ext.fuente in _COL_ID and ext.id_externo:
+        fijar_id_externo(conn, pid, ext.fuente, ext.id_externo)
     return pid, accion
 
 

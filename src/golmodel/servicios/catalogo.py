@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from golmodel.ingesta.normalizacion import crear_alias
 from golmodel.servicios import captura, selecciones
 
 # Palabras que no aportan a una abreviatura («FC», «CF», «AFC»…).
@@ -152,5 +153,5 @@ def agregar_alias(conn, equipo_id: int, alias: str) -> dict:
         if previo["id"] == eq["id"]:
             return {"equipo_id": eq["id"], "equipo": eq["nombre"], "alias": alias, "nuevo": False}
         raise ErrorCatalogo(f"«{alias}» ya es alias de «{previo['nombre']}». Un alias no puede apuntar a dos equipos.", 409)
-    conn.execute("INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo, automatico) VALUES (%s, 'manual', %s, false)", (eq["id"], alias))
+    crear_alias(conn, eq["id"], fuente="manual", nombre=alias)
     return {"equipo_id": eq["id"], "equipo": eq["nombre"], "alias": alias, "nuevo": True}

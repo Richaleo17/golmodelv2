@@ -55,6 +55,24 @@ TABLAS_EQUIPO = (("partidos", "local_id"), ("partidos", "visitante_id"), ("alias
                  ("alineaciones", "equipo_id"), ("calendario_equipos", "equipo_id"))
 
 
+def registrar_temporada(conn: psycopg.Connection, equipo_id: int, liga_id: int, temporada: str) -> None:
+    conn.execute("""INSERT INTO equipo_temporada (equipo_id, liga_id, temporada) VALUES (%s, %s, %s)
+                    ON CONFLICT DO NOTHING""", (equipo_id, liga_id, temporada))
+
+
+def crear_alias(conn: psycopg.Connection, equipo_id: int, fuente: str, nombre: str) -> None:
+    """Alias puesto por una persona. Falla si esa fuente ya tiene ese nombre."""
+    conn.execute("INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo, automatico) VALUES (%s, %s, %s, false)", (equipo_id, fuente, nombre))
+
+
+def corregir_alias(conn: psycopg.Connection, equipo_id: int, fuente: str, nombre: str) -> dict:
+    """Una persona dice a qué equipo corresponde el nombre, exista ya o no. Devuelve {"equipo_id": el que tenía antes, o None}."""
+    return conn.execute("""INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo) VALUES (%s, %s, %s)
+                           ON CONFLICT (fuente, nombre_externo) DO UPDATE SET equipo_id = EXCLUDED.equipo_id, automatico = false
+                           RETURNING (SELECT e.equipo_id FROM equipo_alias e WHERE e.fuente = %s AND e.nombre_externo = %s) AS equipo_id""",
+                        (equipo_id, fuente, nombre, fuente, nombre)).fetchone()
+
+
 def fusionar_equipo(conn: psycopg.Connection, viejo: int, nuevo: int) -> dict:
     """Funde el equipo duplicado `viejo` en `nuevo`: todo lo que lo apuntaba pasa a `nuevo` y `viejo` se borra si queda libre.
     Cada tabla va en su propio punto de guardado: si una no se puede mover (llave repetida) se deja y se informa; en ese caso `viejo` no

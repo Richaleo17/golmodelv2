@@ -119,7 +119,8 @@ def _aplicar(conn, ps: list[dict], cruces: list, cubiertos: set[date], ventana: 
             continue
         if not any(abs(ev.inicio - p["inicio"]) <= ventana and ev.id in usados_ev for ev in mismos):
             continue
-        conn.execute("UPDATE partidos SET estado = 'cancelado', actualizado_en = now() WHERE id = %s", (p["id"],))
+        if not repo.cancelar_duplicado(conn, p["id"]):
+            continue
         res["duplicados"] += 1
         res["cambios"].append(f"#{p['id']} {p['codigo']}: duplicado (ESPN no lo tiene ese día) → cancelado")
 
@@ -127,30 +128,26 @@ def _aplicar(conn, ps: list[dict], cruces: list, cubiertos: set[date], ventana: 
 def _actualizar(conn, p: dict, ev: E.EventoESPN, res: dict) -> None:
     res["emparejados"] += 1
     if p["espn_id"] != ev.id:
-        conn.execute("UPDATE partidos SET espn_id = %s WHERE id = %s", (ev.id, p["id"]))
+        repo.fijar_id_externo(conn, p["id"], "espn", ev.id)
     if ev.fase and ev.fase != p["fase"] and p["goles_local"] is None:
         repo.fijar_fase(conn, p["id"], ev.fase)
-    fin = ev.estado == "finalizado" and ev.goles_local is not None and ev.goles_visitante is not None
-    if p["estado"] == "finalizado" or p["goles_local"] is not None:
-        if fin and (p["goles_local"], p["goles_visitante"]) != (ev.goles_local, ev.goles_visitante):
-            repo._conflicto(conn, p["id"], "resultado", f"{p['goles_local']}-{p['goles_visitante']}", f"{ev.goles_local}-{ev.goles_visitante}", "espn")
+    if ev.estado == "finalizado" and ev.goles_local is not None and ev.goles_visitante is not None:
+        accion = repo.aplicar_resultado(conn, p, (ev.goles_local, ev.goles_visitante), "espn", "espn", inicio=ev.inicio)
+        if accion == "conflicto":
             res["conflictos"] += 1
-        elif fin and not p["resultado_confirmado"]:
-            conn.execute("UPDATE partidos SET resultado_confirmado = true WHERE id = %s", (p["id"],))
+        elif accion == "resultado":
+            res["resultados"] += 1
+            res["cambios"].append(f"#{p['id']} {p['codigo']}: resultado {ev.goles_local}-{ev.goles_visitante} (ESPN)")
         return
-    if fin:
-        conn.execute("""UPDATE partidos SET estado = 'finalizado', inicio = %s, goles_local = %s, goles_visitante = %s,
-                               resultado_fuente = 'espn', resultado_confirmado = true, actualizado_en = now() WHERE id = %s""",
-                     (ev.inicio, ev.goles_local, ev.goles_visitante, p["id"]))
-        res["resultados"] += 1
-        res["cambios"].append(f"#{p['id']} {p['codigo']}: resultado {ev.goles_local}-{ev.goles_visitante} (ESPN)")
+    if p["estado"] == "finalizado" or p["goles_local"] is not None:
         return
     if ev.estado in ("pospuesto", "cancelado", "abandonado") and abs(ev.inicio - p["inicio"]) > MISMO_PARTIDO:
         return                         # ESPN conserva la fecha vieja de un partido aplazado: si ya tenemos la nueva, no se regresa
     if ev.estado == "en_juego" or ev.estado == p["estado"] and abs((ev.inicio - p["inicio"]).total_seconds()) <= 60:
         if ev.estado != p["estado"]:
-            conn.execute("UPDATE partidos SET estado = %s WHERE id = %s", (ev.estado, p["id"]))
+            repo.marcar_estado(conn, p["id"], ev.estado)
         return
-    conn.execute("UPDATE partidos SET estado = %s, inicio = %s, actualizado_en = now() WHERE id = %s", (ev.estado, ev.inicio, p["id"]))
+    if not repo.marcar_estado(conn, p["id"], ev.estado, ev.inicio):
+        return
     res["reprogramados"] += 1
     res["cambios"].append(f"#{p['id']} {p['codigo']}: {p['inicio']:%d-%m %H:%M} → {ev.inicio:%d-%m %H:%M} UTC ({ev.estado})")

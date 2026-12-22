@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 
 from golmodel import repositorio as repo
-from golmodel.ingesta.normalizacion import ResolverEquipos, clave, semillas
+from golmodel.ingesta.normalizacion import ResolverEquipos, clave, registrar_temporada, semillas
 from golmodel.ingesta.proveedores.cadena import Cadena, Interruptor
 from golmodel.ingesta.proveedores.football_data_csv import CODIGOS
 from golmodel.ingesta.tipos import Calidad, Capacidad, Solicitud
@@ -41,8 +41,7 @@ def _equipo(conn, resolver: ResolverEquipos, fuente: str, nombre: str, liga: dic
         eid = resolver.resolver(fuente, nombre, liga["id"])
         if eid is None:
             return None
-        conn.execute("""INSERT INTO equipo_temporada (equipo_id, liga_id, temporada) VALUES (%s, %s, %s)
-                        ON CONFLICT DO NOTHING""", (eid, liga["id"], temporada))
+        registrar_temporada(conn, eid, liga["id"], temporada)
         return eid
     eid = repo.equipo_canonico(conn, nombre, liga["pais"], liga["id"], temporada, fuente)
     resolver._alias[(fuente, nombre)] = eid

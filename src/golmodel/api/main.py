@@ -25,6 +25,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from golmodel import acceso, db, limites, migraciones, repositorio as repo, usuarios
 from golmodel.api import lector, rutas, seguridad
 from golmodel.config import cargar, cargar_v3, config
+from golmodel.ingesta.normalizacion import corregir_alias
 from golmodel.ingesta.pipeline import ETAPAS, Pipeline
 from golmodel.ingesta.proveedores.cadena import Interruptor
 from golmodel.ingesta.proveedores.registro import construir_cadenas, construir_presupuestos, construir_proveedores
@@ -956,10 +957,7 @@ def post_alias(aid: int, r: ResolverAlias, request: Request, conn=Depends(conexi
             raise HTTPException(409, f"Ya existe el equipo «{a['nombre_externo']}» en ese país: elígelo en lugar de crearlo.")
         eid = nuevo["id"]
     try:
-        previo = conn.execute("""INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo) VALUES (%s, %s, %s)
-                                 ON CONFLICT (fuente, nombre_externo) DO UPDATE SET equipo_id = EXCLUDED.equipo_id, automatico = false
-                                 RETURNING (SELECT e.equipo_id FROM equipo_alias e WHERE e.fuente = %s AND e.nombre_externo = %s) AS equipo_id""",
-                              (eid, a["fuente"], a["nombre_externo"], a["fuente"], a["nombre_externo"])).fetchone()
+        previo = corregir_alias(conn, eid, a["fuente"], a["nombre_externo"])
     except psycopg.errors.ForeignKeyViolation:
         raise HTTPException(404, "Ese equipo no existe.")
     conn.execute("UPDATE alias_pendientes SET resuelto = true WHERE id = %s", (aid,))
@@ -975,27 +973,10 @@ class ResolverConflicto(BaseModel):
 @app.post("/conflictos/{cid}")
 def post_conflicto(cid: int, r: ResolverConflicto, request: Request, conn=Depends(conexion)):
     """Resuelve a mano un desacuerdo entre fuentes. Hasta entonces el partido no se liquida."""
-    c = conn.execute("""SELECT c.*, p.goles_local, p.goles_visitante, p.resultado_fuente, p.resultado_confirmado, p.xg_local, p.xg_visitante
-                        FROM conflictos_datos c JOIN partidos p ON p.id = c.partido_id WHERE c.id = %s AND NOT c.resuelto FOR UPDATE""",
-                     (cid,)).fetchone()
+    c = repo.resolver_conflicto(conn, cid, r.correcto)
     if c is None:
         raise HTTPException(404, "conflicto no encontrado o ya resuelto")
-    antes = {k: c[k] for k in ("partido_id", "goles_local", "goles_visitante", "resultado_fuente", "resultado_confirmado", "xg_local", "xg_visitante")}
-    cambia = {}
-    if r.correcto == "nuevo":
-        a, b = (float(x) for x in c["valor_nuevo"].split("-"))
-        if c["campo"] == "resultado":
-            conn.execute("""UPDATE partidos SET goles_local = %s, goles_visitante = %s, resultado_fuente = %s,
-                            resultado_confirmado = true WHERE id = %s""", (int(a), int(b), c["fuente_nueva"], c["partido_id"]))
-            cambia = {"goles_local": int(a), "goles_visitante": int(b), "resultado_fuente": c["fuente_nueva"], "resultado_confirmado": True}
-        else:
-            conn.execute("UPDATE partidos SET xg_local = %s, xg_visitante = %s WHERE id = %s", (a, b, c["partido_id"]))
-            cambia = {"xg_local": a, "xg_visitante": b}
-    elif c["campo"] == "resultado":
-        conn.execute("UPDATE partidos SET resultado_confirmado = true WHERE id = %s", (c["partido_id"],))
-        cambia = {"resultado_confirmado": True}
-    conn.execute("UPDATE conflictos_datos SET resuelto = true WHERE id = %s", (cid,))
-    _anotar(request, conn, "conflicto_resuelto", f"conflicto:{cid}", antes, {**antes, **cambia, "correcto": r.correcto, "campo": c["campo"]})
+    _anotar(request, conn, "conflicto_resuelto", f"conflicto:{cid}", c["antes"], {**c["antes"], **c["cambia"], "correcto": r.correcto, "campo": c["campo"]})
     return {"ok": True}
 
 
