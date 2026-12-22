@@ -78,4 +78,5 @@ Así debe ser. Estado: reservado.
 - Toda ruta valida lo que recibe y le pone límite. Un error responde un mensaje corto, sin detalles internos.
 - Una credencial nunca viaja en una dirección (URL) ni se escribe en un registro.
 - La pantalla completa (Streamlit) no recuerda la sesión: pide la contraseña cada vez que se abre o se recarga. La PWA sí la
-  recuerda, 30 días.
+  recuerda, 30 días, salvo que antes se bloquee a la persona, se le dé un código nuevo o venza el suyo: entonces la cierra y
+  dice qué pasó y qué hacer.

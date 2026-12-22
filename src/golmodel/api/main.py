@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AfterValidator, BaseModel, Field
 
 from golmodel import acceso, db, limites, migraciones, repositorio as repo, usuarios
-from golmodel.api import lector, seguridad
+from golmodel.api import lector, rutas, seguridad
 from golmodel.config import cargar, cargar_v3, config
 from golmodel.ingesta.pipeline import ETAPAS, Pipeline
 from golmodel.ingesta.proveedores.cadena import Interruptor
@@ -134,10 +134,10 @@ async def proteger(request: Request, call_next):
                 ip, disp = _ip(request), usuarios.dispositivo_corto(request.headers.get("user-agent"))
                 ctl = control()
                 if uid is not None:
-                    ok, nombre = ctl.activa(uid)
-                    if not ok:
-                        ctl.anotar(nombre, "bloqueado", uid, ruta, ip, disp, cada=600)
-                        return JSONResponse({"detail": "Tu acceso fue bloqueado por el administrador."}, status_code=403)
+                    motivo, nombre = ctl.motivo(uid, acceso.emitido_en(seguridad.token_de(request.headers.get("authorization"))))
+                    if motivo:
+                        ctl.anotar(nombre, "bloqueado" if motivo == "bloqueado" else "login_fallido", uid, ruta, ip, disp, cada=600)
+                        return JSONResponse({"detail": seguridad.MENSAJE_PERSONA[motivo], "sesion": "cerrada"}, status_code=403)
                     ctl.latido(nombre, uid, ruta, ip, disp)
                 else:
                     ctl.latido("admin" if r == acceso.ADMIN else "lector (compartido)", None, ruta, ip, disp)
@@ -168,10 +168,16 @@ def control() -> usuarios.Control:
     return _control
 
 
+app.state.control = control                                      # para api/rutas/, que no importa este archivo
+
+
 def _ip(request: Request) -> str:
-    """Dirección de quien entra, según los proxies que hay delante de la app (ver `usuarios.ip_cliente`)."""
-    return usuarios.ip_cliente(",".join(request.headers.getlist("x-forwarded-for")), request.client.host if request.client else "",
-                               seguridad.proxies_confiables(os.environ))
+    return seguridad.ip(request, os.environ)
+
+
+def _anotar(request: Request, conn, accion: str, objeto: str, antes: dict | None = None, despues: dict | None = None) -> None:
+    """Bitácora del administrador, en la transacción de la acción: si esto falla, la acción tampoco queda."""
+    usuarios.anotar_accion(conn, accion, objeto, antes, despues, **seguridad.quien(request, os.environ))
 
 
 class Login(BaseModel):
@@ -198,7 +204,7 @@ def post_login(l: Login, request: Request):
     admin, lector = acceso.claves_desde_env(os.environ)
     try:
         rol = acceso.verificar(l.clave, admin, lector)
-        uid = nombre = None
+        uid = nombre = emitido = None
         if rol is None and l.clave.strip():                   # ¿es el código personal de alguien?
             try:
                 conn = db.conectar(_dsn())
@@ -212,9 +218,13 @@ def post_login(l: Login, request: Request):
             if persona and persona["bloqueado"]:
                 seguridad.limitador.exito(intento)             # el código es suyo: no cuenta como fallo
                 control().anotar(persona["nombre"], "bloqueado", persona["id"], "/auth/login", ip, disp)
-                raise HTTPException(403, "Tu acceso fue bloqueado por el administrador.")
+                raise HTTPException(403, seguridad.MENSAJE_PERSONA["bloqueado"])
+            if persona and persona["caducado"]:
+                seguridad.limitador.exito(intento)             # igual: el código es suyo
+                control().anotar(persona["nombre"], "login_fallido", persona["id"], "/auth/login", ip, disp)
+                raise HTTPException(401, seguridad.MENSAJE_PERSONA["caducado"])
             if persona:
-                rol, uid, nombre = acceso.LECTOR, persona["id"], persona["nombre"]
+                rol, uid, nombre, emitido = acceso.LECTOR, persona["id"], persona["nombre"], persona["emitido"]
         if rol is not None:
             seguridad.limitador.exito(intento)
     finally:
@@ -226,7 +236,7 @@ def post_login(l: Login, request: Request):
         seguridad.avisar_proxies(request.headers.getlist("x-forwarded-for"), os.environ)
     control().anotar(nombre or ("admin" if rol == acceso.ADMIN else "lector (compartido)"), "login", uid, "/auth/login", ip, disp)
     return {"modo": m, "rol": rol, "nombre": nombre, "dias": acceso.DIAS_TOKEN,
-            "token": acceso.crear_token(rol, acceso.secreto(admin, lector, os.environ), uid=uid)}
+            "token": acceso.crear_token(rol, acceso.secreto(admin, lector, os.environ), ahora=emitido, uid=uid)}
 
 
 class NuevaPersona(BaseModel):
@@ -293,20 +303,25 @@ def get_admin_usuarios(conn=Depends(conexion)):
 
 
 @app.post("/admin/usuarios")
-def post_admin_usuario(b: NuevaPersona, conn=Depends(conexion)):
+def post_admin_usuario(b: NuevaPersona, request: Request, conn=Depends(conexion)):
     """Crea una persona y devuelve su código UNA sola vez (en la base queda solo la huella)."""
     try:
-        return usuarios.crear(conn, b.nombre, b.nota)
+        r = usuarios.crear(conn, b.nombre, b.nota, config()["usuarios"]["codigo_dias"])
     except ValueError as e:
         raise HTTPException(422, str(e))
+    _anotar(request, conn, "usuario_alta", f"usuario:{r['id']}", None, {"nombre": r["nombre"], "codigo_caduca_en": r["codigo_caduca_en"]})
+    return r
 
 
 @app.post("/admin/usuarios/{uid}/bloquear")
-def post_admin_bloquear(uid: int, b: Bloqueo, conn=Depends(conexion)):
+def post_admin_bloquear(uid: int, b: Bloqueo, request: Request, conn=Depends(conexion)):
     """Bloquea o reactiva a una persona. Efecto inmediato en este servidor (la caché de estado se invalida)."""
     r = usuarios.bloquear(conn, uid, b.bloqueado)
     if r is None:
         raise HTTPException(404, "No existe esa persona.")
+    antes = r.pop("antes")
+    _anotar(request, conn, "usuario_bloqueado" if b.bloqueado else "usuario_reactivado", f"usuario:{uid}",
+            {"nombre": r["nombre"], "bloqueado": antes}, {"nombre": r["nombre"], "bloqueado": r["bloqueado"]})
     conn.commit()
     control().invalidar(uid)
     return r
@@ -355,7 +370,7 @@ def get_costo(tipo: str, s: Servicio = Depends(servicio), conn=Depends(conexion)
 
 
 @app.post("/actualizar/{tipo}", status_code=202)
-def post_actualizar(tipo: str, s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def post_actualizar(tipo: str, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     if tipo not in ETAPAS:
         raise HTTPException(404, f"tipo desconocido; usa {list(ETAPAS)}")
     s.sincronizar_presupuestos(conn)
@@ -363,6 +378,7 @@ def post_actualizar(tipo: str, s: Servicio = Depends(servicio), conn=Depends(con
     conn.commit()
     try:
         eid = repo.nueva_ejecucion(conn, tipo, ETAPAS[tipo], s.pipeline.costo_estimado(tipo))
+        _anotar(request, conn, "actualizar", f"ejecucion:{eid}", None, {"tipo": tipo})
         conn.commit()
     except psycopg.errors.UniqueViolation:
         conn.rollback()
@@ -433,7 +449,7 @@ def get_dashboard(dias: int = 60, s: Servicio = Depends(servicio), conn=Depends(
 
 
 @app.post("/dashboard/cierre")
-def post_dashboard_cierre(s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def post_dashboard_cierre(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """Cierre manual (y relleno histórico): guarda lo que mostró la app desde dashboard.desde y si se cumplió."""
     from datetime import date as _date
 
@@ -444,6 +460,7 @@ def post_dashboard_cierre(s: Servicio = Depends(servicio), conn=Depends(conexion
     n = aciertos.registrar(conn, desde, hoy)
     from golmodel.servicios import calibracion_kpi
     lab = calibracion_kpi.correr(conn, s.cfg)
+    _anotar(request, conn, "cierre_dashboard", "dashboard", None, {"desde": str(desde), "hasta": str(hoy), "registrados": n})
     conn.commit()
     return {"registrados": n, "desde": str(desde), "hasta": str(hoy), "laboratorio": lab}
 
@@ -730,7 +747,7 @@ class CuotaManual(BaseModel):
 
 
 @app.post("/cuotas/manual", status_code=201)
-def post_cuota_manual(c: CuotaManual, s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def post_cuota_manual(c: CuotaManual, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     if c.seleccion not in CONDICIONES or (c.seleccion_b and c.seleccion_b not in CONDICIONES):
         raise HTTPException(422, "selección fuera de catálogo")
     if conn.execute("SELECT 1 FROM partidos WHERE id = %s", (c.partido_id,)).fetchone() is None:
@@ -743,8 +760,10 @@ def post_cuota_manual(c: CuotaManual, s: Servicio = Depends(servicio), conn=Depe
             raise HTTPException(422, "un SGP necesita dos selecciones distintas")
         conn.execute("""INSERT INTO cuotas_sgp (partido_id, casa_id, seleccion_a, seleccion_b, cuota, fuente, capturada_en)
                         VALUES (%s, %s, %s, %s, %s, 'manual', %s)""", (c.partido_id, casa, a, b, c.cuota, ahora))
+        _anotar(request, conn, "cuota_manual", f"partido:{c.partido_id}", None, {"selecciones": [a, b], "cuota": c.cuota, "capturada_en": ahora})
         return {"tipo": "sgp", "selecciones": [a, b], "cuota": c.cuota}
     repo.insertar_cuotas(conn, c.partido_id, casa, [(c.seleccion, c.cuota)], "actual", "manual", ahora)
+    _anotar(request, conn, "cuota_manual", f"partido:{c.partido_id}", None, {"selecciones": [c.seleccion], "cuota": c.cuota, "capturada_en": ahora})
     return {"tipo": "simple", "seleccion": c.seleccion, "cuota": c.cuota,
             "nota": "Presiona «Recalcular con mis cuotas» para actualizar los picks."}
 
@@ -760,7 +779,7 @@ class LoteCuotas(BaseModel):
 
 
 @app.post("/cuotas/manual/lote", status_code=201)
-def post_cuotas_lote(lote: LoteCuotas, s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def post_cuotas_lote(lote: LoteCuotas, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """Guarda muchas cuotas de tu casa de una vez (tabla del día)."""
     for it in lote.items:
         if it.seleccion not in CONDICIONES:
@@ -770,7 +789,9 @@ def post_cuotas_lote(lote: LoteCuotas, s: Servicio = Depends(servicio), conn=Dep
                                               (list(ids),))}
     if ids - hallados:
         raise HTTPException(404, f"partidos no encontrados o ya empezados: {sorted(ids - hallados)}")
-    n = captura.guardar_lote(conn, [(i.partido_id, i.seleccion, i.cuota) for i in lote.items], s.reloj())
+    ahora = s.reloj()
+    n = captura.guardar_lote(conn, [(i.partido_id, i.seleccion, i.cuota) for i in lote.items], ahora)
+    _anotar(request, conn, "cuotas_manuales", "cuotas", None, {"guardadas": n, "partidos": sorted(ids), "capturada_en": ahora})
     return {"guardadas": n, "partidos": len(ids)}
 
 
@@ -781,9 +802,13 @@ class TextoCuotas(BaseModel):
 
 
 @app.post("/cuotas/manual/texto")
-def post_cuotas_texto(t: TextoCuotas, s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def post_cuotas_texto(t: TextoCuotas, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """Pega una lista de cuotas; con guardar=false solo muestra qué entendió (vista previa)."""
-    lineas = captura.procesar_texto(conn, _dia(t.fecha, s), t.texto, guardar=t.guardar, ahora=s.reloj())
+    ahora = s.reloj()
+    lineas = captura.procesar_texto(conn, _dia(t.fecha, s), t.texto, guardar=t.guardar, ahora=ahora)
+    if t.guardar and (ids := [l.partido_id for l in lineas if l.ok]):
+        _anotar(request, conn, "cuotas_manuales", "cuotas", None, {"guardadas": sum(len(l.valores) for l in lineas if l.ok), "partidos": sorted(ids),
+                                                                   "capturada_en": ahora})
     return {"lineas": [vars(l) for l in lineas], "guardadas": sum(l.ok for l in lineas) if t.guardar else 0}
 
 
@@ -836,12 +861,15 @@ class AliasManual(BaseModel):
 
 
 @app.post("/catalogo/alias")
-def post_catalogo_alias(a: AliasManual, conn=Depends(conexion)):
+def post_catalogo_alias(a: AliasManual, request: Request, conn=Depends(conexion)):
     """Alias manual para un equipo (p. ej. la abreviatura exacta que usa tu casa, «BHA» → Brighton). Solo administrador (el lector no puede escribir)."""
     try:
-        return catalogo.agregar_alias(conn, a.equipo_id, a.alias)
+        r = catalogo.agregar_alias(conn, a.equipo_id, a.alias)
     except catalogo.ErrorCatalogo as e:
         raise HTTPException(e.codigo, str(e))
+    if r["nuevo"]:
+        _anotar(request, conn, "alias_manual", f"equipo:{r['equipo_id']}", None, {"equipo": r["equipo"], "alias": r["alias"]})
+    return r
 
 
 @app.post("/boleto/leer")
@@ -883,12 +911,13 @@ class EventoPick(BaseModel):
 
 
 @app.post("/picks/{pick_id}/evento", status_code=201)
-def post_evento_pick(pick_id: int, e: EventoPick, s: Servicio = Depends(servicio), conn=Depends(conexion)):
+def post_evento_pick(pick_id: int, e: EventoPick, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     from golmodel.servicios import prediccion
     try:
         prediccion.registrar_decision(conn, pick_id, e.tipo, e.cuota_real, s.reloj())
     except prediccion.ErrorPick as err:
         raise HTTPException(err.codigo, str(err))
+    _anotar(request, conn, "pick_decision", f"pick:{pick_id}", None, {"tipo": e.tipo, "cuota_real": e.cuota_real})
     return {"ok": True}
 
 
@@ -908,8 +937,8 @@ class ResolverAlias(BaseModel):
 
 
 @app.post("/alias/pendientes/{aid}")
-def post_alias(aid: int, r: ResolverAlias, conn=Depends(conexion)):
-    a = conn.execute("SELECT a.*, l.pais FROM alias_pendientes a JOIN ligas l ON l.id = a.liga_id WHERE a.id = %s",
+def post_alias(aid: int, r: ResolverAlias, request: Request, conn=Depends(conexion)):
+    a = conn.execute("SELECT a.*, l.pais FROM alias_pendientes a JOIN ligas l ON l.id = a.liga_id WHERE a.id = %s FOR UPDATE OF a",
                      (aid,)).fetchone()
     if a is None:
         raise HTTPException(404, "alias no encontrado")
@@ -927,12 +956,15 @@ def post_alias(aid: int, r: ResolverAlias, conn=Depends(conexion)):
             raise HTTPException(409, f"Ya existe el equipo «{a['nombre_externo']}» en ese país: elígelo en lugar de crearlo.")
         eid = nuevo["id"]
     try:
-        conn.execute("""INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo) VALUES (%s, %s, %s)
-                        ON CONFLICT (fuente, nombre_externo) DO UPDATE SET equipo_id = EXCLUDED.equipo_id,
-                        automatico = false""", (eid, a["fuente"], a["nombre_externo"]))
+        previo = conn.execute("""INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo) VALUES (%s, %s, %s)
+                                 ON CONFLICT (fuente, nombre_externo) DO UPDATE SET equipo_id = EXCLUDED.equipo_id, automatico = false
+                                 RETURNING (SELECT e.equipo_id FROM equipo_alias e WHERE e.fuente = %s AND e.nombre_externo = %s) AS equipo_id""",
+                              (eid, a["fuente"], a["nombre_externo"], a["fuente"], a["nombre_externo"])).fetchone()
     except psycopg.errors.ForeignKeyViolation:
         raise HTTPException(404, "Ese equipo no existe.")
     conn.execute("UPDATE alias_pendientes SET resuelto = true WHERE id = %s", (aid,))
+    _anotar(request, conn, "alias_resuelto", f"alias_pendiente:{aid}", {**previo, "resuelto": a["resuelto"]},
+            {"equipo_id": eid, "equipo_nuevo": r.crear_nuevo, "fuente": a["fuente"], "nombre_externo": a["nombre_externo"]})
     return {"equipo_id": eid}
 
 
@@ -941,21 +973,29 @@ class ResolverConflicto(BaseModel):
 
 
 @app.post("/conflictos/{cid}")
-def post_conflicto(cid: int, r: ResolverConflicto, conn=Depends(conexion)):
+def post_conflicto(cid: int, r: ResolverConflicto, request: Request, conn=Depends(conexion)):
     """Resuelve a mano un desacuerdo entre fuentes. Hasta entonces el partido no se liquida."""
-    c = conn.execute("SELECT * FROM conflictos_datos WHERE id = %s AND NOT resuelto", (cid,)).fetchone()
+    c = conn.execute("""SELECT c.*, p.goles_local, p.goles_visitante, p.resultado_fuente, p.resultado_confirmado, p.xg_local, p.xg_visitante
+                        FROM conflictos_datos c JOIN partidos p ON p.id = c.partido_id WHERE c.id = %s AND NOT c.resuelto FOR UPDATE""",
+                     (cid,)).fetchone()
     if c is None:
         raise HTTPException(404, "conflicto no encontrado o ya resuelto")
+    antes = {k: c[k] for k in ("partido_id", "goles_local", "goles_visitante", "resultado_fuente", "resultado_confirmado", "xg_local", "xg_visitante")}
+    cambia = {}
     if r.correcto == "nuevo":
         a, b = (float(x) for x in c["valor_nuevo"].split("-"))
         if c["campo"] == "resultado":
             conn.execute("""UPDATE partidos SET goles_local = %s, goles_visitante = %s, resultado_fuente = %s,
                             resultado_confirmado = true WHERE id = %s""", (int(a), int(b), c["fuente_nueva"], c["partido_id"]))
+            cambia = {"goles_local": int(a), "goles_visitante": int(b), "resultado_fuente": c["fuente_nueva"], "resultado_confirmado": True}
         else:
             conn.execute("UPDATE partidos SET xg_local = %s, xg_visitante = %s WHERE id = %s", (a, b, c["partido_id"]))
+            cambia = {"xg_local": a, "xg_visitante": b}
     elif c["campo"] == "resultado":
         conn.execute("UPDATE partidos SET resultado_confirmado = true WHERE id = %s", (c["partido_id"],))
+        cambia = {"resultado_confirmado": True}
     conn.execute("UPDATE conflictos_datos SET resuelto = true WHERE id = %s", (cid,))
+    _anotar(request, conn, "conflicto_resuelto", f"conflicto:{cid}", antes, {**antes, **cambia, "correcto": r.correcto, "campo": c["campo"]})
     return {"ok": True}
 
 
@@ -965,6 +1005,8 @@ def get_conflictos(conn=Depends(conexion)):
                            JOIN partidos p ON p.id = c.partido_id JOIN equipos el ON el.id = p.local_id
                            JOIN equipos ev ON ev.id = p.visitante_id WHERE NOT c.resuelto""").fetchall()
 
+
+rutas.registrar_todas(app, servicio, conexion)          # las rutas nuevas van en api/rutas/<tema>.py
 
 if RUTA_WEB.is_dir():          # al final: no pisa ninguna ruta de la API
     app.mount("/app", StaticFiles(directory=str(RUTA_WEB), html=True), name="pwa")

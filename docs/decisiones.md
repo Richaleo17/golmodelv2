@@ -199,6 +199,10 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   id, bloquear es inmediato (caché de 15 s) y se registra quién entra (login, fallidos, bloqueos y un latido cada 10 min con ruta, IP
   real detrás del proxy y dispositivo). `/admin/*` solo para el administrador; panel en Datos → Accesos. La contraseña compartida de
   lector sigue funcionando (no se puede identificar ni bloquear por separado): quitar `APP_VIEWER_PASSWORD` fuerza el uso de códigos.
+  Desde el 2026-12-22 (migración 025) cada código caduca a los `usuarios.codigo_dias` (90) y el administrador puede cambiarlo: el anterior deja
+  de servir y se cierran sus sesiones (`usuarios_app.tokens_desde` contra la hora del token). Los que ya existían vencen a los 90 días de la
+  migración. Las contraseñas compartidas no caducan. Lo que cambia el administrador queda en `acciones_admin`, en la misma transacción y con el
+  valor anterior; las corridas de NFL, tenis y NBA, cuando tengan su fila en `ejecuciones` (R22).
 * **Alineaciones**: la etapa existía pero nunca guardó nada (0 filas): el plan gratis de API-Football no cubre la temporada actual,
   así que ningún partido vigente tiene `api_football_id` (lesiones tampoco: 0). `jobs/automatico` programa ahora `solo_alineaciones`
   cada 15 min en la ventana de 90 min previa a cada partido con id y sin alineación; no cuesta nada mientras no haya ids. Siguen sin

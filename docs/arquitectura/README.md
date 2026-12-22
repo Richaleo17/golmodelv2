@@ -54,13 +54,13 @@ y puesto al día con cada cambio que se une después.
 | R3 | Cero ciclos de import al cargar módulos | sí |
 | R6 | El cálculo (`modelos`, `motor`, `backtest`) no toca la base ni la red | sí |
 | R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | no (`.execute(`: 16 en `api/main.py`, 8 en `jobs/automatico.py`, 3 en `jobs/cierre.py`) |
-| R18 | `api/main.py` no crece: tope de 49 rutas, que baja a 34; las nuevas van en `api/rutas/<tema>.py` | sí (tope); `api/rutas/` (objetivo) |
+| R18 | `api/main.py` no crece: tope de 49 rutas, que baja a 34; las nuevas van en `api/rutas/<tema>.py` | sí |
 | R21 | La lógica no lee el reloj del sistema: recibe `ahora` como parámetro | en parte (3) |
 
 ### Datos ([03](03_datos.md))
 | # | Regla | Hoy |
 |---|---|---|
-| R9 | Nadie hace `UPDATE`, `DELETE` ni `TRUNCATE` sobre las 18 tablas inmutables. Única excepción: la purga de filas de backtest | sí |
+| R9 | Nadie hace `UPDATE`, `DELETE` ni `TRUNCATE` sobre las 19 tablas inmutables. Única excepción: la purga de filas de backtest | sí |
 | R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (17 escrituras ajenas en 10 tablas) |
 | R10b | Una sola función del dueño de `partidos` decide el resultado confirmado y el cancelado, con una sola política | no (3 archivos) |
 | R11 | `src/` no escribe archivos: todo estado duradero vive en PostgreSQL | sí |
@@ -161,4 +161,4 @@ que el código ya hace.
 | [0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) | Nada que cambie una probabilidad mostrada o un stake se activa sin prueba prerregistrada | propuesto | no |
 | [0016](adr/0016-perfil-de-impuestos-por-despliegue.md) | Perfil de impuestos por despliegue, sobre el pago bruto hasta verificar la base | **aceptado** 22-dic-2026 | en parte |
 | [0017](adr/0017-regla-de-dinero-real.md) | La regla de dinero real usa CLV neto, por casa, en hitos fijos y con estado «No» | propuesto | no |
-| [0018](adr/0018-tablas-nuevas-de-la-remodelacion.md) | Tablas nuevas de la remodelación: qué guarda cada una, quién la escribe y si es inmutable | **aceptado** 22-dic-2026 | no |
+| [0018](adr/0018-tablas-nuevas-de-la-remodelacion.md) | Tablas nuevas de la remodelación: qué guarda cada una, quién la escribe y si es inmutable | **aceptado** 22-dic-2026 | en parte (`acciones_admin`) |

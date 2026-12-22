@@ -16,7 +16,7 @@ SECCIONES_V3 = ("modo_experimental", "cerebro2", "umbrales_provisionales", "tick
                 "calibracion_mercado")      # (ligas_femeniles/backtest_oos/sonadoras: documentadas y probadas, pero opcionales para cargar)
 
 SECCIONES = ("zona_horaria", "ligas_activas", "fuentes", "cadenas", "frescura", "cierre", "modelo",
-             "contexto", "mercado", "crs", "sugerencias", "valor", "parlays", "bankroll", "operacion", "acceso")
+             "contexto", "mercado", "crs", "sugerencias", "valor", "parlays", "bankroll", "operacion", "acceso", "usuarios")
 
 
 def cargar(ruta: Path | str = RUTA_DEFECTO) -> dict[str, Any]:
@@ -42,6 +42,9 @@ def cargar(ruta: Path | str = RUTA_DEFECTO) -> dict[str, Any]:
     n = cfg["acceso"]["proxies_confiables"]
     if n is not None and (type(n) is not int or not 0 <= n <= 10):
         raise ValueError("acceso.proxies_confiables debe ser un entero de 0 a 10, o null si aún no se mide")
+    d = cfg["usuarios"].get("codigo_dias")
+    if type(d) is not int or not 1 <= d <= 365:
+        raise ValueError("usuarios.codigo_dias debe ser un entero de 1 a 365")
     return cfg
 
 

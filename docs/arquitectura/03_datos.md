@@ -10,15 +10,15 @@ Reglas: R0, R9, R10, R10b, R11, R16, R19. Decisiones: [ADR 0003](adr/0003-postgr
 - **R11 · `src/` no escribe archivos.** **Se cumple hoy: sí.** Solo algunos scripts manuales escriben reportes.
 
 ## R9 · Tablas inmutables
-Dieciocho tablas llevan dos triggers: uno rechaza `UPDATE` y `DELETE` y el otro rechaza vaciarlas, también en cascada
-(`bloquear_mutacion` y `bloquear_mutacion_hijo`, en `db/schema.sql`; los de vaciado, en
+Diecinueve tablas llevan dos triggers: uno rechaza `UPDATE` y `DELETE` y el otro rechaza vaciarlas, también en cascada
+(`bloquear_mutacion` y `bloquear_mutacion_hijo`, en `db/schema.sql`; los de vaciado de las primeras dieciocho, en
 `db/migraciones/024_inmutables_truncate.sql`):
 
 `cuotas`, `cuotas_sgp`, `versiones_modelo`, `parametros_liga`, `parametros_equipo`, `predicciones`,
 `predicciones_seleccion`, `picks`, `pick_eventos`, `pick_liquidaciones`, `parlays_sugeridos`, `parlay_bloques`,
 `parlay_eventos`, `parlay_liquidaciones` (de `db/schema.sql`), `auditoria_decisiones`, `evaluaciones_riesgo` (de
-`db/migraciones/004_cerebro2.sql`), `versiones_calibrador_tickets` (de `db/migraciones/005_version_calibrador_tickets.sql`) y `parlays_registro` (de
-`db/migraciones/022_parlays_registro.sql`).
+`db/migraciones/004_cerebro2.sql`), `versiones_calibrador_tickets` (de `db/migraciones/005_version_calibrador_tickets.sql`), `parlays_registro` (de
+`db/migraciones/022_parlays_registro.sql`) y `acciones_admin` (de `db/migraciones/025_acciones_admin.sql`).
 
 Reglas:
 1. Ningún código hace `UPDATE`, `DELETE`, `TRUNCATE` ni `ON CONFLICT DO UPDATE` sobre ellas. **Se cumple hoy: sí.**
@@ -64,7 +64,7 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `parlays_registro` | `servicios/parlays_usuario.py` | — |
 | | `dashboard_registro` | `servicios/aciertos.py` | — |
 | | `parlays_sugeridos`, `parlay_bloques`, `parlay_eventos`, `backtest_runs` | **sin escritor** en el repo | — |
-| Usuarios | `usuarios_app`, `accesos_app` | `usuarios.py` | — |
+| Usuarios | `usuarios_app`, `accesos_app`, `acciones_admin` | `usuarios.py` | — |
 | Operación | `ejecuciones`, `ejecucion_etapas` | `repositorio.py` | `api/main.py`, `ingesta/pipeline.py`, `jobs/automatico.py` (`ejecuciones`), `servicios/vistas.py` (las dos) |
 | | `llamadas_api` | `repositorio.py` | — |
 | | `migraciones` | `migraciones.py` | — |
@@ -88,6 +88,10 @@ R10 dice quién ejecuta el SQL; R10b dice quién **decide**. Del resultado depen
   la de la invariante 8 ([07_decision.md](07_decision.md)). Nadie más escribe `resultado_confirmado` ni `cancelado`.
 
 Notas:
+- **Bitácora del administrador.** Quien cambia algo a nombre del administrador (una ruta de `api/` o un guion de `scripts/`)
+  llama a `usuarios.py::anotar_accion` con la misma conexión y antes de confirmar: la fila y el cambio quedan juntos o no
+  queda ninguno. Lleva quién (rol, IP y dispositivo), qué y el valor anterior; nunca códigos, contraseñas, tokens ni sus
+  huellas. Una ruta nueva que cambie algo la llama o dice por qué no en `tests/test_usuarios.py`.
 - **Fusión de equipos.** `ingesta/normalizacion.py::fusionar_equipo` reasigna un equipo duplicado en una lista fija de
   tablas y borra el sobrante en `equipos`. Es la única excepción aceptada a «un dueño por tabla» y la prueba no la ve,
   porque el nombre de la tabla es una variable. Su lista no puede traer una tabla inmutable, y por eso no toca

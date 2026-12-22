@@ -25,7 +25,7 @@ de abajo, «ADR» señala los casos que caen en ella.
 | Una cifra de dinero (EV, cuota mínima, stake, ganancia) | `motor/valor.py` o `motor/bankroll.py`, con cuota neta | R29 | Unitaria con un boleto calculado a mano |
 | Un mercado nuevo de fútbol | `modelos/mercados.py` (sale de la matriz; un SGP suma celdas, nunca multiplica probabilidades) | R6 | Las probabilidades suman 1; devoluciones (push) correctas |
 | Algo que la app «hace» con datos (caso de uso) | Una función en `servicios/` que recibe `conn`, `cfg`, `ahora`; no confirma ni deshace la transacción | R1, R10, R16, R21 | Prueba con base efímera (ver `tests/test_integracion.py`) |
-| Una ruta de la API | `api/rutas/<tema>.py` con un `APIRouter`, registrado desde `api/main.py` (la carpeta aún no existe) | R7, R18 | Prueba con `TestClient`; el lector no modifica |
+| Una ruta de la API | `api/rutas/<tema>.py`, con `agregar(ruta, servicio, conexion)`; el tema se agrega a `TEMAS` en `api/rutas/__init__.py` | R7, R18 | Prueba con `TestClient`; el lector no modifica; si cambia algo, deja su fila en la bitácora ([03_datos.md](03_datos.md)) |
 | Una **vista** o un dato en una pantalla que ya existe | `web/` (PWA). No en Streamlit | R8 | `scripts/pwa_e2e.js`; la pantalla no calcula |
 | Una **pantalla** nueva | ADR | R8 | — |
 | Una columna en una tabla que ya existe | Migración `db/migraciones/NNN_tema.sql`, con el número apartado en [EN_OBRA.md](EN_OBRA.md) | R9, R10, R19 | Migración sobre una base con esquema, semilla y migraciones |

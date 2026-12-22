@@ -101,13 +101,15 @@ candado y llama a un servicio: tampoco lleva SQL.
 | `jobs/automatico.py` | 8 | 0: la agenda pasa a `servicios/agenda.py` y las escrituras a `repositorio.py` |
 | `jobs/cierre.py` | 3 | 0: la lógica pasa a `servicios/cierre.py` |
 
-`api/main.py` tiene 49 rutas y ese es su tope; baja a 34. **(objetivo)** Las rutas nuevas van en `api/rutas/<tema>.py`,
-carpeta que hoy no existe, y `api/main.py` queda con el arranque, el middleware y el registro de rutas.
+`api/main.py` tiene 49 rutas y ese es su tope; baja a 34. **Las rutas nuevas van en `api/rutas/<tema>.py`**: el archivo
+define `agregar(ruta, servicio, conexion)`, y `api/rutas/__init__.py::registrar_todas` registra los temas de su lista
+`TEMAS`. `ruta` es el router de la propia app, así que lo declarado queda en `app.routes` como cualquier otra ruta y lo
+recorren las mismas pruebas. **(objetivo)** `api/main.py` queda con el arranque, el middleware y el registro de rutas.
 
 **Lo común de las dos apps vive en `limites.py`**, en la capa base, para que `api` y `diag` lo usen sin importarse: el tope
 de tamaño del cuerpo, las respuestas de error y `Ruta`, la clase de todas las rutas, que valida los textos y enteros
-recibidos. Un `APIRouter` nuevo se crea con `APIRouter(route_class=limites.Ruta)`; `tests/test_api_limites.py` falla si una
-ruta no usa esa clase. `api/lector.py` arma, con funciones puras, la vista del estado para el rol lector.
+recibidos. `registrar_todas` pone esa clase en el router de la app; `tests/test_api_limites.py` falla si una ruta no la usa.
+`api/lector.py` arma, con funciones puras, la vista del estado para el rol lector.
 
 ## R0 · Nada sin capa
 Un paquete o módulo nuevo en `src/golmodel/` sin capa declarada no se acepta. Crear un paquete requiere ADR (ver

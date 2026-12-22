@@ -104,6 +104,31 @@ Imprime un enlace `https://algo.trycloudflare.com`: ábrelo en el celular o mán
 
 **Qué no se expone:** la base de datos y la API interna siguen cerradas a tu computadora; solo la pantalla (puerto 8501) está abierta, y con contraseña.
 
+### Códigos personales
+Para saber quién entra y poder sacar a una sola persona, dale su propio código en lugar de la contraseña de consulta. Se manejan en la app del celular, como administrador: **Datos → Accesos**.
+- **Crear:** escribe el nombre y toca «Crear código». El código se muestra una sola vez; entrégaselo en privado. Sirve para entrar las veces que haga falta, solo de consulta.
+- **Caducan.** Cada código vale 90 días (`usuarios.codigo_dias` en `config/config.yaml`; cambiarlo no mueve los que ya diste). La lista dice cuándo vence cada uno y marca con ⚠ los que vencen en 14 días o menos. Al vencer, la persona sale y la pantalla le dice que te pida uno nuevo. Las contraseñas de administrador y de consulta no caducan.
+- **Código nuevo:** antes de que venza, o si alguien más pudo verlo. El anterior deja de servir y se cierran las sesiones de esa persona; entra con el nuevo.
+- **Bloquear:** la deja fuera al instante. «Reactivar» le devuelve el acceso con el mismo código y las sesiones que tenía: si el problema fue que alguien más conoce su código, dale primero un código nuevo y luego reactívala.
+- **Acciones de administración** (abajo, en la misma pantalla): qué cambió el administrador, cuándo, desde qué dispositivo e IP, y qué valor había antes. No se puede borrar ni editar, y nunca guarda códigos ni contraseñas. Lo que haces en la pantalla completa (puerto 8501) sale con dispositivo «otro» y la IP de tu servidor. Las corridas de NFL, tenis y NBA todavía no salen ahí.
+
+Los códigos que ya habías dado antes de que existiera la caducidad vencen 90 días después de instalar esa versión.
+
+### Si alguien tomó el admin
+Úsalo si ves en **Datos → Accesos** una entrada, una persona o un cambio que no reconoces, o si alguien más supo tu contraseña. Sigue el orden: mientras no termines el paso 1, quien entró puede deshacer lo que hagas en los demás.
+
+1. **Cambia las tres llaves de una vez.** En Render: tu servicio → **Environment** → cambia `APP_PASSWORD`, `APP_VIEWER_PASSWORD` y `APP_SECRET`, y guarda **una sola vez**, al final. Las dos contraseñas, nuevas, largas y que no uses en otro lado; `APP_SECRET`, un valor al azar de 32 caracteres o más (el de `openssl rand -hex 32`). Esto cierra todas las sesiones, también la tuya. En tu computadora son las mismas tres líneas en `.env` y después `docker compose up -d --force-recreate`.
+2. **Entra con la contraseña nueva.** Espera a que Render marque el despliegue como «Live» y abre la app. Si todavía entras con la contraseña anterior, el paso 1 no quedó: revísalo antes de seguir.
+3. **Bloquea a quien no reconozcas.** En **Datos → Accesos**, toca «Bloquear» en cada persona que no hayas creado tú. Es necesario aunque ya cambiaste las llaves: los códigos personales no dependen de ellas.
+4. **Dale «Código nuevo» a todas las demás**, sin saltarte a nadie, y entrégalos en privado. Así deja de servir cualquier código que alguien más haya visto o cambiado.
+5. **Revisa «Acciones de administración»** desde el primer día raro y anota lo que no hiciste tú. Cada fila trae el valor anterior:
+   - Un nombre de equipo mal resuelto o un conflicto de resultado: ya no se corrigen desde la pantalla. Guarda la fila (o una captura) y pide la corrección antes de usar los picks de ese partido.
+   - Una cuota manual: captura otra vez la correcta; vale la más reciente. Después, **Datos → Recalcular con mis cuotas**.
+   - Un pick marcado: no se borra; anótalo para no contarlo.
+6. **Comprueba.** En un dispositivo donde tenías la sesión abierta, la app debe pedirte la contraseña. Al día siguiente, en «Últimos accesos» y en «Acciones de administración» solo debe haber cosas tuyas y de tu gente.
+
+Si crees que alguien entró a tu cuenta de **Render** o de **GitHub**, y no solo a la app, empieza por ahí: cambia esa contraseña, activa la verificación en dos pasos y cierra las otras sesiones. Después cambia también las llaves de los proveedores y la contraseña de la base, y sigue los seis pasos.
+
 ## 9a. App del celular (PWA): `http://IP:8000/app/`
 Además de la pantalla completa (Streamlit, puerto 8501), la API sirve una **app pensada para el celular** con el aspecto del v1: tema oscuro, menú inferior y 5 pantallas — **Diario · Qué meter** (ticket V3 y, si lo enciendes, el banner rojo BETA) **· Soñadoras · Cuotas · Datos**. Usa las mismas contraseñas (administrador y consulta).
 

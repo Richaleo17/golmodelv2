@@ -50,8 +50,8 @@ async function api(metodo, ruta, cuerpo) {
   if (r.status === 401 && ruta !== "/auth/login") { cerrarSesion("Tu sesión venció. Vuelve a entrar."); return { ok: false, status: 401, error: "Sesión vencida." }; }
   let d = null;
   try { d = await r.json(); } catch (e) { /* sin cuerpo JSON */ }
-  if (r.status === 403 && d && /bloqueado/i.test(String(d.detail || "")) && ruta !== "/auth/login") {
-    cerrarSesion("Tu acceso fue bloqueado por el administrador.");
+  if (r.status === 403 && d && d.sesion === "cerrada") {                    // bloqueo, código nuevo o código vencido: la API dice qué pasó y qué hacer
+    cerrarSesion(String(d.detail));
     return { ok: false, status: 403, error: d.detail };
   }
   if (!r.ok) {
@@ -1421,26 +1421,39 @@ function montarCatalogo(v) {
 
 /* ¿Qué competiciones ofrece The Odds API? Responde con certeza si existe, p. ej., Liga MX Femenil (en vez de adivinar su clave). */
 const fechaHora = (x) => (x ? new Date(x).toLocaleString("es-MX", { timeZone: "America/Mexico_City", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "nunca");
+const fechaDia = (x) => (x ? new Date(x).toLocaleDateString("es-MX", { timeZone: "America/Mexico_City", day: "numeric", month: "short", year: "numeric" }) : "?");
+const venceCodigo = (g) => (g.codigo_dias === 0 ? `⚠ Su código venció el ${fechaDia(g.codigo_caduca_en)}: dale uno nuevo` : `${g.codigo_dias <= 14 ? "⚠ " : ""}Su código vence el ${fechaDia(g.codigo_caduca_en)}`);
+const ACCION = {
+  usuario_alta: "creó a una persona", usuario_codigo_nuevo: "dio un código nuevo", usuario_bloqueado: "bloqueó a una persona", usuario_reactivado: "reactivó a una persona",
+  alias_manual: "agregó un alias", alias_resuelto: "resolvió un nombre de equipo", conflicto_resuelto: "resolvió un conflicto", cuota_manual: "capturó una cuota",
+  cuotas_manuales: "capturó cuotas", pick_decision: "marcó un pick", actualizar: "pidió una actualización", cierre_dashboard: "recalculó el Dashboard",
+};
+const valores = (d) => Object.entries(d || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v === null ? "—" : v === true ? "sí" : v === false ? "no" : k.endsWith("_en") ? fechaDia(v) : Array.isArray(v) ? v.join(", ") : v}`).join(" · ");
 const EVENTO = { login: "entró", sesion: "activo", login_fallido: "intento fallido", bloqueado: "bloqueado intentó entrar" };
 
 async function montarAccesos(v) {
   const z = $("#acc-panel", v);
   if (!z) return;
   const pintar = async (nuevo) => {
-    const [u, a] = await Promise.all([api("GET", "/admin/usuarios"), api("GET", "/admin/accesos?limite=40")]);
+    const [u, a, b] = await Promise.all([api("GET", "/admin/usuarios"), api("GET", "/admin/accesos?limite=40"), api("GET", "/admin/acciones?limite=40")]);
     if (!u.ok) { z.innerHTML = `<p class="error">${esc(u.error)}</p>`; return; }
     const gente = u.data.usuarios || [];
-    let h = `<div class="card"><p class="meta">Cada persona entra con su propio código (solo consulta). Aquí ves quién entra y puedes bloquear a alguien sin cambiar la contraseña de los demás.</p>` +
+    let h = `<div class="card"><p class="meta">Cada persona entra con su propio código (solo consulta). Aquí ves quién entra y puedes bloquear a alguien sin cambiar la contraseña de los demás. Los códigos caducan: antes de que uno venza, o si alguien más lo vio, dale a esa persona un código nuevo.</p>` +
       `<div style="display:flex;gap:8px"><input id="acc-nombre" type="text" maxlength="60" placeholder="Nombre de la persona" aria-label="Nombre de la persona" style="flex:1"><button id="acc-crear" class="btn primario" type="button">Crear código</button></div>`;
-    if (nuevo) h += `<div class="aviso-prov" style="margin-top:10px">Código de <b>${esc(nuevo.nombre)}</b>: <b class="mono" style="font-size:18px;letter-spacing:1px">${esc(nuevo.codigo)}</b><br><span class="meta">Entrégaselo ahora: no se vuelve a mostrar (en la base solo queda su huella).</span></div>`;
+    if (nuevo) h += `<div class="aviso-prov" style="margin-top:10px">Código de <b>${esc(nuevo.nombre)}</b>: <b class="mono" style="font-size:18px;letter-spacing:1px">${esc(nuevo.codigo)}</b><br><span class="meta">Entrégaselo ahora: no se vuelve a mostrar (en la base solo queda su huella). Vale hasta el ${esc(fechaDia(nuevo.codigo_caduca_en))}.${nuevo.bloqueado ? " Sigue bloqueada: reactívala para que pueda entrar." : ""}</span></div>`;
     h += `<div id="acc-err" class="error"></div></div>`;
     h += gente.length ? `<div class="card"><table class="t"><tr><th>Persona</th><th>Última vez</th><th>7 días</th><th></th></tr>` + gente.map((g) =>
-      `<tr><td>${g.bloqueado ? "🚫 " : ""}${esc(g.nombre)}${g.nota ? `<div class="meta">${esc(g.nota)}</div>` : ""}</td><td>${esc(fechaHora(g.ultimo_acceso))}</td><td>${esc(g.accesos_7d)}</td>` +
-      `<td><button class="btn" type="button" data-bloq="${esc(g.id)}" data-val="${g.bloqueado ? "0" : "1"}">${g.bloqueado ? "Reactivar" : "Bloquear"}</button></td></tr>`).join("") + `</table></div>`
+      `<tr><td>${g.bloqueado ? "🚫 " : ""}${esc(g.nombre)}${g.nota ? `<div class="meta">${esc(g.nota)}</div>` : ""}<div class="meta">${esc(venceCodigo(g))}</div></td><td>${esc(fechaHora(g.ultimo_acceso))}</td><td>${esc(g.accesos_7d)}</td>` +
+      `<td><button class="btn" type="button" data-cod="${esc(g.id)}">Código nuevo</button> <button class="btn" type="button" data-bloq="${esc(g.id)}" data-val="${g.bloqueado ? "0" : "1"}">${g.bloqueado ? "Reactivar" : "Bloquear"}</button></td></tr>`).join("") + `</table></div>`
       : `<div class="card vacio">Aún no hay personas con código propio. Quien use la contraseña compartida de solo consulta no se puede identificar ni bloquear por separado.</div>`;
     const acc = a.ok ? a.data.accesos || [] : [];
     h += `<details><summary>Últimos accesos (${esc(acc.length)})</summary><div class="card"><table class="t"><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Dispositivo · IP</th></tr>` +
       acc.map((x) => `<tr><td>${esc(fechaHora(x.ts))}</td><td>${esc(x.quien)}</td><td>${esc(EVENTO[x.evento] || x.evento)}</td><td class="meta">${esc(x.dispositivo || "?")} · ${esc(x.ip || "?")}</td></tr>`).join("") + `</table></div></details>`;
+    const hechas = b.ok ? b.data.acciones || [] : [];
+    h += `<details><summary>Acciones de administración (${b.ok ? esc(hechas.length) : "no se pudo leer"})</summary><div class="card">${b.ok ? "" : `<p class="error">${esc(b.error)}</p>`}<table class="t"><tr><th>Cuándo</th><th>Qué</th><th>Dispositivo · IP</th></tr>` +
+      hechas.map((x) => `<tr><td>${esc(fechaHora(x.hecho_en))}</td><td>${esc(ACCION[x.accion] || x.accion)} <span class="meta">(${esc(x.objeto)})</span>` +
+        `${x.antes ? `<div class="meta">Antes: ${esc(valores(x.antes))}</div>` : ""}<div class="meta">Quedó: ${esc(valores(x.despues))}</div></td>` +
+        `<td class="meta">${esc(x.dispositivo || "?")} · ${esc(x.ip || "?")}</td></tr>`).join("") + `</table></div></details>`;
     z.innerHTML = h;
     $("#acc-crear", z).addEventListener("click", async () => {
       const nombre = $("#acc-nombre", z).value.trim();
@@ -1448,6 +1461,18 @@ async function montarAccesos(v) {
       if (!r.ok) { $("#acc-err", z).textContent = r.error; return; }
       pintar(r.data);
     });
+    z.querySelectorAll("[data-cod]").forEach((b) => b.addEventListener("click", async () => {
+      if (!b.dataset.listo) {                                                  // el primer toque avisa; el segundo lo hace
+        b.dataset.listo = "1";
+        b.textContent = "Sí, cambiarlo";
+        $("#acc-err", z).textContent = "Su código actual dejará de servir y se cerrarán sus sesiones. Toca otra vez para confirmar.";
+        return;
+      }
+      b.disabled = true;
+      const r = await api("POST", `/admin/usuarios/${b.dataset.cod}/codigo`);
+      if (!r.ok) { $("#acc-err", z).textContent = r.error; b.disabled = false; return; }
+      pintar(r.data);
+    }));
     z.querySelectorAll("[data-bloq]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
       const r = await api("POST", `/admin/usuarios/${b.dataset.bloq}/bloquear`, { bloqueado: b.dataset.val === "1" });
