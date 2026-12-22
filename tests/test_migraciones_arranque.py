@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 import uuid
@@ -24,7 +25,7 @@ import psycopg
 import pytest
 import yaml
 
-from golmodel import db, migraciones
+from golmodel import db, migraciones, repositorio
 from golmodel.api import main as api
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -174,11 +175,15 @@ def _contenido(dsn: str) -> dict[str, object]:
         return d | {"filas": c.execute("SELECT nombre, aplicada_en, xmin::text FROM golmodel.migraciones ORDER BY 1").fetchall()}
 
 
-@pytest.mark.parametrize("migrada,casa_suelta", [(False, False), (True, False), (True, True)],
-                         ids=["solo_esquema", "con_migraciones", "con_una_casa_de_la_ingesta"])
+@pytest.mark.parametrize("migrada,casa_suelta", [(False, None), (True, None), (True, "pinnacle"), (True, "manual")],
+                         ids=["solo_esquema", "con_migraciones", "con_una_casa_de_la_ingesta", "con_la_casa_manual_de_una_captura"])
 def test_seed_se_completa_si_murio_a_medias(crear, iniciar, migrada, casa_suelta):
     dsn = crear(semilla=False, directorio=DIR if migrada else None)
-    if casa_suelta:
+    if casa_suelta == "manual":
+        with db.conectar(dsn) as c:
+            repositorio.casa_id(c, "manual")
+        assert _uno(dsn, "SELECT count(*) FROM golmodel.ligas") == 7              # las que agregan las migraciones
+    elif casa_suelta:
         with psycopg.connect(dsn, autocommit=True) as c:
             c.execute("INSERT INTO golmodel.casas_apuestas (nombre, clave, rol) VALUES ('pinnacle', 'pinnacle', 'agregado')")
     assert iniciar(dsn) == 0
@@ -187,6 +192,13 @@ def test_seed_se_completa_si_murio_a_medias(crear, iniciar, migrada, casa_suelta
         casas = [r[0] for r in c.execute("SELECT clave FROM golmodel.casas_apuestas ORDER BY 1")]
     assert ligas == {"EPL", "SA", "MX1", "MLS", "BR1", "LL", "BUN", "L1", "ERE", "BEL", "POR", "MXF"}
     assert casas == ["bet365", "manual", "maximo", "pinnacle", "promedio"]
+
+
+def test_lo_que_se_revisa_es_lo_que_trae_la_semilla(crear):
+    dsn = crear()
+    with psycopg.connect(dsn, autocommit=True) as c:
+        for (tabla, columna), claves in _cargar_script().SEMILLA.items():
+            assert sorted(claves) == [r[0] for r in c.execute(f'SELECT {columna} COLLATE "C" FROM golmodel.{tabla} ORDER BY 1')]
 
 
 def test_los_datos_iniciales_no_pisan_los_que_ya_cambiaron(crear, iniciar):
@@ -225,7 +237,7 @@ def test_la_huella_de_las_ya_aplicadas_se_rellena_una_sola_vez(crear, hasta_022)
     antes = _uno(dsn, "SELECT array_agg((nombre, aplicada_en)::text ORDER BY nombre) FROM golmodel.migraciones")
     with db.conectar(dsn) as c:
         r = migraciones.aplicar(c)
-    assert r == [HUELLA] and r.editadas == []
+    assert r == [n for n in ARCHIVOS if n >= "023"] and r[0] == HUELLA and r.editadas == []
     assert _registro(dsn) == {n: _sha(DIR / n) for n in ARCHIVOS}
     assert _uno(dsn, "SELECT array_agg((nombre, aplicada_en)::text ORDER BY nombre) FROM golmodel.migraciones WHERE nombre < '023'") == antes
     foto = _contenido(dsn)
@@ -310,6 +322,75 @@ def test_el_arranque_espera_su_turno_y_reintenta(crear, iniciar, monkeypatch, ca
     assert sorted(_registro(dsn)) == ARCHIVOS
 
 
+@pytest.mark.parametrize("tramos,codigo,desde,hasta", [
+    ([(65, "ocupada"), (4, "caida")], 0, 65, 75),                                # un reinicio corto después de esperar turno
+    ([(10, "caida"), (65, "ocupada"), (4, "caida")], 0, 75, 85),
+    ([(9999, "caida")], 1, 60, 65),
+    ([(9999, "ocupada")], 1, 300, 305),
+    ([(65, "ocupada"), (9999, "caida")], 1, 120, 130),                           # si ya no vuelve, el minuto se cuenta desde que dejó de contestar
+    ([(50, "caida"), (5, "ocupada")] * 99, 1, 300, 365),                         # y aunque vaya y venga, termina
+], ids=["reinicio_tras_esperar", "dos_caidas", "nunca_contesta", "siempre_ocupada", "se_cae_y_no_vuelve", "va_y_viene"])
+def test_cada_espera_lleva_su_propia_cuenta(iniciar, monkeypatch, tramos, codigo, desde, hasta):
+    """5 minutos en total si algo está ocupado; 1 minuto seguido si la base no contesta. Aquí dormir solo adelanta el reloj."""
+    ahora = 0.0
+
+    def dormir(s):
+        nonlocal ahora
+        ahora += s
+
+    def estado():
+        t = ahora
+        for dura, que in tramos:
+            if t < dura:
+                return que
+            t -= dura
+        return "lista"
+
+    def conectar(dsn):
+        if estado() == "caida":
+            raise psycopg.OperationalError("connection refused")
+        return types.SimpleNamespace(close=lambda: None)
+
+    def aplicar(conn):
+        if estado() == "ocupada":
+            raise migraciones.Fallo("otra sesión ocupa una tabla", pasajero=True)
+        return []
+    monkeypatch.setattr(db, "conectar", conectar)
+    m = _cargar_script()
+    monkeypatch.setattr(m, "preparar", aplicar)
+    monkeypatch.setattr(m, "time", types.SimpleNamespace(monotonic=lambda: ahora, sleep=dormir))
+    monkeypatch.setenv("DATABASE_URL", "postgresql:///x")
+    assert m.main() == codigo
+    assert desde <= ahora <= hasta
+
+
+def _cortar(dsn: str, conn) -> None:
+    """La base cierra esa conexión, como en un reinicio."""
+    assert _uno(dsn, "SELECT pg_terminate_backend(%s, 5000)", conn.info.backend_pid)
+
+
+def test_si_se_corta_la_conexion_al_soltar_el_turno_se_puede_reintentar(crear):
+    dsn = crear()
+    with db.conectar(dsn) as c, pytest.raises(migraciones.Fallo) as e, migraciones.turno(c):
+        _cortar(dsn, c)
+    assert e.value.pasajero
+
+
+def test_el_arranque_sigue_si_se_corta_la_conexion_al_terminar_de_migrar(crear, iniciar, monkeypatch):
+    dsn, paso, cortes = crear(), migraciones.paso, []
+
+    @contextlib.contextmanager
+    def paso_y_corte(conn, que):
+        with paso(conn, que):
+            yield
+        if que == "guardar la huella de las migraciones" and not cortes:         # el último: lo que sigue es soltar el turno
+            cortes.append(que)
+            _cortar(dsn, conn)
+    monkeypatch.setattr(migraciones, "paso", paso_y_corte)
+    assert iniciar(dsn, ESPERA_TURNO_S=30) == 0
+    assert cortes and _registro(dsn) == {n: _sha(DIR / n) for n in ARCHIVOS}
+
+
 def _estado_sesion(c) -> tuple:
     r = c.execute("""SELECT current_setting('lock_timeout') AS tope, (SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'
                      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())) AS candados""").fetchone()
@@ -356,7 +437,7 @@ def test_sin_permiso_de_escribir_y_con_algo_pendiente_sale_con_error(crear, inic
     dsn = crear(directorio=hasta_022)
     assert iniciar(dsn + "&options=-c%20default_transaction_read_only%3Don", ESPERA_TURNO_S=30) == 1
     assert "ARRANQUE DETENIDO" in capsys.readouterr().err
-    assert _uno(dsn, "SELECT count(*) FROM golmodel.migraciones") == len(ARCHIVOS) - 1
+    assert _uno(dsn, "SELECT count(*) FROM golmodel.migraciones") == len([n for n in ARCHIVOS if n < "023"])
 
 
 def test_sin_archivos_de_migracion_no_se_da_por_buena(crear, tmp_path):
@@ -406,6 +487,12 @@ def test_la_api_no_se_construye_con_una_migracion_rota(crear, todas, monkeypatch
     (todas / "900_rota.sql").write_text("SELECT * FROM tabla_que_no_existe;")
     with pytest.raises(migraciones.Fallo, match="900_rota.sql"):
         api.Servicio(cadenas={}, dsn=dsn)
+
+
+def test_la_api_aplica_lo_pendiente_si_arranca_sin_pasar_por_el_script(crear, hasta_022):
+    dsn = crear(directorio=hasta_022)
+    api.Servicio(cadenas={}, dsn=dsn)
+    assert _registro(dsn) == {n: _sha(DIR / n) for n in ARCHIVOS}
 
 
 def test_un_tropiezo_al_ordenar_las_ligas_no_impide_arrancar(crear, monkeypatch, caplog):

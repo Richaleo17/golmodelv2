@@ -156,7 +156,7 @@ def test_sin_peso_efectivo_omite_solo_ese_partido_con_motivo(conn, cfg, v3, lado
     pid = base.candidatas[0].partido_id
     ids = conn.execute(f"SELECT pa.{lado} AS eq, version_id FROM partidos pa JOIN predicciones pr ON pr.partido_id = pa.id "
                        "WHERE pa.id = %s ORDER BY pr.creada_en DESC, pr.id DESC LIMIT 1", (pid,)).fetchone()
-    conn.execute("DELETE FROM parametros_equipo WHERE version_id = %s AND equipo_id = %s", (ids["version_id"], ids["eq"]))
+    _copiar_prediccion(conn, pid, AHORA, version=_version_sin_equipo(conn, ids["version_id"], ids["eq"]))
     r = _run(conn, cfg, v3)
     assert [o.partido_id for o in r.omisiones if o.motivo == "sin_peso_efectivo"] == [pid]
     assert pid not in {c.partido_id for c in r.candidatas}
@@ -245,17 +245,28 @@ def test_matriz_de_decision_replica_la_regla_de_v2():
     assert _matriz_decision({"crs_modo_ajuste": "activo", "matriz_crs": mc, "matriz": m}).shape == (11, 11)
 
 
-def _copiar_prediccion(conn, pid, creada, *, veto=False, vetadas=(), sin_crs=False):
-    """Copia la última predicción del partido con otro instante y, opcionalmente, con veto CRS. Respeta los CHECK del
+def _version_sin_equipo(conn, version, equipo) -> int:
+    """Una versión del modelo igual a `version`, sin los parámetros de ese equipo. La original no se toca: es inmutable."""
+    cols = ("creado_en, origen, backtest_run_id, tipo_ajuste, algoritmo, datos_hasta, n_partidos, hiperparametros, config, config_hash, "
+            "codigo_version, convergencia")
+    v = conn.execute(f"INSERT INTO versiones_modelo ({cols}) SELECT {cols} FROM versiones_modelo WHERE id = %s RETURNING id", (version,)).fetchone()["id"]
+    cols = "equipo_id, liga_id, ataque, defensa, peso_efectivo, usa_prior_ascendido"
+    conn.execute(f"INSERT INTO parametros_equipo (version_id, {cols}) SELECT %s, {cols} FROM parametros_equipo WHERE version_id = %s AND equipo_id <> %s",
+                 (v, version, equipo))
+    return v
+
+
+def _copiar_prediccion(conn, pid, creada, *, veto=False, vetadas=(), sin_crs=False, version=None):
+    """Copia la última predicción del partido con otro instante y, opcionalmente, con veto CRS o de otra versión del modelo. Respeta los CHECK del
     esquema (veto => crs_total, favorito y selecciones vetadas presentes; alerta coherente con crs_total)."""
     conn.execute("""INSERT INTO predicciones (partido_id, version_id, origen, creada_en, info_hasta, lambda_local, lambda_visitante,
                     rho, matriz, masa_truncada, crs_total, crs_alerta, crs_favorito, crs_veto, crs_selecciones_vetadas)
-                    SELECT partido_id, version_id, origen, %s, %s, lambda_local, lambda_visitante, rho, matriz, masa_truncada,
+                    SELECT partido_id, coalesce(%s, version_id), origen, %s, %s, lambda_local, lambda_visitante, rho, matriz, masa_truncada,
                            CASE WHEN %s THEN 70 WHEN %s THEN NULL ELSE crs_total END,
                            CASE WHEN %s THEN 'ALTA' WHEN %s THEN 'INSUFICIENTE' ELSE crs_alerta END,
                            CASE WHEN %s THEN 'local' WHEN %s THEN NULL ELSE crs_favorito END, %s, %s
                     FROM predicciones WHERE partido_id = %s ORDER BY creada_en DESC, id DESC LIMIT 1""",
-                 (creada, creada, veto, sin_crs, veto, sin_crs, veto, sin_crs, veto, list(vetadas), pid))
+                 (version, creada, creada, veto, sin_crs, veto, sin_crs, veto, sin_crs, veto, list(vetadas), pid))
 
 
 def test_crs_veto_de_la_candidata_es_el_del_partido_cruzado_con_sus_selecciones(conn, cfg, v3):

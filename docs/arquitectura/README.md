@@ -59,7 +59,7 @@ Describe la rama `main`, que es la que despliega Render. Estado medido en el com
 ### Datos ([03](03_datos.md))
 | # | Regla | Hoy |
 |---|---|---|
-| R9 | Nadie hace `UPDATE`, `DELETE` ni `TRUNCATE` sobre las 16 tablas inmutables. Única excepción: la purga de filas de backtest | sí |
+| R9 | Nadie hace `UPDATE`, `DELETE` ni `TRUNCATE` sobre las 18 tablas inmutables. Única excepción: la purga de filas de backtest | sí |
 | R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (18 escrituras ajenas en 11 tablas) |
 | R10b | Una sola función del dueño de `partidos` decide el resultado confirmado y el cancelado, con una sola política | no (3 archivos) |
 | R11 | `src/` no escribe archivos: todo estado duradero vive en PostgreSQL | sí |
@@ -146,7 +146,7 @@ que el código ya hace.
 | [0001](adr/0001-la-documentacion-de-arquitectura-es-la-norma.md) | La documentación de arquitectura es la norma y se vigila con pruebas | **aceptado** 21-dic-2026 | empieza con esta carpeta |
 | [0002](adr/0002-monolito-por-capas-sin-reescribir.md) | Monolito por capas; no se reescribe | **aceptado** 21-dic-2026 | en parte |
 | [0003](adr/0003-postgresql-unico-estado-y-unica-coordinacion.md) | PostgreSQL es el único estado duradero y la única coordinación entre procesos | propuesto | en parte |
-| [0004](adr/0004-inmutabilidad-por-triggers.md) | Lo registrado no se modifica: inmutabilidad por triggers | propuesto | en parte |
+| [0004](adr/0004-inmutabilidad-por-triggers.md) | Lo registrado no se modifica: inmutabilidad por triggers | propuesto | sí |
 | [0005](adr/0005-un-dueno-por-tabla.md) | Un dueño por tabla | **aceptado** 21-dic-2026 | en parte |
 | [0006](adr/0006-una-puerta-de-red-cadenas-y-presupuesto.md) | Una puerta de red, cadenas de respaldo y presupuesto | propuesto | en parte |
 | [0007](adr/0007-un-contenedor-dos-procesos-hilos-en-jobs.md) | Un contenedor, dos procesos, una instancia; los hilos nacen en `jobs/` | propuesto | en parte |

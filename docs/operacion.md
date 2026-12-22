@@ -58,7 +58,7 @@ Las de integración necesitan PostgreSQL vía `GOLMODEL_TEST_ADMIN_DSN`; sin él
 - **Cada noche** corre `nocturna`: todo, también las excluidas. Es informativa: si algo falla lo deja como aviso en la pestaña Actions y no detiene despliegues.
 
 ```bash
-psql -f db/tests/test_schema.sql
+psql -v ON_ERROR_STOP=1 -f db/tests/test_schema.sql
 ```
 Corre las pruebas del esquema.
 

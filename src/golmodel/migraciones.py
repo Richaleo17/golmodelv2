@@ -70,9 +70,10 @@ def turno(conn: psycopg.Connection) -> Iterator[None]:
         yield
     finally:
         if not conn.closed:                               # si se cortó la conexión, el servidor ya lo soltó
-            conn.rollback()
-            conn.execute("SELECT pg_advisory_unlock(%s)", (CANDADO,))
-            conn.commit()
+            with _explicar("soltar el turno para migrar"):
+                conn.rollback()
+                conn.execute("SELECT pg_advisory_unlock(%s)", (CANDADO,))
+                conn.commit()
 
 
 def _registro(conn: psycopg.Connection) -> dict[str, str | None]:
