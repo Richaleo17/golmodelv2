@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from math import erf, sqrt
@@ -93,14 +92,10 @@ def test_niveles_de_lesiones():
 
 # ------------------------------------------------------------------ servicio con base de datos
 @pytest.fixture()
-def bd():
+def bd(admin_dsn):
     import psycopg
     from psycopg.rows import dict_row
-    admin_dsn = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
-    try:
-        admin = psycopg.connect(admin_dsn, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+    admin = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_nba_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE DATABASE {nombre}")
     raiz = Path(__file__).resolve().parents[1]

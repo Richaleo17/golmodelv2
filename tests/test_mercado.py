@@ -1,7 +1,6 @@
 """Competiciones SIN modelo propio (Champions, selecciones…): partidos y cuotas desde The Odds API, probabilidades
 del mercado sin margen, sin picks, y visibles en el panel con la etiqueta «solo mercado»."""
 import math
-import os
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -17,7 +16,6 @@ from golmodel.servicios import sugerencias
 from tests.mundo_multiliga import LIGAS, Mundo, cadenas, configuracion
 
 RAIZ = Path(__file__).resolve().parents[1]
-ADMIN = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
 UCL = "soccer_uefa_champs_league"
 
 
@@ -52,14 +50,11 @@ def _instalar_mercado(prov, mundo, *, con_eventos=True):
 
 
 @pytest.fixture(scope="module")
-def corrida():
-    try:
-        admin = psycopg.connect(ADMIN, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+def corrida(admin_dsn):
+    admin = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_mk_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE DATABASE {nombre}")
-    dsn = ADMIN.replace("/postgres?", f"/{nombre}?")
+    dsn = admin_dsn.replace("/postgres?", f"/{nombre}?")
     with psycopg.connect(dsn, autocommit=True) as c:
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")

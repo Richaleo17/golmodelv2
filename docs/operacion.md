@@ -50,7 +50,11 @@ La liga y las cuotas de la demo son **simuladas**.
 ```bash
 pytest
 ```
-Corre 136 pruebas. Las de integración necesitan PostgreSQL vía `GOLMODEL_TEST_ADMIN_DSN`; sin él se omiten.
+Las de integración necesitan PostgreSQL vía `GOLMODEL_TEST_ADMIN_DSN`; sin él se omiten. Con `GOLMODEL_REQUIRE_DB=1` fallan en vez de omitirse: así corren en GitHub.
+
+- **Solo las que no usan base:** `pytest $(grep -v '^#' tests/suite_rapida.txt)`, o `pytest -m "not base"`.
+- **En cada pull request y en cada cambio a `main`** corren los jobs `pruebas` (todo, con base) y `rapida` (sin base). `tests/exclusiones_ci.txt` lista las pruebas que ahí no bloquean, con su motivo.
+- **Cada noche** corre `nocturna`: todo, también las excluidas. Es informativa: si algo falla lo deja como aviso en la pestaña Actions y no detiene despliegues.
 
 ```bash
 psql -f db/tests/test_schema.sql

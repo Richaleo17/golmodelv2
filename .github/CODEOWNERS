@@ -1,0 +1,15 @@
+# Archivos que solo cambian con la revisión del dueño del repo.
+/.github/                     @Richaleo17
+/db/                          @Richaleo17
+/render.yaml                  @Richaleo17
+/Dockerfile                   @Richaleo17
+/docker-compose.yml           @Richaleo17
+/pyproject.toml               @Richaleo17
+
+# La norma de arquitectura y lo que decide qué pruebas bloquean
+/docs/arquitectura/           @Richaleo17
+/tests/test_arquitectura.py   @Richaleo17
+/tests/test_proceso.py        @Richaleo17
+/tests/conftest.py            @Richaleo17
+/tests/suite_rapida.txt       @Richaleo17
+/tests/exclusiones_ci.txt     @Richaleo17

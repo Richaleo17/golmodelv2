@@ -1,0 +1,56 @@
+# Suite completa de cada noche, con las pruebas de tests/exclusiones_ci.txt incluidas. Es informativa.
+# GitHub pega su resultado al último commit de main y Render espera las comprobaciones de ese commit: por eso una falla
+# de las pruebas NO pone el job en rojo. Queda como aviso (⚠) y en el resumen de la corrida, en la pestaña Actions.
+name: nocturna
+
+on:
+  schedule:
+    - cron: "17 9 * * *"            # 03:17 en la Ciudad de México
+  workflow_dispatch:
+
+concurrency:
+  group: nocturna
+
+permissions:
+  contents: read
+
+jobs:
+  nocturna:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:18          # la misma que en pruebas.yml
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      GOLMODEL_TEST_ADMIN_DSN: postgresql://postgres:postgres@localhost:5432/postgres?connect_timeout=5
+      GOLMODEL_REQUIRE_DB: "1"
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Suite completa
+        shell: bash
+        run: |
+          codigo=0
+          { pip install -q -e ".[dev]" && timeout 60m pytest -q -rs --tb=short; } > salida.txt 2>&1 || codigo=$?
+          cat salida.txt
+          {
+            if [ "$codigo" -eq 0 ]; then echo "## Suite nocturna: en verde"; else echo "## Suite nocturna: con fallas (salida $codigo)"; fi
+            echo '```'
+            tail -n 40 salida.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$codigo" -ne 0 ]; then echo "::warning title=Suite nocturna con fallas::Salida $codigo. Detalle en el resumen de esta corrida."; fi

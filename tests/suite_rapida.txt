@@ -1,0 +1,28 @@
+# Suite rápida: archivos que no usan PostgreSQL. La corre el job «rapida» en cada pull request.
+# Un archivo por línea, con la ruta desde la raíz. tests/test_proceso.py comprueba que existan y no toquen la base.
+# En local: pytest $(grep -v '^#' tests/suite_rapida.txt)
+tests/test_acceso.py
+tests/test_api_advertencia.py
+tests/test_api_errores.py
+tests/test_cadena.py
+tests/test_calibracion_kpi.py
+tests/test_calibracion_mercado.py
+tests/test_calibracion_tickets.py
+tests/test_captura.py
+tests/test_config_v3.py
+tests/test_dependencia.py
+tests/test_elo_clubes.py
+tests/test_fase4.py
+tests/test_football_data_casas.py
+tests/test_incertidumbre.py
+tests/test_modelo.py
+tests/test_momios_americanos.py
+tests/test_muestreo_estratificado.py
+tests/test_parlays_usuario.py
+tests/test_parsers.py
+tests/test_presupuestos_sin_consumo.py
+tests/test_prior_ascendidos.py
+tests/test_pruebas_tickets.py
+tests/test_selecciones_modelo.py
+tests/test_sugerencias.py
+tests/test_tickets.py

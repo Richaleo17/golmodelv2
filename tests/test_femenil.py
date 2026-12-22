@@ -142,19 +142,14 @@ def test_autocargar_no_aplica_a_ligas_con_csv():
 # ------------------------------------------------------------------ integración (PostgreSQL)
 
 @pytest.fixture()
-def conn_bd():
-    import os
+def conn_bd(admin_dsn):
     import uuid
     from pathlib import Path
 
     import psycopg
     from psycopg.rows import dict_row
 
-    admin_dsn = os.environ.get("GOLMODEL_TEST_ADMIN_DSN", "postgresql://postgres@/postgres?host=/var/tmp&port=54329")
-    try:
-        admin = psycopg.connect(admin_dsn, autocommit=True)
-    except psycopg.OperationalError:
-        pytest.skip("PostgreSQL de pruebas no disponible")
+    admin = psycopg.connect(admin_dsn, autocommit=True)
     nombre = f"golmodel_mxf_{uuid.uuid4().hex[:8]}"
     admin.execute(f"CREATE DATABASE {nombre}")
     raiz = Path(__file__).resolve().parents[1]
