@@ -846,11 +846,12 @@ class EventoPick(BaseModel):
 
 
 @app.post("/picks/{pick_id}/evento", status_code=201)
-def post_evento_pick(pick_id: int, e: EventoPick, conn=Depends(conexion)):
-    if conn.execute("SELECT 1 FROM picks WHERE id = %s", (pick_id,)).fetchone() is None:
-        raise HTTPException(404, "pick no encontrado")
-    conn.execute("INSERT INTO pick_eventos (pick_id, tipo, detalle) VALUES (%s, %s, %s)",
-                 (pick_id, e.tipo, psycopg.types.json.Jsonb({"cuota_real": e.cuota_real})))
+def post_evento_pick(pick_id: int, e: EventoPick, s: Servicio = Depends(servicio), conn=Depends(conexion)):
+    from golmodel.servicios import prediccion
+    try:
+        prediccion.registrar_decision(conn, pick_id, e.tipo, e.cuota_real, s.reloj())
+    except prediccion.ErrorPick as err:
+        raise HTTPException(err.codigo, str(err))
     return {"ok": True}
 
 

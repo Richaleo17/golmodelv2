@@ -538,8 +538,8 @@ fuera = [p for p in del_dia if p["fuera_del_conteo"]]              # pospuestos,
 con_pred = [p for p in partidos if p["prediccion"]]
 oportunidades = [(p, m) for p in con_pred for m in p["mercados"] if m.get("clasificacion") in ("valor", "marginal")]
 picks_hoy = [k for p in del_dia for k in p["picks"]]
-abiertos = [k for k in picks_hoy if k["abierto"]]                  # los que el motor cuenta en el tope diario
-exposicion = sum(float(k["stake_u"]) for k in abiertos)
+en_tope = [k for k in picks_hoy if k["en_tope"]]                   # los que ocupan el tope diario, liquidados o no
+exposicion = del_dia[0]["exposicion_dia_u"] if del_dia else 0.0    # la cuenta del motor
 
 SECCIONES = ["01\nDIARIO", "02\nQUÉ METER", "03\nANÁLISIS", "04\nCUOTAS", "05\nMÁS"]
 SEC = SECCIONES.index(st.radio("Sección", SECCIONES, horizontal=True, key="nav", label_visibility="collapsed"))
@@ -836,7 +836,8 @@ if VISTA == 2:
     k2.metric("Con valor", sum(1 for _, m in oportunidades if m["clasificacion"] == "valor"),
               help="Selecciones con EV mayor o igual al umbral (verde).")
     k3.metric("Picks registrados", len(picks_hoy), help="Apuestas de práctica registradas hoy (paper trading).")
-    k4.metric("Exposición", f"{exposicion:.1f} u", help=f"Unidades comprometidas hoy en {len(abiertos)} picks abiertos. Máximo diario: 5 u.")
+    k4.metric("Exposición", f"{exposicion:.1f} u", help=f"Unidades comprometidas en el día ({len(en_tope)} picks), también las ya liquidadas. "
+              "Un pick descartado o anulado no cuenta. Máximo diario: 5 u.")
     k5.metric("CRS alto", sum(1 for p in con_pred if p["prediccion"]["crs"]["alerta"] == "ALTA"),
               help="Partidos donde el favorito tiene riesgo alto de tropezar: sus selecciones se filtran.")
 
@@ -845,7 +846,7 @@ if VISTA == 2:
             "Selección": nombre(k["seleccion"]), "Casa": k.get("casa_nombre"),
             "Cuota": num(k["cuota_sugerida"], 3),
             "EV": pct(float(k["ev"])), "Stake (u)": k["stake_u"],
-            "Estado": k["estado"] or ("liquidado" if k["resultado"] else "activo"),
+            "Estado": k["decision"] or k["estado"] or ("liquidado" if k["resultado"] else "activo"),
             "Resultado": k["resultado"], "Ganancia (u)": k["ganancia_u"],
             "CLV": pct(k["clv_ev"]) if k["clv_ev"] is not None else ("sin CLV" if k["sin_clv"] else "")}
             for k in p["picks"]]), hide_index=True, width="stretch")
@@ -986,7 +987,7 @@ if VISTA == 2:
 
     if fuera:
         st.markdown("#### 🚫 Picks de partidos fuera del conteo")
-        st.caption("Estos partidos no se cuentan arriba. Sus picks abiertos sí suman a la exposición hasta que se liquiden.")
+        st.caption("Estos partidos no se cuentan arriba. Sus picks sí suman a la exposición del día, salvo los descartados o anulados.")
         for p in fuera:
             with st.container(border=True):
                 st.markdown(f'<div class="meta">{p["inicio_local"]} · {esc(NOMBRE_LIGA.get(p["liga"], p["liga"]))}</div>'

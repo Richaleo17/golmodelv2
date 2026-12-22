@@ -28,8 +28,9 @@ FRASES: list[tuple[re.Pattern, str | None]] = [(re.compile(patron, banderas), ve
     (r"Sin partidos programados en los próximos días: no se consultaron cuotas \(así no se gastan créditos\)\.", None, 0),
     (r"V3: config/v3_umbrales\.yaml no cargada; sin ticket V3 \(no se usa independencia\)\.", None, 0),
     (r"V3: (ABSTENCIÓN por error|no se pudo generar/guardar).*", SIN_TICKET, re.S),
-    (r"s:\d+:[\w:.+-]+: (sin stake \(f\* <= 0\)|ya hay una simple con stake en este partido|límite diario alcanzado"
+    (r"s:\d+:[\w:.+-]+: (sin stake \(f\* <= 0\)|stake no válido|ya hay una simple con stake en este partido|límite diario alcanzado"
      r"|recortada por límite diario \([\d.e-]+ -> [\d.e-]+\))", None, 0),
+    (r"Partido \d+ · [\w:.+-]+: cuota o probabilidad no válida; no se evaluó\.", None, 0),
     (r"Modelo con \d+ días sin reajuste", None, 0),
     # alertas de /estado (servicios/vistas.py)
     (r"Cuotas vencidas: los picks se marcan 'Cuota no vigente' y no se generan parlays\.", None, 0),

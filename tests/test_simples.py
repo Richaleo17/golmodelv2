@@ -120,6 +120,30 @@ def test_sin_cuota_vigente_o_sin_probabilidad_de_decision_no_hay_pick():
     assert simples(_ctx({"1X2:1": _sel(None)}, {"1X2:1": _cuota(2.0)}), CFG) == []
 
 
+# ------------------------------------------------------------------ datos no válidos
+
+NAN, INF = float("nan"), float("inf")
+
+
+@pytest.mark.parametrize("s, sel, cuota", [
+    ("1X2:1", _sel(1.0), 2.0), ("1X2:1", _sel(0.0), 2.0), ("1X2:1", _sel(NAN), 2.0), ("1X2:1", _sel(1.2), 2.0),
+    ("1X2:1", _sel(0.6), 1.0), ("1X2:1", _sel(0.6), NAN), ("1X2:1", _sel(0.6), INF),
+    ("AH:local:-1.0", _sel(0.6, pierde=NAN), 1.9), ("AH:local:-1.0", _sel(0.6, pierde=0.0), 1.9), ("AH:local:-1.0", _sel(0.6, pierde=0.3), INF),
+])
+def test_una_seleccion_con_datos_no_validos_se_omite_con_aviso_y_las_demas_siguen(s, sel, cuota):
+    avisos = []
+    ctx = _ctx({s: sel, "OU:2.5:over": _sel(0.60)}, {s: _cuota(cuota), "OU:2.5:over": _cuota(2.0)})
+    ctx.partido = {"id": 7}
+    r = simples(ctx, CFG, avisos)
+    assert [(x["seleccion"], x["stake_u"]) for x in r] == [("OU:2.5:over", 2.0)]
+    assert avisos == [f"Partido 7 · {s}: cuota o probabilidad no válida; no se evaluó."]
+
+
+def test_no_tener_valor_no_deja_aviso():
+    avisos = []
+    assert simples(_ctx({"1X2:1": _sel(0.40)}, {"1X2:1": _cuota(2.0)}), CFG, avisos) == [] and avisos == []
+
+
 # ------------------------------------------------------------------ veto CRS
 
 def _crs_con_total(total: int) -> crs_mod.ResultadoCRS:

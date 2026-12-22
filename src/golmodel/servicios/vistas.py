@@ -13,7 +13,7 @@ from golmodel.modelos.matriz import Matriz
 from golmodel.modelos.mercados import PUSH
 from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, ev, ev_con_push, p_suficiente, umbral_efectivo
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
-from golmodel.servicios.prediccion import EVENTOS_CIERRAN, MOTIVO_ERROR, vigente
+from golmodel.servicios.prediccion import EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, stake_comprometido, vigente
 from golmodel import repositorio as repo
 
 ETIQUETA_FUENTE = {"resultados_xg": "Resultados", "reajuste_modelo": "Modelo", "lesiones": "Lesiones", "cuotas": "Cuotas"}
@@ -203,9 +203,12 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
     """Módulo 1: última predicción de cada partido del día con su tabla de valor.
 
     Los partidos del día son los del panel. Uno que quedó fuera de ese conteo solo aparece si tiene picks, con el motivo en
-    `fuera_del_conteo` y sin predicción ni mercados: el motor sigue contando su stake mientras el pick esté abierto. Cada pick dice si
-    lo está (`abierto`) con la misma regla que `prediccion.recalcular`: sin liquidar y sin un evento que lo cierre."""
+    `fuera_del_conteo` y sin predicción ni mercados: el motor sigue contando su stake. Cada pick dice, con las reglas de
+    `prediccion.recalcular`, si se sigue revaluando (`abierto`) y si ocupa su parte del tope diario (`en_tope`), y cuál fue la última
+    decisión sobre él (`decision`: apostado, descartado o anulado). `exposicion_dia_u` es el total del día según el motor y es
+    igual en todos los partidos."""
     zona = ZoneInfo(cfg["zona_horaria"])
+    exposicion = stake_comprometido(conn, d)
     salida = []
     for p in conn.execute("""
         SELECT p.*, l.codigo AS liga, l.activa AS liga_activa, el.nombre AS local, ev.nombre AS visitante
@@ -221,7 +224,7 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
         item = {"partido_id": p["id"], "liga": p["liga"], "local": p["local"], "visitante": p["visitante"],
                 "inicio_local": p["inicio"].astimezone(zona).strftime("%H:%M"), "estado": p["estado"],
                 "fuera_del_conteo": fuera, "marcador": None if p["goles_local"] is None else f"{p['goles_local']}-{p['goles_visitante']}",
-                "prediccion": None, "mercados": [], "picks": []}
+                "prediccion": None, "mercados": [], "picks": [], "exposicion_dia_u": exposicion}
         if pr:
             item["prediccion"] = {
                 "id": pr["id"], "creada": pr["creada_en"].astimezone(zona).strftime("%d/%m %H:%M"),
@@ -274,17 +277,18 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
             item["mejor"] = max(con_ev, key=lambda m: m["ev"]) if con_ev else None
             mat = np.array(pr["matriz"]).reshape(11, 11)
             item["marcadores"] = [[float(mat[i, j]) for j in range(6)] for i in range(6)]
-        item["picks"] = conn.execute("""
+        item["picks"] = conn.execute(f"""
             SELECT p.id, p.seleccion, p.cuota_sugerida, p.ev, p.stake_u, p.creado_en, p.crs_total, p.crs_alerta,
                    (SELECT clave FROM casas_apuestas c WHERE c.id = p.casa_id) AS casa,
                    (SELECT tipo FROM pick_eventos e WHERE e.pick_id = p.id ORDER BY creado_en DESC LIMIT 1) AS estado,
-                   l.resultado, l.ganancia_u, l.clv_ev, l.sin_clv
+                   {SQL_DECISION} AS decision, l.resultado, l.ganancia_u, l.clv_ev, l.sin_clv
             FROM picks p LEFT JOIN pick_liquidaciones l ON l.pick_id = p.id
             WHERE p.partido_id = %s AND p.origen IN ('paper','real') ORDER BY p.creado_en
         """, (p["id"],)).fetchall()
         for k_ in item["picks"]:
             k_["casa_nombre"] = nombre_casa(k_["casa"], cfg)
             k_["abierto"] = k_["resultado"] is None and k_["estado"] not in EVENTOS_CIERRAN
+            k_["en_tope"] = k_["decision"] not in EVENTOS_LIBERAN
         salida.append(item)
     return salida
 
@@ -418,7 +422,7 @@ def resumen_texto(conn, cfg: dict, d: date, ahora: datetime) -> str:
 
     def picks(p: dict) -> list[str]:
         return [f"  PICK {k['seleccion']} @ {float(k['cuota_sugerida']):.2f} ({k['casa_nombre']}) · stake {k['stake_u']} u · estado "
-                + (" · ".join(x for x in (k["estado"], k["resultado"] and f"liquidado {k['resultado']}") if x) or "activo")
+                + (" · ".join(x for x in (k["decision"] or k["estado"], k["resultado"] and f"liquidado {k['resultado']}") if x) or "activo")
                 for k in p["picks"]]
 
     for p in dia(conn, cfg, d, ahora):

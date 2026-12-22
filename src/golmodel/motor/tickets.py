@@ -272,6 +272,8 @@ def _crecimiento(p: float, cuota: float, cfg: dict) -> tuple[float, float, float
     el tope dentro del ranking, G ≈ f_tope·EV_cons: degeneraría en EV bruto y el tamaño del ticket dejaría de ser
     un resultado para ser un sesgo (medido: diseño dec. 14)."""
     b = cfg["bankroll"]
+    if p <= 0:                                  # la cota conservadora puede llegar a 0: sin valor, no un dato inválido
+        return 0.0, 0.0, 0.0
     f_full = kelly(p, cuota)
     if f_full <= 0:
         return 0.0, 0.0, 0.0

@@ -3,6 +3,7 @@ con el motor de dependencia del V3. Datos SINTÉTICOS; PostgreSQL real. Nunca se
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 from zoneinfo import ZoneInfo
 
@@ -194,6 +195,14 @@ def test_analizar_sin_cada_partido_y_stake_de_referencia(con, cfg):  # noqa: F81
     assert c["stake_referencia_u"] >= 0 and c["stake_referencia_u"] <= _cfg()["bankroll"]["stake_max_parlay_u"]
     uno = bo.analizar(con, cfg, _cfg(), _momento(), _legs(ps, 1))
     assert "sin_cada_partido" not in uno["conjunta"] and "ev_media" not in uno["conjunta"]                    # sin cuota total no hay EV; con un partido no hay «sin cada partido»
+
+
+@pytest.mark.parametrize("cota", [0.0, 1.0])
+def test_analizar_con_la_cota_en_un_extremo_responde_sin_stake_de_referencia(con, cfg, monkeypatch, cota):  # noqa: F811
+    real = dep.probabilidad_conjunta
+    monkeypatch.setattr(dep, "probabilidad_conjunta", lambda *a, **k: dataclasses.replace(real(*a, **k), p_conservadora=cota))
+    c = bo.analizar(con, cfg, _cfg(), _momento(), _legs(_partidos(con, _dia(con)), 2, cuota=1.6), cuota_total=2.5)["conjunta"]
+    assert c["p_conservadora"] == cota and c["stake_referencia_u"] == 0.0
 
 
 def test_analizar_agrupa_dos_selecciones_del_mismo_partido_como_una_pierna(con, cfg):  # noqa: F811

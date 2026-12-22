@@ -108,12 +108,20 @@ NO_SE_JUEGA = ("cancelado", "abandonado", "pospuesto")
 
 
 def _motor(c, d: date) -> dict[int, float]:
-    """Picks que el motor da por abiertos en el día (los que ocupan el tope de exposición) y su stake."""
+    """Picks que el motor da por abiertos en el día (los que se revalúan) y su stake."""
     return {k["id"]: float(k["stake_u"]) for k in prediccion._picks_abiertos(c, d) if k["ultimo"] not in prediccion.EVENTOS_CIERRAN}
 
 
 def _abiertos(dia: list[dict]) -> dict[int, float]:
     return {k["id"]: float(k["stake_u"]) for p in dia for k in p["picks"] if k["abierto"]}
+
+
+def _exposicion(c, dia: list[dict]) -> str:
+    """El tope ya ocupado según el motor, como lo escribe la pantalla. La vista da ese total y dice qué picks lo forman."""
+    usado = prediccion.stake_comprometido(c, _hoy())
+    assert {p["exposicion_dia_u"] for p in dia} == {usado}
+    assert usado == sum(float(k["stake_u"]) for p in dia for k in p["picks"] if k["en_tope"])
+    return f"{usado:.1f} u"
 
 
 def _hoy() -> date:
@@ -138,6 +146,8 @@ def test_un_pick_abierto_se_ve_y_cuenta_como_en_el_motor(entorno, bd, con_estado
 
     dia, pan = _get("dia"), _get("panel")
     assert _abiertos(dia) == motor
+    with db.conectar(bd) as c:
+        assert _exposicion(c, dia) == "5.0 u"
     item = next(p for p in dia if p["partido_id"] == con_pick["partido_id"])
     assert item["estado"] == estado and item["fuera_del_conteo"] == (None if estado == "programado" else estado)
     assert {p["partido_id"] for p in dia if not p["fuera_del_conteo"]} == {p["partido_id"] for p in pan["partidos"]}
@@ -201,7 +211,7 @@ def test_tras_liquidar_la_exposicion_sigue_siendo_la_del_motor(entorno, sin_guar
 
     monkeypatch.setattr(vistas, "dia", lambda *a, **k: dia)
     at = _abrir(2)
-    assert _metrica(at, "Exposición") == f"{sum(motor.values()):.1f} u" and _metrica(at, "Picks registrados") == "3"
+    assert _metrica(at, "Exposición") == _exposicion(c, dia) == "5.0 u" and _metrica(at, "Picks registrados") == "3"     # liquidado o no
 
 
 @pytest.mark.parametrize("evento", ["valor_perdido", "anulado", "descartado_usuario", "cuota_no_vigente", "cuota_vigente", "apostado_real"])
@@ -213,7 +223,11 @@ def test_cada_evento_abre_o_cierra_el_pick_igual_que_en_el_motor(entorno, sin_gu
     assert _abiertos(dia) == motor
     assert (pick["id"] in motor) is (evento not in prediccion.EVENTOS_CIERRAN)
     monkeypatch.setattr(vistas, "dia", lambda *a, **k: dia)
-    assert _metrica(_abrir(2), "Exposición") == f"{sum(motor.values()):.1f} u"
+    libera = evento in ("anulado", "descartado_usuario")                                    # que pierda valor no lo saca del tope
+    esperado = f"{5.0 - (float(pick['stake_u']) if libera else 0.0):.1f} u"
+    at = _abrir(2)
+    assert _metrica(at, "Exposición") == _exposicion(c, dia) == esperado
+    assert evento in {x for t in _tablas_de_picks(at) for x in t["Estado"]}
 
 
 def test_los_picks_de_una_liga_desactivada_cuentan_como_en_el_motor(entorno, sin_guardar):  # noqa: F811
@@ -222,6 +236,7 @@ def test_los_picks_de_una_liga_desactivada_cuentan_como_en_el_motor(entorno, sin
     dia = _dia_de(c)
     assert len(dia) == 3 and {p["fuera_del_conteo"] for p in dia} == {"liga desactivada"}
     assert _abiertos(dia) == _motor(c, _hoy())
+    assert _exposicion(c, dia) == "5.0 u"
 
 
 # ------------------------------------------------------------------ partidos de la misma hora: siempre en el mismo orden

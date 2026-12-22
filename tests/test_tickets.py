@@ -297,6 +297,13 @@ def test_auditoria_registra_por_cesta_ev_y_crecimiento_con_y_sin_tope():
     assert max(candidatas, key=lambda c: c.log_crecimiento_sin_tope).partidos == s.ticket.partidos
 
 
+def test_cota_conservadora_en_cero_no_da_stake_y_un_dato_no_valido_no_pasa_por_sin_valor():
+    assert tk._crecimiento(0.0, 5.0, _cfg()) == (0.0, 0.0, 0.0) == tk._crecimiento(0.1, 5.0, _cfg())
+    for p, cuota in ((float("nan"), 5.0), (0.3, float("nan")), (0.3, float("inf")), (1.0, 5.0)):
+        with pytest.raises(ValueError):
+            tk._crecimiento(p, cuota, _cfg())
+
+
 def test_cestas_rechazadas_por_estructura_no_llevan_metricas():
     pool = [_cand(i, "EPL", 1.8 + 0.05 * i, 1.3) for i in range(1, 7)]              # las 6 de la misma liga
     por_k = [c for c in _run(pool=pool).auditoria.cestas if c.rechazos and c.rechazos[0].constraint == "k_piernas_por_liga"]

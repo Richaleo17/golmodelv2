@@ -907,7 +907,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
         if cuota_v3:
             resultado.update({"cuota_total": cuota_v3, "cuota_parcial": v3_parcial, "ev_media": r.p_media * cuota_v3 - 1.0, "ev_conservador": r.p_conservadora * cuota_v3 - 1.0})
             b = cfg_v3["bankroll"]
-            f_full = bankroll.kelly(r.p_conservadora, cuota_v3)
+            f_full = bankroll.kelly(r.p_conservadora, cuota_v3) if 0.0 < r.p_conservadora < 1.0 else 0.0     # una cota en 0 o en 1 no da stake
             resultado["stake_referencia_u"] = bankroll.stake_u(f_full, fraccion=b["kelly_fraccion_parlay"], max_u=b["stake_max_parlay_u"], unidad_pct=b["unidad_pct_banca"]) if f_full > 0 else 0.0
             if monto:
                 resultado["monto"] = float(monto)

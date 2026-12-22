@@ -5,6 +5,8 @@ Política de paper trading (para que ROI y CLV no se inflen):
 * Un parlay registrado por día (el primero que se genera con cuotas vigentes). Los recálculos
   posteriores muestran alternativas en vivo, pero no se registran como apuestas nuevas.
 * Un pick ya registrado nunca se borra: si pierde valor recibe el evento 'valor_perdido'.
+* Un pick ocupa su parte del tope diario desde que se crea, aunque pierda valor o se liquide. Solo la suelta si se anula o si la
+  persona lo descarta antes del partido.
 """
 from __future__ import annotations
 
@@ -44,7 +46,12 @@ log = logging.getLogger(__name__)
 
 MOTIVO_ERROR = "error: "                # así empieza el motivo de un partido omitido por una excepción (lo lee vistas.estado)
 AGREGADOS = {"promedio", "maximo"}      # no son casas reales: no entran al consenso
-EVENTOS_CIERRAN = ("valor_perdido", "anulado", "descartado_usuario")
+EVENTOS_CIERRAN = ("valor_perdido", "anulado", "descartado_usuario")     # el pick ya no se revalúa
+EVENTOS_LIBERAN = ("anulado", "descartado_usuario")                      # el pick deja de contar en el tope diario
+DECISIONES = ("apostado_real", *EVENTOS_LIBERAN)
+# Última decisión sobre el pick `p`. Los eventos de valor y de vigencia no lo son: que el precio se mueva no cambia lo comprometido.
+SQL_DECISION = f"""(SELECT e.tipo FROM pick_eventos e WHERE e.pick_id = p.id AND e.tipo IN {DECISIONES}
+                     ORDER BY e.creado_en DESC, e.id DESC LIMIT 1)"""
 
 
 def _j(o):
@@ -403,8 +410,23 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
     return ctx
 
 
-def simples(ctx: Contexto, cfg: dict) -> list[dict]:
-    """Selecciones del Módulo 1 con valor (EV >= umbral efectivo y p mínima) y cuota vigente."""
+def _ev_y_kelly(f: dict, s: str, cuota: float) -> tuple[float, float]:
+    """(EV, f*) de una selección. ValueError si su cuota o su probabilidad no son válidas."""
+    if s in PUSH:
+        return ev_con_push(f["p_adj"], f["p_adj_pierde"], cuota), kelly_push(f["p_adj"], f["p_adj_pierde"], cuota)
+    return ev(f["p_adj"], cuota), kelly(f["p_adj"], cuota)
+
+
+def _anotar_no_valida(avisos: list[str], partido_id: int, s: str, error: ValueError) -> None:
+    aviso = f"Partido {partido_id} · {s}: cuota o probabilidad no válida; no se evaluó."
+    if aviso not in avisos:
+        log.warning("%s (%s)", aviso, error)
+        avisos.append(aviso)
+
+
+def simples(ctx: Contexto, cfg: dict, avisos: list[str] | None = None) -> list[dict]:
+    """Selecciones del Módulo 1 con valor (EV >= umbral efectivo y p mínima) y cuota vigente. Una con datos no válidos se deja
+    fuera, con su aviso en `avisos`, sin afectar a las demás."""
     b = cfg["bankroll"]
     vetadas = set(ctx.crs.selecciones_vetadas) if (ctx.crs.veto and cfg["crs"]["veto"]["aplica_simples"]) else set()
     out = []
@@ -415,11 +437,11 @@ def simples(ctx: Contexto, cfg: dict) -> list[dict]:
         derivado = s.startswith("DC:")
         u = umbral_efectivo(cfg, alpha_calibrado=f["alpha_calibrado"] and not derivado,
                             referencia_sustituta=s in ctx.sustitutas)
-        if s in PUSH:
-            v = ev_con_push(f["p_adj"], f["p_adj_pierde"], q["cuota"])
-            k = kelly_push(f["p_adj"], f["p_adj_pierde"], q["cuota"])
-        else:
-            v, k = ev(f["p_adj"], q["cuota"]), kelly(f["p_adj"], q["cuota"])
+        try:
+            v, k = _ev_y_kelly(f, s, q["cuota"])
+        except ValueError as e:
+            _anotar_no_valida([] if avisos is None else avisos, ctx.partido["id"], s, e)
+            continue
         if clasificar(v, u, p_ok=p_suficiente(cfg, f["p_adj"])) != "valor":
             continue
         st = stake_u(k, fraccion=b["kelly_fraccion_simple"], max_u=b["stake_max_simple_u"],
@@ -441,6 +463,60 @@ def _picks_abiertos(conn, dia: date) -> list[dict]:
         WHERE p.origen IN ('paper','real') AND dia_mx(pa.inicio) = %s
           AND NOT EXISTS (SELECT 1 FROM pick_liquidaciones l WHERE l.pick_id = p.id)
     """, (dia,)).fetchall()
+
+
+def _picks_del_dia(conn, dia: date) -> list[dict]:
+    """Todos los picks de los partidos del día, liquidados o no, con `en_tope`: si ocupan su parte del tope diario.
+    (`_picks_abiertos` responde otra cosa: cuáles se revalúan.)"""
+    filas = conn.execute(f"""
+        SELECT p.id, p.partido_id, p.seleccion, p.stake_u, {SQL_DECISION} AS decision
+        FROM picks p JOIN partidos pa ON pa.id = p.partido_id
+        WHERE p.origen IN ('paper','real') AND dia_mx(pa.inicio) = %s
+    """, (dia,)).fetchall()
+    return [{**f, "en_tope": f["decision"] not in EVENTOS_LIBERAN} for f in filas]
+
+
+def stake_comprometido(conn, dia: date) -> float:
+    """Unidades del tope diario ya ocupadas en el día: es la cuenta del motor y la que muestran las pantallas."""
+    parlay_dia = conn.execute("""SELECT stake_u FROM parlays_sugeridos WHERE dia = %s AND origen = 'paper'
+                                 AND ranking = 1 ORDER BY creado_en LIMIT 1""", (dia,)).fetchone()
+    return float(sum(pk["stake_u"] for pk in _picks_del_dia(conn, dia) if pk["en_tope"]) + (parlay_dia["stake_u"] if parlay_dia else 0))
+
+
+class ErrorPick(Exception):
+    """Cambio que el pick no admite, con un texto para la persona. `codigo` = estado HTTP sugerido."""
+
+    def __init__(self, mensaje: str, codigo: int = 409):
+        super().__init__(mensaje)
+        self.codigo = codigo
+
+
+def registrar_decision(conn, pick_id: int, tipo: str, cuota_real: float | None, ahora: datetime) -> None:
+    """La persona marca el pick como `apostado_real` o `descartado_usuario`. Repetir la misma decisión no agrega otra fila.
+
+    Un pick apostado es dinero comprometido y uno descartado ya soltó su parte del tope, que otro pick pudo ocupar: por eso
+    ninguno pasa al otro estado. Con el partido empezado ya no se descarta; una vez liquidado, no cambia.
+    """
+    # El candado de la fila ordena dos decisiones a la vez sobre el mismo pick. NO KEY: no espera a un recálculo en curso.
+    pk = conn.execute("""SELECT p.id, pa.inicio FROM picks p JOIN partidos pa ON pa.id = p.partido_id
+                         WHERE p.id = %s FOR NO KEY UPDATE OF p""", (pick_id,)).fetchone()
+    if pk is None:
+        raise ErrorPick("pick no encontrado", 404)
+    previa = conn.execute(f"""SELECT tipo, detalle ->> 'cuota_real' AS cuota_real FROM pick_eventos
+                              WHERE pick_id = %s AND tipo IN {DECISIONES} ORDER BY creado_en DESC, id DESC LIMIT 1""", (pick_id,)).fetchone()
+    if previa and previa["tipo"] == tipo:
+        igual = cuota_real is None or (previa["cuota_real"] is not None and float(previa["cuota_real"]) == cuota_real)
+        if tipo == "descartado_usuario" or igual:
+            return
+    elif previa:
+        raise ErrorPick({"apostado_real": "El pick ya está marcado como apostado: no se puede descartar.",
+                         "descartado_usuario": "El pick está descartado: no se puede marcar como apostado.",
+                         "anulado": "El pick está anulado."}[previa["tipo"]])
+    if conn.execute("SELECT 1 FROM pick_liquidaciones WHERE pick_id = %s", (pick_id,)).fetchone():
+        raise ErrorPick("El pick ya está liquidado.")
+    if tipo == "descartado_usuario" and pk["inicio"] <= ahora:
+        raise ErrorPick("El partido ya empezó: el pick no se puede descartar.")
+    conn.execute("INSERT INTO pick_eventos (pick_id, tipo, detalle) VALUES (%s, %s, %s)", (pick_id, tipo, _j({"cuota_real": cuota_real})))
 
 
 def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dias: list[date],
@@ -496,8 +572,11 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
                     resumen["cuota_no_vigente"] += 1
                 continue
             vetado = c.crs.veto and pk["seleccion"] in c.crs.selecciones_vetadas
-            v = None if f["p_adj"] is None else (ev_con_push(f["p_adj"], f["p_adj_pierde"], q["cuota"])
-                                                 if pk["seleccion"] in PUSH else ev(f["p_adj"], q["cuota"]))
+            try:
+                v = None if f["p_adj"] is None else _ev_y_kelly(f, pk["seleccion"], q["cuota"])[0]
+            except ValueError as e:                      # sin un dato válido no se sabe si perdió valor: el pick queda como estaba
+                _anotar_no_valida(resumen["avisos"], pk["partido_id"], pk["seleccion"], e)
+                continue
             if vetado or v is None or v < float(pk["umbral_edge"]):
                 conn.execute("INSERT INTO pick_eventos (pick_id, tipo, detalle) VALUES (%s, 'valor_perdido', %s)",
                              (pk["id"], _j({"ev_nuevo": v, "cuota_actual": q["cuota"], "p_adj_nueva": f["p_adj"],
@@ -506,19 +585,17 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
             elif pk["ultimo"] == "cuota_no_vigente":
                 conn.execute("INSERT INTO pick_eventos (pick_id, tipo) VALUES (%s, 'cuota_vigente')", (pk["id"],))
 
-        # 2) Exposición ya comprometida en el día
-        abiertos = [pk for pk in _picks_abiertos(conn, dia) if pk["ultimo"] not in EVENTOS_CIERRAN]
-        usado = sum(float(pk["stake_u"]) for pk in abiertos)
-        parlay_dia = conn.execute("""SELECT stake_u FROM parlays_sugeridos WHERE dia = %s AND origen = 'paper'
-                                     AND ranking = 1 ORDER BY creado_en LIMIT 1""", (dia,)).fetchone()
-        usado += float(parlay_dia["stake_u"]) if parlay_dia else 0.0
-        con_simple = {pk["partido_id"] for pk in abiertos}
-        ya = {(pk["partido_id"], pk["seleccion"]) for pk in abiertos}
+        # 2) Lo ya comprometido en el día. Un partido con un pick que cuenta en el tope no recibe otro, y lo que la persona descartó no
+        #    se le vuelve a proponer
+        usado = stake_comprometido(conn, dia)
+        del_dia = _picks_del_dia(conn, dia)
+        con_simple = {pk["partido_id"] for pk in del_dia if pk["en_tope"]}
+        ya = {(pk["partido_id"], pk["seleccion"]) for pk in del_dia if pk["decision"] != "anulado"}
 
         # 3) Candidatos: simples (Módulo 1) y parlay (Módulo 2)
         apuestas, cand = [], {}
         for c in ctxs:
-            for s in simples(c, cfg):
+            for s in simples(c, cfg, resumen["avisos"]):
                 pid = c.partido["id"]
                 if pid in con_simple or (pid, s["seleccion"]) in ya:
                     continue
