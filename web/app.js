@@ -484,7 +484,8 @@ async function parlaysUsuario() {
   return { d: S.cache[k] };
 }
 
-/* Parlays con la forma de una entrada de Draftea (2026-11-24, pedido del responsable): monto, momio y ganancia arriba; cada pierna con su
+/* Parlays con la forma de una entrada de Draftea (2026-11-24, pedido del responsable): monto, momio y ganancia arriba. El momio justo no es lo que
+   paga la casa: la ganancia sale del momio que escribe la persona y la calcula la API, por unidad (/pago_boleto). Cada pierna con su
    mercado (GANA · PA(1) · 90'), la selección resaltada, su momio justo y los dos equipos con escudo. PA(1) = ese equipo anota primero. */
 const leerEntrada = () => { try { const v = Number(localStorage.getItem("golmodel.entrada")); return v > 0 ? v : 10; } catch { return 10; } };
 const pesos = (x) => "$" + Number(x).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -517,7 +518,7 @@ function htmlPiernaDraftea(p) {
   const eq = (nombre, lado) => `<div class="dtk-eq">${escudoFut(p, lado)}<span>${esc(nombre || "")}</span></div>`;
   return `<div class="dtk-p"><div class="dtk-est">${esc(p.dia_texto)} · ${esc(p.hora)} · ${esc(p.liga)}</div>` +
     `<div class="dtk-mer"><span class="dtk-m">${esc(m)}</span>${chips.map((c) => `<span class="dtk-chip">${esc(c)}</span>`).join("")}` +
-    `<b class="dtk-sel">${esc(sel)}</b><span class="dtk-x">${num(p.cuota_justa)}x</span></div>` +
+    `<b class="dtk-sel">${esc(sel)}</b><span class="dtk-x">justo ${num(p.cuota_justa)}x</span></div>` +
     (vis ? eq(loc, "local") + eq(vis, "visitante") : eq(p.partido, "local")) +
     `<div class="meta">${pct(p.p)} · mete si paga ≥ ${cuotaMin(p)}</div>` + c2Pierna(p) + alts + `</div>`;
 }
@@ -525,11 +526,14 @@ function htmlPiernaDraftea(p) {
 function htmlParlay(x) {
   const n1 = Number(x.uno_de_cada).toLocaleString("es-MX", { maximumFractionDigits: 1 });
   const monto = leerEntrada(), piernas = [...x.piernas].sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
-  return `<div class="dtk" data-momio="${Number(x.cuota_justa)}"><h4>${esc(x.titulo)}</h4>` +
+  return `<div class="dtk"><h4>${esc(x.titulo)}</h4>` +
     `<div class="dtk-cab"><label><span>Entrada</span><input class="dtk-monto" type="number" min="1" step="1" inputmode="decimal" value="${monto}" aria-label="Monto de la entrada"></label>` +
-    `<div><span>Momio</span><b>${num(x.cuota_justa)}x</b></div><div><span>Ganancia antes de impuestos</span><b class="dtk-gan">${esc(pesos(monto * x.cuota_justa))}</b></div></div>` +
+    `<div><span>Momio justo (no es lo que paga tu casa)</span><b>${num(x.momio_justo)}x</b></div>` +
+    `<label><span>Momio que te da ${esc(x.casa)}</span><input class="dtk-momio" type="text" maxlength="12" autocomplete="off" placeholder="4.00 o +300" aria-label="Momio del boleto en tu casa"></label></div>` +
+    `<p class="dtk-min">Solo conviene si el boleto paga ≥ ` + cuotaMin(x) + `</p>` +
+    `<div class="dtk-pago"><span>Ganancia neta</span> <b class="dtk-gan">—</b><p class="dtk-res meta"></p></div>` +
     piernas.map(htmlPiernaDraftea).join("") +
-    `<div class="dtk-pie">${esc(x.n)} piernas · sale ${pct(x.p, 1)} · 1 de cada ${esc(n1)} · momio justo (Draftea paga menos: compara antes de meter)` +
+    `<div class="dtk-pie">${esc(x.n)} piernas · sale ${pct(x.p, 1)} · 1 de cada ${esc(n1)} · a momio justo cobrarías <b class="dtk-justo">—</b> después de impuestos` +
     (x.c2_confirmadas != null ? ` · Cerebro 2 confirmó ${esc(x.c2_confirmadas)} de ${esc(x.n)}` : "") + `</div></div>`;
 }
 
@@ -538,7 +542,8 @@ function htmlSeccionParlays(d, clave, vacio) {
   if (!lista.length) return `<div class="card vacio">${vacio} (piernas disponibles: ${esc(d.piernas_disponibles)}). Ve a <b>Datos → Actualizar datos</b>.</div>`;
   const rep = d.repiten_partidos && d.repiten_partidos[clave] ? `<p class="meta">⚠ No alcanzaron los partidos para que las opciones no se repitan: alguna comparte partido con otra.</p>` : "";
   const av = (d.avisos || []).length ? `<p class="meta">⚠ ${d.avisos.map(esc).join("<br>⚠ ")}</p>` : "";
-  return lista.map(htmlParlay).join("") + rep + av + `<p class="meta">${esc(d.nota)} Días: ${d.dias.map(esc).join(", ")}.</p>`;
+  const pago = d.aviso_pago ? `<div class="aviso-prov">${esc(d.aviso_pago)}</div>` : "";
+  return pago + lista.map(htmlParlay).join("") + rep + av + `<p class="meta">${esc(d.nota)} Días: ${d.dias.map(esc).join(", ")}.</p>`;
 }
 
 async function vMeter() {
@@ -549,7 +554,7 @@ async function vMeter() {
     `<b>Cerebro 2</b> la recalcula con el consenso de varias casas; si no la respalda, no entra. También NFL, NBA y tenis. Se mezclan ligas y hasta 3 días; ` +
     `las opciones no comparten partidos: si se cae una, no tumba a las otras.</p>`;
   if (error) return fallo("Qué meter", "No se pudieron armar los parlays: " + error);
-  return { html: cab + htmlSeccionParlays(d, "que_meter", "Todavía no hay suficientes partidos para armar parlays") };
+  return { html: cab + htmlSeccionParlays(d, "que_meter", "Todavía no hay suficientes partidos para armar parlays"), boletos: d.que_meter };
 }
 
 // ------------------------------------------------------------------ Dashboard
@@ -951,6 +956,40 @@ function vHoy() {
   return ({ futbol: vDiario, nfl: vNfl, tenis: vTenis, nba: vNba }[S.deporte] || vDiario)();
 }
 
+/* Lo que cobra un boleto. La API da el pago y la ganancia por unidad; aquí solo se multiplican por el monto. Mientras no se sepa cuánto paga la casa
+   por ese boleto, no hay ganancia que enseñar. Devuelve la función que lo vuelve a pintar cuando cambia el monto. */
+function montarPago(t, x) {
+  const campo = $(".dtk-momio", t), res = $(".dtk-res", t);
+  let pago = null, error = "", espera = 0;
+  const pintar = () => {
+    const monto = Number($(".dtk-monto", t).value), hay = monto > 0;
+    $(".dtk-justo", t).textContent = hay && x.pago_por_unidad_justo != null ? pesos(monto * x.pago_por_unidad_justo) : "—";
+    $(".dtk-gan", t).textContent = hay && pago ? pesos(monto * pago.ganancia_por_unidad) : "—";
+    res.className = "dtk-res " + (error || (pago && !pago.llega_al_equilibrio) ? "no" : pago ? "ok" : "meta");
+    if (error) res.textContent = error;
+    else if (!pago) res.textContent = `Escribe el momio que te da ${x.casa} por este boleto para ver cuánto ganarías después de impuestos.`;
+    else {
+      res.textContent = `${pago.llega_al_equilibrio ? "Llega a su mínimo" : "No conviene: no llega a su mínimo"} (EV neto ${pct(pago.ev_neto, 1)}). ` +
+        `A ${num(pago.momio)}x cobrarías ${hay ? pesos(monto * pago.pago_por_unidad) : "—"}, con tu entrada incluida y después de impuestos.`;
+    }
+  };
+  campo.addEventListener("input", () => {
+    pago = null; error = "";
+    clearTimeout(espera);
+    pintar();
+    const texto = campo.value.trim();
+    if (!texto) return;
+    espera = setTimeout(async () => {
+      const r = await api("GET", `/pago_boleto?momio=${encodeURIComponent(texto)}&p=${encodeURIComponent(x.p)}`);
+      if (campo.value.trim() !== texto) return;                            // ya escribió otro: esta respuesta no es de ese
+      if (r.ok) pago = r.data; else error = r.error;
+      pintar();
+    }, 400);
+  });
+  pintar();
+  return pintar;
+}
+
 async function vParlays() {
   const tabs = `<div class="chips ptabs" id="ptabs">${[["boletos", "🏆 Boletos de 7"], ["meter", "🎯 Qué meter · 3-5"], ["sonadoras", "🎰 Soñadoras · 6-10"]]
     .map(([k, t]) => `<button class="chip" type="button" data-pt="${esc(k)}" aria-pressed="${S.ptab === k}">${esc(t)}</button>`).join("")}</div>`;
@@ -959,15 +998,13 @@ async function vParlays() {
     html: tabs + r.html,
     alMontar: (v) => {
       $$("#ptabs .chip", v).forEach((b) => b.addEventListener("click", () => { S.ptab = b.dataset.pt; render(); }));
+      const pintores = $$(".dtk", v).map((t, i) => montarPago(t, r.boletos[i]));
       $$(".dtk-monto", v).forEach((inp) => inp.addEventListener("input", () => {       // un solo monto para todos los boletos
-        const monto = Number(inp.value);
-        if (!(monto > 0)) return;
-        try { localStorage.setItem("golmodel.entrada", String(monto)); } catch { /* sin almacenamiento: solo esta vista */ }
-        $$(".dtk", v).forEach((t) => {
-          const otro = $(".dtk-monto", t);
-          if (otro !== inp) otro.value = inp.value;
-          $(".dtk-gan", t).textContent = pesos(monto * Number(t.dataset.momio));
-        });
+        if (Number(inp.value) > 0) {
+          try { localStorage.setItem("golmodel.entrada", String(Number(inp.value))); } catch { /* sin almacenamiento: solo esta vista */ }
+        }
+        $$(".dtk-monto", v).forEach((otro) => { if (otro !== inp) otro.value = inp.value; });
+        pintores.forEach((pintar) => pintar());
       }));
       if (r.alMontar) r.alMontar(v);
     },
@@ -979,11 +1016,11 @@ async function vParlays() {
 async function vBoletos() {
   const { d, error } = await parlaysUsuario();
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🏆</b> Boletos de 7</h2>` +
-    `<p class="lead">Tres boletos de 7 partidos, como tus ganadores: <b>seguro</b> (piernas de 75% o más), <b>balanceado</b> (66-85%) y ` +
+    `<p class="lead">Tres boletos de 7 partidos: <b>más probable</b> (piernas de 75% o más), <b>balanceado</b> (66-85%) y ` +
     `<b>el que paga más</b> (58-75%). Cada pierna es la jugada más probable de su partido dentro de ese rango (gana, primer gol, goles, ambos anotan…), ` +
     `hasta 3 días y todos los deportes. Los tres no comparten partidos.</p>`;
   if (error) return fallo("Boletos", "No se pudieron armar los boletos: " + error);
-  return { html: cab + htmlSeccionParlays(d, "boletos", "Todavía no hay 7 partidos con piernas en el rango") };
+  return { html: cab + htmlSeccionParlays(d, "boletos", "Todavía no hay 7 partidos con piernas en el rango"), boletos: d.boletos };
 }
 
 // ------------------------------------------------------------------ Soñadoras
@@ -994,7 +1031,7 @@ async function vSonadoras() {
     `auditada por el Cerebro 2, hasta 3 días y sin repetir partidos entre opciones. ` +
     `Son de alto riesgo: juega montos chicos.</p>`;
   if (error) return fallo("Soñadoras", "No se pudieron armar las soñadoras: " + error);
-  return { html: cab + htmlSeccionParlays(d, "sonadoras", "Todavía no hay suficientes partidos para una soñadora de 6+") };
+  return { html: cab + htmlSeccionParlays(d, "sonadoras", "Todavía no hay suficientes partidos para una soñadora de 6+"), boletos: d.sonadoras };
 }
 
 
@@ -1527,7 +1564,7 @@ async function vDatos() {
   }).join("");
   if (e.modelo) h += `<h3>🧠 Modelo</h3><div class="card meta">Versión ${esc(e.modelo.version_id)} · ${esc(e.modelo.tipo)} · ${esc(e.modelo.creado)} · calibrado: ${e.modelo.calibrado ? "sí" : "no"}</div>`;
   if (e.impuestos) h += `<h3>💸 Impuestos</h3><div class="card meta">Perfil <b>${esc(e.impuestos.perfil)}</b>: ${esc(Number((100 * e.impuestos.tasa).toFixed(2)))}% sobre ` +
-    `${e.impuestos.base === "ganancia" ? "la ganancia" : "todo lo que paga la casa"}. Ya lo descuentan el valor y la cuota mínima de Diario, Qué meter y NFL, y el stake de los picks nuevos. Lo que todavía no lo descuenta dice «antes de impuestos»: Ticket V3, boleto leído y ganancia de los parlays. Las cuotas se muestran como las publica la casa.` +
+    `${e.impuestos.base === "ganancia" ? "la ganancia" : "todo lo que paga la casa"}. Ya lo descuentan el valor y la cuota mínima de Diario, Qué meter y NFL, el stake de los picks nuevos, y el mínimo y la ganancia de los parlays. Lo que todavía no lo descuenta dice «antes de impuestos»: Ticket V3 y boleto leído. Las cuotas se muestran como las publica la casa.` +
     `${e.impuestos.base_estado === "verificada" ? "" : " Falta comprobarlo con un boleto cobrado."}</div>`;
   h += `<h3>🌍 Cobertura por liga</h3><div class="card"><table class="t"><tr><th>Liga</th><th>Histórico</th><th>Próx. 3 días</th><th></th></tr>${(e.cobertura_ligas || []).map((c) =>
     `<tr><td>${esc(LIGAS[c.codigo] || c.codigo)}</td><td>${esc(c.finalizados)}</td><td>${esc(c.proximos)}</td><td>${c.problema ? "⚠" : "✅"}</td></tr>${c.problema ? `<tr><td colspan="4" class="meta">${esc(c.problema)}</td></tr>` : ""}`).join("")}</table></div>`;

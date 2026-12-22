@@ -392,18 +392,20 @@ def test_la_cuota_minima_se_pinta_como_llega_del_servidor():
 
 
 def test_lo_que_no_descuenta_impuestos_lo_dice():
-    """Boleto leído, Ticket V3 y parlays siguen en bruto: cada cifra lleva el aviso, y los textos generales no prometen más de lo que hay."""
+    """Boleto leído y Ticket V3 siguen en bruto: cada cifra lleva el aviso, y los textos generales no prometen más de lo que hay."""
     js = (WEB / "app.js").read_text(encoding="utf-8")
     for rotulo in ("Cuota mín. conserv. antes de impuestos</div>", "EV conservador antes de impuestos</div>", "EV antes de impuestos con ${cm.cuota_parcial",
                    ": EV antes de impuestos con la prob. media ${", "Referencia de stake, antes de impuestos: ${num(c.stake_referencia_u)} u.",
                    "la cuota justa indicada, que está antes de impuestos", '<div class="l">EV antes de impuestos</div>',
-                   "Este stake está calculado antes de impuestos y ya cuenta en tu tope diario.", '<span>Ganancia antes de impuestos</span><b class="dtk-gan">'):
+                   "Este stake está calculado antes de impuestos y ya cuenta en tu tope diario."):
         assert rotulo in js, rotulo
+    assert "Ganancia antes de impuestos" not in js and '<span>Ganancia neta</span> <b class="dtk-gan">' in js          # la de los parlays ya es neta
     # ningún rótulo de EV, ganancia o mínima conservadora queda sin decir si descuenta impuestos
     assert not re.search(r">(EV|EV conservador|EV con [^<]*|Ganancia|Cuota mín\. conserv\.)</", js)
     datos = js[js.index("💸 Impuestos"):][:900]
     assert "la cuota mínima ya lo descuentan" not in datos
     assert all(x in datos for x in ("Diario", "Qué meter", "NFL", "antes de impuestos", "Ticket V3", "boleto leído", "ganancia de los parlays"))
+    assert datos.index("ganancia de los parlays") < datos.index("Lo que todavía no lo descuenta") < datos.index("Ticket V3")
     assert "la de estas tarjetas ya trae descontados los impuestos" in js
 
 

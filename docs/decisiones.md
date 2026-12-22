@@ -737,8 +737,8 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   se siguen revaluando en bruto, contra el umbral con el que nacieron, hasta su partido. Pasarlos a neto los cerraría casi todos sin que
   hubiera cambiado ni el precio ni la probabilidad. Su stake no cambia.
 * **Medir por separado:** la huella que guarda cada pick (`config_hash`) incluye la base y la tasa del perfil; la del modelo no.
-* **Siguen antes de impuestos, y la pantalla y la API lo dicen:** el EV y el stake del Ticket V3. Sus umbrales están prerregistrados y no se
-  pueden mover sin su propio cambio. También siguen en bruto las soñadoras, los boletos leídos, la ganancia de los parlays, la liquidación y el
+* **Siguen antes de impuestos:** el EV y el stake del Ticket V3. Lo dicen la pantalla y el resumen del día; las respuestas de `/parlays`,
+  `/tickets` y `/panel` traen esos números sin avisarlo. Sus umbrales están prerregistrados y no se pueden mover sin su propio cambio. También siguen en bruto las soñadoras, los boletos leídos, la ganancia de los parlays, la liquidación y el
   backtest.
 * **`config/casas.yaml` estricto:** una clave repetida o un perfil con nombre que no es texto detienen la carga y dicen cuál es.
 * **EV sospechoso:** mide cuánto se aleja la cuota de la probabilidad, para dudar del dato. Se compara sin impuestos, como antes.
@@ -766,3 +766,19 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Casas:** la de ejecución y las listas de casas se pasan a minúsculas al cargar.
 * **Ningún valor cambió:** lo cargado y su huella son los mismos que antes.
 * **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 (c) · Los parlays muestran lo que de verdad se cobra
+
+* **Motivo:** la pantalla llamaba «Ganancia» al monto por el momio justo (1 / p). Eso es más de lo que paga la casa, e incluía la entrada.
+* **Qué se ve ahora en cada boleto:** el momio justo, rotulado «no es lo que paga tu casa»; el mínimo que debe pagar el boleto completo; y un
+  campo para escribir el momio que da la casa, en decimal o americano. Con ese momio sale la ganancia neta: lo que se cobra menos la entrada.
+  100 a 4.00 son 272, no 300. Sin ese momio no hay ganancia. Cambia lo que dice la primera entrada del 2026-12-22: la de los parlays ya no va en bruto.
+* **El mínimo del boleto** es el equilibrio: con esa cuota se recupera lo apostado después de impuestos (EV neto 0). No lleva margen de ventaja.
+  Cada pierna conserva su «mete si paga ≥», que vale para apostarla sola.
+* **Una sola retención**, sobre el pago del boleto (`motor/valor.py`). Sin impuestos, lo justo, lo cobrado y el mínimo son el mismo número.
+* **La pantalla no calcula:** los números por unidad llegan de `/parlays_usuario/{fecha}` y de `/pago_boleto`; solo multiplica por el monto.
+* **Un «300» sin signo no se acepta:** puede ser +300 (paga 4.00) o 300.00. Se pide escribirlo completo.
+* **Títulos:** «Boleto seguro» pasa a «Boleto más probable». Están en `servicios/parlays_usuario.py`; `config.yaml` no los trae.
+* **Aviso arriba:** sale cuando ningún boleto recupera lo apostado ni a su momio justo. Con 7 % sobre el pago, siempre.
+* **Datos ya guardados:** no se tocan. `parlays_registro` no guarda momio, monto ni ganancia, y ninguna pantalla lo lee: siempre se ve lo recién
+  armado. Las filas viejas conservan el título con el que se guardaron.

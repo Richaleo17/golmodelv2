@@ -60,13 +60,17 @@ const PIERNA = (id, dia, hora, partido, jugada, p) => ({ partido_id: id, dia: "2
   partido, tipo: String(jugada).startsWith("PA(1)") ? "primer_gol" : "ganador", jugada, detalle: "gana el partido (sin empate)", p, cuota_justa: 1 / p, ...MINIMAS[p], confianza: 8,
   c2: String(jugada).startsWith("PA(1)") ? { estado: "con_reservas", p: p - 0.05, casas: 6, nota: "la app ve 5 pts más que el mercado" } : { estado: "confirmada", p, casas: 7, nota: "confirmada" },
   alternativas: [{ jugada: "Doble oportunidad: <b>X</b> o empate", p: 0.9 }] });
-const PU = { dias: ["2026-11-14", "2026-11-15", "2026-11-16"], piernas_disponibles: 9, nota: "Cada pierna es «Gana» o «PA(1)».",
+/* Los números de dinero de un boleto llegan hechos de la API (7 % sobre lo que paga la casa). */
+const DINERO = (justo, pago, minimo, momio) => ({ cuota_justa: justo, momio_justo: justo, pago_por_unidad_justo: pago, cuota_equilibrio_neta: minimo,
+  cuota_min: minimo, cuota_min_mostrar: minimo, momio_min: momio, casa: "Caliente" });
+const PAGO = { momio: 4, pago_por_unidad: 3.72, ganancia_por_unidad: 2.72, ev_neto: 0.5624, llega_al_equilibrio: true };
+const PU = { aviso_pago: "Ningún boleto recupera lo apostado si tu casa paga el momio justo.", dias: ["2026-11-14", "2026-11-15", "2026-11-16"], piernas_disponibles: 9, nota: "Cada pierna es «Gana» o «PA(1)».",
   repiten_partidos: { que_meter: false, sonadoras: true },
-  que_meter: [{ titulo: "Opción A · la más probable", n: 3, p: 0.42, cuota_justa: 2.38, uno_de_cada: 2.38, dias: ["2026-11-14"], c2_confirmadas: 2,
+  que_meter: [{ titulo: "Opción A · la más probable", n: 3, p: 0.42, ...DINERO(2.38, 2.2134, 2.57, 157), uno_de_cada: 2.38, dias: ["2026-11-14"], c2_confirmadas: 2,
     piernas: [PIERNA(1, "sáb 14/11", "10:30", "<b>Arsenal</b> vs Chelsea", "Gana <b>Arsenal</b>", 0.8), PIERNA(2, "dom 15/11", "12:00", "Lyon vs Nice", "PA(1) Lyon", 0.75), PIERNA(3, "lun 16/11", "13:00", "A vs B", "Gana A", 0.7)] }],
-  sonadoras: [{ titulo: "Soñadora 1", n: 6, p: 0.12, cuota_justa: 8.3, uno_de_cada: 8.3, dias: ["2026-11-14"],
+  sonadoras: [{ titulo: "Soñadora 1", n: 6, p: 0.12, ...DINERO(8.3, 7.719, 8.97, 797), uno_de_cada: 8.3, dias: ["2026-11-14"],
     piernas: [1, 2, 3, 4, 5, 6].map((k) => PIERNA(k, "sáb 14/11", "10:30", "E" + k + " vs F" + k, "Gana E" + k, 0.7)) }],
-  boletos: [{ titulo: "🏆 Boleto seguro", n: 7, p: 0.21, cuota_justa: 4.8, uno_de_cada: 4.8, dias: ["2026-11-14"],
+  boletos: [{ titulo: "🏆 Boleto más probable", n: 7, p: 0.21, ...DINERO(4.8, 4.464, 5.13, 413), uno_de_cada: 4.8, dias: ["2026-11-14"],
     piernas: [1, 2, 3, 4, 5, 6, 7].map((k) => PIERNA(10 + k, "sáb 14/11", "10:30", "G" + k + " vs H" + k, k % 2 ? "Más de 1.5 goles: Sí" : "Gana G" + k, 0.8)) }] };
 const SERIE = (base, paso) => ["2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14"].map((dia, i) => ({ dia, aciertos_dia: 3, total_dia: 5,
   aciertos: 3 * (i + 1), total: 5 * (i + 1), pct: base + paso * i, pct_mercado: base + 0.01 }));
@@ -170,6 +174,11 @@ async function simular(page) {
   await page.route(/\/estado$/, (r) => (r.request().url().includes("/auth/") ? r.fallback() : r.fulfill(j(ESTADO))));      // /auth/estado va al servidor real
   await page.route(/\/sonadoras\//, (r) => r.fulfill(j(SON)));
   await page.route(/\/parlays_usuario\//, (r) => r.fulfill(j(PU)));
+  await page.route(/\/pago_boleto\?/, (r) => {                                    // contesta con números solo al momio que de verdad se escribió
+    const q = new URL(r.request().url()).searchParams;
+    if (q.get("momio") === "+300" && q.get("p") === "0.42") r.fulfill(j(PAGO));
+    else r.fulfill({ status: 422, contentType: "application/json", body: JSON.stringify({ detail: "Escribe el momio del boleto" }) });
+  });
   await page.route(/\/dashboard\?/, (r) => r.fulfill(j(DASH)));
   await page.route(/\/nfl\/dashboard$/, (r) => r.fulfill(j(NFLDASH)));
   await page.route(/\/tenis\/semana$/, (r) => r.fulfill(j(TENIS)));
@@ -389,7 +398,7 @@ async function simular(page) {
     await page.click('#ptabs [data-pt="boletos"]');
     await page.waitForFunction(() => /Boletos de 7/.test(document.querySelector("#vista").textContent) && document.querySelector("#vista .dtk"));
     const bol = await page.textContent("#vista");
-    ok(/Boleto seguro/.test(bol) && /7 piernas/.test(bol) && /Más de 1\.5 goles/.test(bol), "Parlays: boletos de 7 piernas con mercados mezclados");
+    ok(/Boleto más probable/.test(bol) && /7 piernas/.test(bol) && /Más de 1\.5 goles/.test(bol), "Parlays: boletos de 7 piernas con mercados mezclados");
     await page.screenshot({ path: `${OUT}/02b-boletos.png`, fullPage: true });
     await page.click('#ptabs [data-pt="meter"]');
     await page.waitForFunction(() => /Qué meter/.test(document.querySelector("#vista h2") ? document.querySelector("#vista h2").textContent : ""));
@@ -404,12 +413,21 @@ async function simular(page) {
       "Qué meter: veredicto del Cerebro 2 por pierna (confirmada / con reservas) y resumen del parlay");
     ok(/Si no la encuentras: Doble oportunidad: <b>X<\/b> o empate 90%/.test(meter), "Qué meter: alternativas del mismo partido (escapadas)");
     ok(!(await page.$("#vista b b")), "Qué meter: el HTML de los nombres se escapa");
-    ok(/Entrada/.test(meter) && /Momio/.test(meter) && /2\.38x/.test(meter) && /Ganancia/.test(meter), "Qué meter: boleto estilo Draftea (entrada, momio, ganancia)");
+    ok(/Entrada/.test(meter) && /Momio justo \(no es lo que paga tu casa\)/.test(meter) && /Momio que te da Caliente/.test(meter) && /2\.38x/.test(meter) && /Ganancia/.test(meter), "Qué meter: boleto estilo Draftea (entrada, momio, ganancia)");
     const minimas = (await page.$$eval("#vista .dtk-p", (ps) => ps.map((x) => x.textContent.match(/mete si paga ≥ (.*?\))/)))).map((x) => x && x[1]);
     ok(minimas.join(" · ") === "1.40 (−251) · 1.55 (−182) · 1.60 (−167)", "Qué meter: cada pierna trae su cuota mínima");
     await page.fill("#vista .dtk-monto", "100");
-    const gan = await page.textContent("#vista .dtk-gan");
-    ok(/\$238\.00/.test(gan), "Qué meter: la ganancia se recalcula con el monto (100 × 2.38)");
+    const texto = (sel) => page.textContent("#vista " + sel);
+    ok((await texto(".dtk-gan")) === "—" && (await texto(".dtk-justo")) === "$221.34", "Qué meter: sin el momio de la casa no hay ganancia; lo justo va aparte, después de impuestos");
+    ok(/≥ 2\.57 \(\+157\)/.test(await texto(".dtk-min")) && /momio justo/.test(await texto(".aviso-prov")), "Qué meter: el boleto trae su mínimo y la cabecera avisa");
+    await page.fill("#vista .dtk-momio", "+300");
+    await page.waitForFunction(() => document.querySelector("#vista .dtk-gan").textContent !== "—");
+    ok((await texto(".dtk-gan")) === "$272.00" && /cobrarías \$372\.00/.test(await texto(".dtk-res")), "Qué meter: ganancia neta con el momio de la casa (100 × 2.72)");
+    await page.fill("#vista .dtk-monto", "50");
+    ok((await texto(".dtk-gan")) === "$136.00", "Qué meter: la ganancia sigue al monto (50 × 2.72)");
+    await page.fill("#vista .dtk-momio", "300");
+    await page.waitForSelector("#vista .dtk-res.no");
+    ok((await texto(".dtk-gan")) === "—" && /Escribe el momio/.test(await texto(".dtk-res")), "Qué meter: un momio que no se entiende no deja una ganancia vieja");
   }
   await page.screenshot({ path: `${OUT}/02-meter.png`, fullPage: true });
 

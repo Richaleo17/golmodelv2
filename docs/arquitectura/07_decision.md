@@ -55,6 +55,8 @@ de excepciones de abajo.
   función, `motor/valor.py::cuota_minima`, con el umbral de cada selección. El servidor la redondea hacia arriba, en decimal
   y en americano (`momios.py::momio_minimo`), y las pantallas solo la pintan. EV, umbral, «con valor», Kelly y stake salen de
   la cuota neta. La cuota que se guarda y se muestra es la que publica la casa.
+- **Parlays del usuario:** el momio justo, el mínimo del boleto (EV neto 0) y lo que se cobra por unidad salen de `motor/valor.py`, con una
+  sola retención sobre el boleto. La ganancia usa el momio que escribe la persona (`GET /pago_boleto`), nunca el justo.
 - **Siguen en bruto a propósito:** quitar el margen, el consenso, el CLV, la comprobación aritmética al leer un boleto y la
   señal de EV sospechoso, que duda del dato y no mide dinero.
 - **Un pick no cambia de cuenta.** Los registrados antes de descontar impuestos se revalúan con la cuenta con la que

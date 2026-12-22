@@ -30,6 +30,12 @@ def cuota_bruta(neta: float, perfil: PerfilImpuestos) -> float:
     return neta / perfil.factor if perfil.base == "pago_bruto" else 1.0 + (neta - 1.0) / perfil.factor
 
 
+def ganancia_neta(cuota: float, perfil: PerfilImpuestos) -> float:
+    """Lo que se gana por unidad si sale: lo que se cobra menos lo apostado. A 4.00 con 7 % sobre el pago bruto, 2.72. En un parlay, la
+    cuota del boleto completo. Negativa cuando ni ganando se recupera lo apostado."""
+    return cuota_neta(cuota, perfil) - 1.0
+
+
 def ev_neto(p_gana: float, cuota: float, perfil: PerfilImpuestos, *, p_pierde: float | None = None) -> float:
     """EV después de impuestos con la cuota BRUTA de la casa: p_gana·(neta − 1) − p_pierde. Lo que no gana ni pierde se devuelve sin
     retención. En una línea de cuarto, medio push cuenta como media apuesta ganada o perdida: p_gana = gana entera + media/2.
