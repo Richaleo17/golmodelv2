@@ -1,0 +1,62 @@
+# Contrato de la API: una línea por ruta, ordenadas por dirección. Lo comparan tests/test_api_contrato.py y tests/test_api_contrato_bd.py.
+# MÉTODO /ruta · quién entra · qué recibe · qué contesta
+#   quién entra: publica (sin sesión), lector (también el administrador) o admin.
+#   qué recibe: campo:tipo, con ! si es obligatorio y | entre los tipos que acepta. «-» si no recibe nada y falta la última columna.
+#   qué contesta: los campos del primer nivel; [].campo si contesta una lista. Se puede omitir.
+# Una ruta nueva: la prueba falla y escribe la línea que hay que pegar aquí; solo se le cambia QUIEN. Un campo nuevo no obliga a tocar este archivo.
+GET / · publica
+GET /_stcore/health · publica
+GET /aciertos · lector · dias:integer · desde hasta grupos detalle
+POST /actualizar/{tipo} · admin · tipo:string! · ejecucion_id
+GET /admin/accesos · admin · limite:integer usuario_id:integer|null · accesos
+GET /admin/acciones · admin · limite:integer · acciones
+GET /admin/usuarios · admin · - · usuarios
+POST /admin/usuarios · admin · nombre:string! nota:null|string · id nombre codigo codigo_caduca_en
+POST /admin/usuarios/{uid}/bloquear · admin · uid:integer! bloqueado:boolean! · id nombre bloqueado
+POST /admin/usuarios/{uid}/codigo · admin · uid:integer! · id nombre bloqueado codigo_caduca_en codigo
+GET /alias/pendientes · lector · - · [].id [].fuente [].nombre_externo [].liga_id [].sugerencia_id [].similitud [].visto_en [].veces [].resuelto [].liga [].sugerencia [].liga_sin_historico
+POST /alias/pendientes/{aid} · admin · aid:integer! equipo_id:integer|null crear_nuevo:boolean · equipo_id
+MONTADO /app · publica
+GET /auth/estado · publica · - · modo
+POST /auth/login · publica · clave:string! · modo rol nombre dias token
+POST /boleto/analizar · admin · legs:array! legs[].partido_id:integer! legs[].seleccion:string! legs[].cuota:null|number legs[].texto:null|string cuota_total:null|number monto:null|number · piernas conjunta independiente completo avisos calibrado_con n_draws dia
+POST /boleto/leer · admin · imagen_base64:null|string imagenes_base64:array(string)|null media_type:string
+POST /catalogo/alias · admin · equipo_id:integer! alias:string! · equipo_id equipo alias nuevo
+POST /catalogo/competiciones/revisar · admin
+GET /catalogo/equipos · lector · q:string limite:integer · [].id [].nombre [].pais [].ligas [].alias [].abreviaturas
+GET /clv · lector · - · resumen serie criterio crs_efectividad
+GET /conflictos · lector · - · [].id [].partido_id [].campo [].valor_actual [].valor_nuevo [].fuente_nueva [].creado_en [].resuelto [].local [].visitante
+POST /conflictos/{cid} · admin · cid:integer! correcto:string! · ok
+GET /costo/{tipo} · lector · tipo:string! · tipo etapas costo_estimado
+POST /cuotas/manual · admin · partido_id:integer! seleccion:string! seleccion_b:null|string cuota:number! · tipo seleccion cuota nota
+POST /cuotas/manual/lote · admin · items:array! items[].partido_id:integer! items[].seleccion:string! items[].cuota:number! · guardadas partidos
+POST /cuotas/manual/texto · admin · fecha:string! texto:string! guardar:boolean · lineas guardadas
+GET /dashboard · lector · dias:integer · hoy dias partidos kpis log_loss_app log_loss_mercado mensajes versiones fuente_datos desde
+POST /dashboard/cierre · admin · - · registrados desde hasta laboratorio
+GET /dia/{fecha} · lector · fecha:string! · [].partido_id [].liga [].local [].visitante [].inicio_local [].estado [].fuera_del_conteo [].marcador [].prediccion [].mercados [].picks [].exposicion_dia_u [].p1x2 [].mejor [].marcadores
+GET /docs · lector
+GET /docs/oauth2-redirect · lector
+GET /ejecuciones/{eid} · lector · eid:integer! · id tipo estado iniciada_en terminada_en costo_estimado disparada_por etapas
+GET /estado · lector · - · ahora_local frescura consumo_api ejecucion_en_curso alias_pendientes conflictos_abiertos modelo crs_modo_ajuste casa_manual ejecuciones_interrumpidas cobertura_ligas calibracion ligas_sin_historico cobertura_xg llaves alertas interruptores ultima_ejecucion
+GET /mercados/{partido_id} · lector · partido_id:integer! · partido_id liga local visitante corners tarjetas jugadores avisos spearman
+POST /nba/actualizar · admin
+GET /nba/dashboard · lector · - · n referencia buckets mae_margen mae_total acierto_favorito
+GET /nba/semana · lector · - · juegos actualizado_en metodo nota referencia actualizacion
+POST /nfl/actualizar · admin
+GET /nfl/dashboard · lector · - · temporada desempeno curva delta_semana temporada_pasada nombres version
+GET /nfl/semana · lector · semana:integer|null · juegos semanas semana_sel n_juegos_historico sigma_margen sigma_total version aviso peso_modelo nombres hfa_puntos temporada desempeno por_semana ranking_elo destacados actualizacion
+GET /openapi.json · lector
+GET /panel/{fecha} · lector · fecha:string! · fecha partidos mejores valor rompe v3 resumen texto
+GET /parlays/{fecha} · lector · fecha:string!
+GET /parlays_usuario/{fecha} · lector · fecha:string! · dias piernas_disponibles piernas_nfl piernas_tenis piernas_nba que_meter sonadoras boletos repiten_partidos avisos cerebro2 nota
+POST /picks/{pick_id}/evento · admin · pick_id:integer! tipo:string! cuota_real:null|number · ok
+GET /redoc · lector
+GET /resumen/{fecha} · lector · fecha:string! · texto
+GET /salud · publica · - · ok
+POST /sgp/probabilidad · admin · partido_id:integer! selecciones:array(string)! · p_conjunta p_conservadora p_independencia lift marginales cuota_justa
+GET /sonadoras/{fecha} · lector · fecha:string! stake_u:null|number · titulo aviso dia estado motivo diagnostico stake_u stake_tipo promovible estado_cerebro2 cerebro2 sonadora
+GET /sonadoras_analiticas/{fecha} · lector · fecha:string! cuota_min:null|number cuota_max:null|number · estado motivo diagnostico ticket alternativas dia stake_u aviso
+POST /tenis/actualizar · admin
+GET /tenis/dashboard · lector · - · temporada desempeno curva delta_semana por_circuito por_nivel temporada_pasada version
+GET /tenis/semana · lector · - · partidos version aviso n_historico peso_modelo ranking desempeno actualizacion
+GET /tickets/{fecha} · lector · fecha:string!

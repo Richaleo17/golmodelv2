@@ -3,6 +3,7 @@
 # En local: pytest $(grep -v '^#' tests/suite_rapida.txt)
 tests/test_acceso.py
 tests/test_api_advertencia.py
+tests/test_api_contrato.py
 tests/test_api_errores.py
 tests/test_api_rutas.py
 tests/test_arquitectura.py
