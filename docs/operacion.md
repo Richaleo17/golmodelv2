@@ -215,3 +215,106 @@ Todo esto son **módulos paralelos**: Dixon-Coles (1X2 y goles), los tickets V3 
 **NFL** (`motor_nfl/`, pestaña 🏈). Margen ~ Normal con μ = mezcla de Elo (estilo FiveThirtyEight) y EPA por jugada (nflverse); total ~ Normal; σ estimadas con los residuos. Moneyline, spread y totales con push en líneas enteras; cuota de **una** casa (Pinnacle si está). DVOA es de pago y no se usa. «Actualizar NFL» (solo administrador) baja calendario y EPA de nflverse (gratis) y cuotas de The Odds API (≈ 3 créditos, del mismo presupuesto que el fútbol). Límite: los números clave 3 y 7 no se modelan aparte.
 
 **Liga MX Femenil**: `config/v3_umbrales.yaml → ligas_femeniles.con_modelo_propio` ya la registra con modelo propio; solo la Champions femenil sigue como solo mercado.
+
+## 18. Respaldo y restauración de la base
+La base guarda cosas que no se pueden volver a bajar: cuotas capturadas, cierres, predicciones y registros. `scripts/respaldar.py` saca una copia y `scripts/restaurar.py` la levanta y comprueba que salió igual (filas de cada tabla y triggers). Un respaldo que nunca se ha restaurado no cuenta como respaldo.
+
+**Cuándo**
+| Qué | Cuándo |
+|---|---|
+| Copia completa de Render | Cada semana (cron, abajo) y **antes de unir cualquier cambio con una migración sobre datos** |
+| Copia completa de la base local | Antes de `docker compose down -v` o de cambiar de máquina: ahí vive la calibración `oos_real` |
+| Simulacro de restauración | Con la primera copia y luego cada 3 meses; anótalo en la tabla del final |
+
+**Qué necesita la máquina** (el LXC o tu Mac): el repo, `python3` 3.9 o más nuevo y Docker encendido. No hay que instalar la app. Si no hay `pg_dump` de la versión del servidor, el script usa la imagen `postgres:<versión>`, y Docker la baja la primera vez.
+
+**Dónde queda.** En `~/respaldos_golmodel`, con permisos solo para tu usuario (si la carpeta ya existía más abierta, el script la cierra). Cada copia son dos archivos con el mismo nombre: el `.dump` y un `.json` con lo que debe salir; guárdalos juntos. Se conservan las últimas 8 de cada base (`--conservar`); si en la URL cambia el servidor, el puerto o el nombre, cuenta como otra base y las copias de la anterior no se borran. Si dos respaldos empiezan en el mismo segundo, el segundo lleva en el nombre el segundo siguiente. La copia completa trae nombres, IP y dispositivos de quien entra: guárdala en un disco privado y no la mandes por chat. El script se niega a escribir dentro del repo. Si un respaldo se corta de golpe (apagón, `kill -9`) queda un archivo `.parcial`: no sirve, y el siguiente respaldo en esa carpeta lo borra y lo avisa.
+
+**Si la clave lleva signos.** El script lee la URL igual que la app: si la app se conecta con esa clave, aquí sirve tal cual, también con `#` o `?`. Solo cuatro signos hay que escribirlos codificados en la URL, y si falta alguno el script lo dice sin mostrar la clave: `@` es `%40`, `/` es `%2F`, `%` es `%25` y el espacio es `%20`. Con `--pedir-url` se pega sin comillas. Donde la URL va entre comillas simples (en una orden o en el archivo del cron), una comilla simple de la clave se escribe `%27`.
+
+**Un solo servidor.** Usa la conexión directa a la base, no la de un pooler (PgBouncer) ni la de un balanceador. `restaurar.py` rechaza una URL con varios servidores. Si aun así la conexión cambia de servidor a media corrida, se detiene sin tocar la otra base.
+
+### Hacer la copia
+1. En Render: `golmodel-db` → Connect → **External Database URL**. Cópiala. Si la base limita quién se conecta (Access Control), agrega la IP de tu casa.
+2. En la carpeta del proyecto; te pide la URL y no la muestra:
+```bash
+python3 scripts/respaldar.py --pedir-url
+```
+3. Debe terminar con `✓`, el nombre del archivo, su tamaño y cuántas filas lleva. Antes de decirlo, el script relee el archivo completo y compara las filas de cada tabla con las que contó en la base. Si sale `✗`, no quedó copia nueva y las anteriores siguen ahí, salvo que el mensaje diga que la nueva sí quedó.
+
+**Base local**, en su propia carpeta para no mezclarla con las de Render. Cambia `TU_CLAVE` por la `POSTGRES_PASSWORD` de tu `.env` (si no la pusiste, es `golmodel_local`); si lleva `@`, `/`, `%`, espacio o comilla simple, codifícala como dice arriba:
+```bash
+DATABASE_URL='postgresql://golmodel:TU_CLAVE@localhost:5432/golmodel' python3 scripts/respaldar.py --destino ~/respaldos_golmodel/local
+```
+
+**Automática cada semana, en el LXC.** Crea `~/.golmodel_respaldo.env` con un editor (así la URL no queda en el historial de la terminal), con una sola línea: `DATABASE_URL='la External Database URL'`. Ciérralo a los demás usuarios:
+```bash
+chmod 600 ~/.golmodel_respaldo.env
+```
+Después, `crontab -e` y agrega esta línea (domingos a las 4:00, hora del LXC; cambia `~/golmodelv2` si el repo está en otra carpeta):
+```
+0 4 * * 0 umask 077; mkdir -p ~/respaldos_golmodel && cd ~/golmodelv2 && set -a && . ~/.golmodel_respaldo.env && set +a && python3 scripts/respaldar.py >> ~/respaldos_golmodel/respaldo.log 2>&1
+```
+`umask 077` hace que la carpeta y `respaldo.log` nazcan solo para tu usuario. Si ya habías puesto la línea sin eso, cámbiala y cierra el registro que quedó: `chmod 600 ~/respaldos_golmodel/respaldo.log`. El cron no avisa si falla: revisa de vez en cuando que haya un archivo de esta semana.
+
+### Simulacro (probar que la copia sirve)
+Usa un PostgreSQL desechable en el puerto 55432; no toca Render ni la base local.
+```bash
+docker run -d --rm --name golmodel-simulacro -e POSTGRES_PASSWORD=simulacro -p 127.0.0.1:55432:5432 postgres:18
+```
+```bash
+until docker exec golmodel-simulacro pg_isready -h localhost; do sleep 1; done
+```
+```bash
+RESTAURAR_URL='postgresql://postgres:simulacro@localhost:55432/postgres' python3 scripts/restaurar.py "$(ls ~/respaldos_golmodel/golmodel_completo_*.dump | tail -1)" --simulacro
+```
+Debe decir `✓ Coincide con el respaldo…`. Anota el resultado abajo y apaga el desechable:
+```bash
+docker stop golmodel-simulacro
+```
+El PostgreSQL de destino debe ser igual o más nuevo que el del respaldo. Por eso no sirve la base de `docker compose` (16) para una copia de Render (18): el script lo detecta y se detiene antes de crear nada.
+
+### Restaurar de verdad
+`restaurar.py` nunca escribe sobre una base con datos, y guarda todo o nada: si algo falla o lo interrumpes, la base vacía sigue vacía y la que creó con `--base` se borra. Si no pudo borrarla, dice cuál quedó y cómo reconocerla. Solo un corte de golpe (apagón, `kill -9`) puede dejar sin aviso una base creada y vacía: con `--base` tiene el nombre que diste y con `--simulacro` se llama `golmodel_simulacro_…`. Se restaura en una base **nueva** y después se cambia la app a esa; la dañada se conserva hasta comprobar que todo está bien.
+1. Si la base todavía responde, saca una copia de cómo está ahora. No borres nada.
+2. En Render, crea una base PostgreSQL nueva, de la misma versión o más nueva, y copia su External Database URL. Tiene costo mientras existan las dos.
+3. Restaura; te pide la URL de la base **nueva**:
+```bash
+python3 scripts/restaurar.py ~/respaldos_golmodel/ARCHIVO.dump --en-base-vacia --pedir-url
+```
+4. Solo si terminó con `✓ Coincide`: apunta `DATABASE_URL` de `golmodelv2` **y** de `golmodelv2-diag` a la base nueva. `render.yaml` la toma de `golmodel-db`: si solo la cambias en el panel, la siguiente sincronización del Blueprint puede regresarla. Cambia también el nombre de la base en `render.yaml`.
+5. Abre la app y revisa Diario y Datos. Lo que entró después de la copia no está: pulsa **Actualizar datos**.
+
+En un servidor propio (PostgreSQL 15 o más nuevo), `--base NOMBRE` crea la base y la deja lista, en vez de `--en-base-vacia`. Falta apuntar la app a ese nombre.
+
+### Restaurar la base local (`docker compose`)
+Sirve después de `docker compose down -v`, en una máquina nueva o si la base local se dañó. La app local siempre usa la base `golmodel`, y compose la vuelve a crear con el esquema y los datos iniciales: por eso `--en-base-vacia` la rechaza. Se restaura en otra base y después se le pone ese nombre. Solo sirve una copia de la base **local**: una de Render es de PostgreSQL 18 y el de compose es 16.
+1. Deja encendida solo la base:
+```bash
+docker compose stop api ui worker; docker compose up -d --wait db
+```
+2. Restaura la última copia local (cambia la clave igual que al hacerla). Si dice que no se pudo conectar, la base todavía está arrancando: espera unos segundos y repite:
+```bash
+RESTAURAR_URL='postgresql://golmodel:TU_CLAVE@localhost:5432/postgres' python3 scripts/restaurar.py "$(ls ~/respaldos_golmodel/local/golmodel_completo_*.dump | tail -1)" --base golmodel_restaurada
+```
+3. Solo si terminó con `✓ Coincide`: ponle el nombre que usa la app. La que estaba queda como `golmodel_anterior`:
+```bash
+docker compose exec db psql -U golmodel -d postgres -v ON_ERROR_STOP=1 --single-transaction -c 'ALTER DATABASE golmodel RENAME TO golmodel_anterior' -c 'ALTER DATABASE golmodel_restaurada RENAME TO golmodel'
+```
+4. Enciende todo y revisa Diario y Datos:
+```bash
+docker compose up -d
+```
+5. Cuando compruebes que está bien, puedes borrar la anterior (no se puede deshacer): `docker compose exec db dropdb -U golmodel golmodel_anterior`. Hazlo antes de repetir estos pasos otro día: si ya existe una con ese nombre, el paso 3 se detiene sin cambiar nada.
+
+### Copia para compartir
+Para prestarle los datos a alguien o depurar en otra máquina:
+```bash
+python3 scripts/respaldar.py --compartible --pedir-url
+```
+Lleva la estructura completa, pero `usuarios_app` y `accesos_app` van vacías, igual que cualquier tabla que tenga columnas como IP, dispositivo, código o secreto (lista en `COLUMNAS_PRIVADAS`) y las que apuntan a una de esas. El script dice cuáles dejó vacías. No sirve para recuperar producción: habría que volver a dar de alta a las personas.
+
+### Simulacros hechos
+| Fecha | Respaldo | Tamaño | Tardó | Resultado |
+|---|---|---|---|---|
+| | | | | |
