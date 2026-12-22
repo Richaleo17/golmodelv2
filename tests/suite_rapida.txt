@@ -10,6 +10,7 @@ tests/test_calibracion_kpi.py
 tests/test_calibracion_mercado.py
 tests/test_calibracion_tickets.py
 tests/test_captura.py
+tests/test_casas.py
 tests/test_config_v3.py
 tests/test_dependencia.py
 tests/test_elo_clubes.py
@@ -18,6 +19,7 @@ tests/test_football_data_casas.py
 tests/test_incertidumbre.py
 tests/test_liquidar_flujo.py
 tests/test_modelo.py
+tests/test_momios.py
 tests/test_momios_americanos.py
 tests/test_muestreo_estratificado.py
 tests/test_panel_valores.py
@@ -31,3 +33,4 @@ tests/test_simples.py
 tests/test_sugerencias.py
 tests/test_tickets.py
 tests/test_valor_fronteras.py
+tests/test_valor_neto.py

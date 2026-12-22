@@ -9,11 +9,14 @@ import numpy as np
 import psycopg
 
 from golmodel.modelos import crs as crs_mod
-from golmodel.modelos.matriz import Matriz
+from golmodel.modelos.matriz import Matriz, matriz_marcadores
 from golmodel.modelos.mercados import PUSH
-from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, ev, ev_con_push, p_suficiente, umbral_efectivo
+from golmodel.momios import cuota_min_mostrada
+from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, cuota_minima, ev, ev_con_push, p_suficiente
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
-from golmodel.servicios.prediccion import EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, stake_comprometido, vigente
+from golmodel.servicios.prediccion import (
+    EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, p_decision, stake_comprometido, vigente,
+)
 from golmodel import repositorio as repo
 
 ETIQUETA_FUENTE = {"resultados_xg": "Resultados", "reajuste_modelo": "Modelo", "lesiones": "Lesiones", "cuotas": "Cuotas"}
@@ -245,25 +248,30 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
                 for casa in (cfg["mercado"]["casa_ejecucion"], "manual"):
                     for r in cuotas[cuotas["casa"] == casa].itertuples():
                         ejec[r.seleccion] = (float(r.cuota), r.capturada_en, casa)
-            for s in conn.execute("SELECT * FROM predicciones_seleccion WHERE prediccion_id = %s ORDER BY seleccion",
-                                  (pr["id"],)).fetchall():
+            filas = conn.execute("SELECT * FROM predicciones_seleccion WHERE prediccion_id = %s ORDER BY seleccion", (pr["id"],)).fetchall()
+            sels = {s["seleccion"]: s for s in filas}
+            m_modelo = _matriz(pr["matriz"], pr["lambda_local"], pr["lambda_visitante"], pr["rho"])
+            m_mercado = (matriz_marcadores(pr["lambda_mercado_local"], pr["lambda_mercado_visitante"], pr["rho"])
+                         if pr["lambda_mercado_local"] else None)
+            for s in filas:
                 q = ejec.get(s["seleccion"])
                 fila = {"seleccion": s["seleccion"], "p_modelo": s["p_modelo"], "p_mercado": s["p_mercado"],
                         "p_adj": s["p_adj"], "p_push": s["p_push"], "p_modelo_crs": s["p_modelo_crs"],
                         "alpha": s["alpha"], "alpha_calibrado": s["alpha_calibrado"],
                         "filtrado_crs": pr["crs_veto"] and s["seleccion"] in pr["crs_selecciones_vetadas"]}
-                p_ref = s["p_adj"] if s["p_adj"] is not None else s["p_modelo"]
-                pierde = 1 - p_ref - s["p_push"]
-                fila["cuota_justa"] = cuota_justa_con_push(p_ref, pierde) if s["seleccion"] in PUSH else cuota_justa(p_ref)
+                d_ = p_decision(s["seleccion"], sels, m_modelo, m_mercado, cfg)      # la misma del panel: `p_origen` dice de dónde sale
+                con_push, u = s["seleccion"] in PUSH, d_.umbral
+                fila["p_origen"] = d_.origen
+                fila["cuota_justa"] = cuota_justa_con_push(d_.p, d_.p_pierde) if con_push else cuota_justa(d_.p)
+                fila.update(cuota_min_mostrada(cuota_minima(d_.p, u.valor, p_pierde=d_.p_pierde if con_push else None)),
+                            cuota_min_estimada=d_.origen != "propia")
                 if q:
                     vig = vigente(q[1], p["inicio"], ahora, cfg)
                     fila.update(cuota_casa=q[0], casa=q[2], casa_nombre=nombre_casa(q[2], cfg), cuota_vigente=vig,
                                 cuota_hace_min=int((ahora - q[1]).total_seconds() // 60))
                     if s["p_adj"] is not None:
-                        e = ev_con_push(s["p_adj"], pierde, q[0]) if s["seleccion"] in PUSH else ev(s["p_adj"], q[0])
                         # Mismo umbral y misma p mínima que usa el motor para crear picks (vista y decisión coinciden)
-                        u = umbral_efectivo(cfg, alpha_calibrado=s["alpha_calibrado"] and not s["seleccion"].startswith("DC:"),
-                                            referencia_sustituta=s["p_mercado_consenso"])
+                        e = ev_con_push(d_.p, d_.p_pierde, q[0]) if con_push else ev(d_.p, q[0])
                         fila.update(ev=e, umbral=u.valor, clasificacion=clasificar(e, u, p_ok=p_suficiente(cfg, s["p_adj"])) if vig
                                     else "cuota_no_vigente")
                 item["mercados"].append(fila)

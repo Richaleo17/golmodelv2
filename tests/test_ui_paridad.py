@@ -486,10 +486,10 @@ def test_cada_dia_se_ve_igual_que_en_una_sesion_nueva(rol, varios_dias, vista):
 # ------------------------------------------------------------------ «vale la pena» lo decide el servicio
 
 CASOS = {   # la cuota de la casa llega a la mínima en los tres primeros: solo cambia lo que dice el servicio
-    "con_valor": (dict(cuota_casa=2.5, cuota_min=2.0, ev=0.2, valor=True, cuota_min_estimada=False), True),
-    "sin_valor": (dict(cuota_casa=2.5, cuota_min=2.0, ev=0.2, valor=False, cuota_min_estimada=False), False),
-    "estimada": (dict(cuota_casa=2.5, cuota_min=2.0, ev=0.2, valor=False, cuota_min_estimada=True), False),
-    "paga_poco": (dict(cuota_casa=1.8, cuota_min=2.0, ev=-0.1, valor=False, cuota_min_estimada=False), False),
+    "con_valor": (dict(cuota_casa=2.5, cuota_min=2.0, cuota_min_mostrar=2.0, ev=0.2, valor=True, cuota_min_estimada=False), True),
+    "sin_valor": (dict(cuota_casa=2.5, cuota_min=2.0, cuota_min_mostrar=2.0, ev=0.2, valor=False, cuota_min_estimada=False), False),
+    "estimada": (dict(cuota_casa=2.5, cuota_min=2.0, cuota_min_mostrar=2.0, ev=0.2, valor=False, cuota_min_estimada=True), False),
+    "paga_poco": (dict(cuota_casa=1.8, cuota_min=2.0, cuota_min_mostrar=2.0, ev=-0.1, valor=False, cuota_min_estimada=False), False),
 }
 
 
@@ -501,7 +501,7 @@ def test_vale_la_pena_es_lo_que_dice_el_servicio(entorno, monkeypatch, caso):  #
     def panel(*a, **k):
         pan = real(*a, **k)
         x = pan["mejores"][0] | campos | {"casa": "Mi casa", "jugada": "JUGADA DE PRUEBA"}
-        alternativa = {"jugada": "ALTERNATIVA", "p": 0.7, "cuota_min": 1.55, "cuota_min_estimada": campos["cuota_min_estimada"]}
+        alternativa = {"jugada": "ALTERNATIVA", "p": 0.7, "cuota_min": 1.55, "cuota_min_mostrar": 1.55, "cuota_min_estimada": campos["cuota_min_estimada"]}
         tarjeta = next(p for p in pan["partidos"] if p["prediccion"])
         tarjeta["jugadas"] = [x]
         return pan | {"mejores": [x], "valor": [x] if x["valor"] else [],

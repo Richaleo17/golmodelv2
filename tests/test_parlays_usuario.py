@@ -169,3 +169,29 @@ def test_las_piernas_usan_la_probabilidad_de_decision_no_la_recalibrada():
     c = {x["tipo"]: x for x in pu.candidatos_de_panel({"partidos": [_pm(1, [recalibrado], gana=0.58)]}, DIA, AHORA, CFG)}
     assert c["ganador"]["p"] == 0.58 and c["ganador"]["cuota_justa"] == pytest.approx(1 / 0.58)
     assert c["dc"]["p"] == pytest.approx(0.58 + 0.25)
+
+
+def test_la_pierna_pide_lo_que_pide_la_tarjeta():
+    """El umbral lo pone el panel, selección por selección; una pierna que llega sin él lleva el más alto."""
+    mas15, corners = _m("mas15", "Sí", 0.80) | {"umbral": 0.04}, _m("corners", "Más de 7.5", 0.72)
+    p = _pm(1, [mas15, corners], gana=0.58)
+    p["gana"]["umbral_doble"], p["otro_anota"] = 0.06, {"equipo": "V1", "p": 0.70, "umbral": 0.06}
+    c = {x["tipo"]: x for x in pu.candidatos_de_panel({"partidos": [p]}, DIA, AHORA, CFG)}
+    assert {k: x["cuota_min"] * x["p"] - 1 for k, x in c.items()} == pytest.approx({"mas15": 0.04, "corners": 0.08, "dc": 0.06, "otro": 0.06})
+    assert (c["dc"]["cuota_min_mostrar"], c["dc"]["momio_min"]) == (1.28, -360)                 # 1.06 / 0.83 = 1.2771; −361 paga 1.2770
+
+
+def test_las_piernas_de_otros_deportes_llevan_la_minima_para_mostrar(monkeypatch):
+    from golmodel.motor_nba import servicio as nba
+    from golmodel.servicios import sugerencias
+    inicio = (AHORA + timedelta(hours=9)).isoformat()
+    piernas = [{"partido_id": f"nba:{k}", "dia": "2026-11-14", "dia_texto": "sáb 14/11", "hora": "15:00", "inicio": inicio, "liga": "🏀 NBA",
+                "partido": f"A{k} vs B{k}", "tipo": "nba_ml", "jugada": f"Gana A{k}", "detalle": "", "p": 0.70, "cuota_justa": 1 / 0.70,
+                "cuota_min": 1.04 / 0.70, "confianza": None, "fuente": "línea", "cuota": None} for k in range(3)]
+    monkeypatch.setattr(nba, "piernas_parlay", lambda *a: [dict(x) for x in piernas])
+    monkeypatch.setattr(sugerencias, "panel", lambda *a: {"partidos": []})
+    cfg = {**CFG, "parlays_usuario": {**CFG["parlays_usuario"], "incluir_nfl": False, "incluir_tenis": False, "incluir_nba": True},
+           "nba": {**CFG["nba"], "activo": True}}
+    r = pu.armar(type("C", (), {"execute": lambda self, *a: None})(), cfg, DIA, AHORA)
+    legs = r["que_meter"][0]["piernas"]
+    assert len(legs) == 3 and {(x["cuota_min"], x["cuota_min_mostrar"], x["momio_min"]) for x in legs} == {(1.04 / 0.70, 1.49, -205)}

@@ -23,13 +23,13 @@ import numpy as np
 from golmodel import repositorio as repo
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import APTAS_PARLAY, CONDICIONES, probabilidad
-from golmodel.motor.valor import clasificar, cuota_minima, p_suficiente, umbral_efectivo
+from golmodel.momios import cuota_min_mostrada
+from golmodel.motor.valor import clasificar, cuota_minima, p_suficiente, umbral_sin_mercado
 from golmodel.servicios import alineaciones
-from golmodel.servicios.prediccion import vigente
+from golmodel.servicios.prediccion import PDecision, p_decision, vigente
 
 EXCLUIDAS = {"1X2:X", "ANOTA:local:no", "ANOTA:visitante:no", "BTTS:no"}
 SUGERIBLES = [s for s in CONDICIONES if s in APTAS_PARLAY and s not in EXCLUIDAS]
-INSUMOS_MERCADO = ("1X2:1", "OU:2.5:over")     # de estos grupos salen las λ de mercado y, con ellas, toda p derivada
 ETIQUETAS = {"segura": "🛡️ Segura", "equilibrada": "⚖️ Equilibrada", "arriesgada": "🎲 Arriesgada"}
 
 
@@ -146,6 +146,12 @@ class Pierna:
     crs_alerta: str | None = None
     porque: list[str] = field(default_factory=list)
     cuota_min_estimada: bool = False       # la selección no tiene p de mercado propia: sale de las λ de mercado y nunca es «valor»
+    cuota_min_mostrar: float | None = field(init=False)      # la mínima redondeada hacia arriba, en decimal y en americano:
+    momio_min: int | None = field(init=False)                # lo que pintan las pantallas
+
+    def __post_init__(self) -> None:
+        visible = cuota_min_mostrada(self.cuota_min)
+        self.cuota_min_mostrar, self.momio_min = visible["cuota_min_mostrar"], visible["momio_min"]
 
 
 def _forma(conn, equipo_ids: list[int], antes: datetime) -> dict[int, str]:
@@ -250,24 +256,8 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
     mm = (matriz_marcadores(f["lambda_mercado_local"], f["lambda_mercado_visitante"], f["rho"]).p
           if f["lambda_mercado_local"] else None)
 
-    def decision(s: str) -> tuple[float | None, bool, bool, bool]:
-        """(p de decisión, derivada, alpha calibrado, hay mercado). None si no hay mercado."""
-        r = sels.get(s)
-        p_mod = r["p_modelo"] if r else probabilidad(m, s)
-        if r and r["p_adj"] is not None:
-            return r["p_adj"], s.startswith("DC:"), bool(r["alpha_calibrado"]), True
-        if mm is not None:
-            alpha = r["alpha"] if r else cfg["mercado"]["alpha_por_defecto"]
-            return alpha * p_mod + (1 - alpha) * probabilidad(mm, s), True, False, True
-        return None, False, False, False
-
-    def propia(s: str) -> bool:
-        """¿Tiene su propia p de decisión? Es la condición del motor para apostarla."""
-        return bool(sels.get(s)) and sels[s]["p_adj"] is not None
-
-    def de_consenso(s: str) -> bool:
-        """¿Su p de mercado viene del consenso de casas? Una derivada lo hereda de cualquiera de sus insumos."""
-        return any((sels.get(x) or {}).get("p_mercado_consenso") for x in ((s,) if propia(s) else INSUMOS_MERCADO))
+    def dec(s: str) -> PDecision:
+        return p_decision(s, sels, m, mm, cfg)
 
     def p_modelo_mercado(s: str) -> tuple[float, float | None]:
         r = sels.get(s)
@@ -279,8 +269,7 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
         return p_mod, p_mk
 
     def p_para_mostrar(s: str) -> float:
-        d, *_ = decision(s)
-        return d if d is not None else (sels[s]["p_modelo"] if s in sels else probabilidad(m, s))
+        return dec(s).p
 
     p1 = {k: p_para_mostrar(k) for k in ("1X2:1", "1X2:X", "1X2:2")}
     suma = sum(p1.values())
@@ -314,9 +303,10 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
         "marcador": None if f["goles_local"] is None else f"{f['goles_local']}-{f['goles_visitante']}",
         "prediccion": True, "motivo": "",
         "gana": {"favorito": nom[fav], "lado": fav, "p": p1[sf], "empate": p1["1X2:X"], "rival": nom[riv],
-                 "p_rival": p1[sr], "margen": p1[sf] - p1[sr]},
+                 "p_rival": p1[sr], "margen": p1[sf] - p1[sr],
+                 "umbral_doble": dec("DC:1X" if fav == "local" else "DC:X2").umbral.valor},
         "primer_gol": {"equipo": nom[fav], "p": pg_fav, "aprox": True, "sin_goles": pg_0},
-        "otro_anota": {"equipo": nom[riv], "p": p_para_mostrar(s_otro)},
+        "otro_anota": {"equipo": nom[riv], "p": p_para_mostrar(s_otro), "umbral": dec(s_otro).umbral.valor},
         "over25": p_para_mostrar("OU:2.5:over"), "btts": p_para_mostrar("BTTS:si"),
         "goles_esperados": {"local": f["lambda_local"], "visitante": f["lambda_visitante"]},
         "forma": {"local": forma.get(f["local_id"], ""), "visitante": forma.get(f["visitante_id"], "")},
@@ -328,23 +318,24 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
         "p_fav_mercado": pf_mk, "p_fav_modelo": pf_mod,
         "peso_min": peso_min if (f["local_id"] in pesos and f["visitante_id"] in pesos) else None,
     }
-    # Tarjetas de mercados del Diario (aditivo; NO alimenta «Qué meter»): lo más probable de cada mercado con su probabilidad y la cuota mínima para tener valor.
-    u_edge = float(cfg["valor"]["umbral_edge"])
-
-    def _mercado(clave: str, titulo: str, pick: str, p: float, aprox: bool = False) -> dict:
-        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "cuota_min": cuota_minima(p, u_edge), "aprox": aprox,
+    # Tarjetas de mercados del Diario (aditivo; NO alimenta «Qué meter»): lo más probable de cada mercado con su probabilidad y la cuota mínima para
+    # tener valor, con el umbral de la selección `s_` que la respalda. El primer gol sale solo del modelo: no tiene selección.
+    def _mercado(clave: str, titulo: str, pick: str, p: float, s_: str | None = None) -> dict:
+        u = dec(s_).umbral if s_ else umbral_sin_mercado(cfg)
+        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "umbral": u.valor, **cuota_min_mostrada(cuota_minima(p, u.valor)),
+                "cuota_min_estimada": s_ is None or dec(s_).origen != "propia", "aprox": s_ is None,
                 "nivel": "ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA"}
 
     def _si_no(clave: str, titulo: str, s_: str) -> dict:
         ps = p_para_mostrar(s_)
-        return _mercado(clave, titulo, "Sí" if ps >= 0.5 else "No", ps if ps >= 0.5 else 1 - ps)
+        return _mercado(clave, titulo, "Sí" if ps >= 0.5 else "No", ps if ps >= 0.5 else 1 - ps, s_)
     info["mercados"] = [
-        _mercado("ganador", "Ganador", nom[fav], p1[sf]),
+        _mercado("ganador", "Ganador", nom[fav], p1[sf], sf),
         _si_no("ambos", "Ambos anotan", "BTTS:si"),
         _si_no("mas15", "Más de 1.5 goles", "OU:1.5:over"),
         _si_no("mas25", "Más de 2.5 goles", "OU:2.5:over"),
         _si_no("menos35", "Menos de 3.5 goles", "OU:3.5:under"),
-        _mercado("primer_gol", "Primer gol", nom[fav], pg_fav, aprox=True)]
+        _mercado("primer_gol", "Primer gol", nom[fav], pg_fav)]
 
     vetadas = set(f["crs_selecciones_vetadas"] or [])
     alerta = f["crs_alerta"] or "INSUFICIENTE"
@@ -352,30 +343,31 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
     for s in SUGERIBLES:
         if s in vetadas:
             continue
-        p, derivada, cal, hay = decision(s)
-        if not hay or p is None or not 0.05 < p < 0.97:
+        d = dec(s)
+        p, u, propia = d.p, d.umbral, d.origen == "propia"
+        derivada = not propia or s.startswith("DC:")
+        if d.origen == "modelo" or not 0.05 < p < 0.97:
             continue
         cj = 1.0 / p
         if cj < cs["cuota_justa_minima"]:
             continue
-        u = umbral_efectivo(cfg, alpha_calibrado=cal and not derivada, referencia_sustituta=de_consenso(s))
         jugada, detalle = texto_jugada(s, f["local"], f["visitante"])
         q = cuotas_casa.get(s)
         ev_ = (p * q["cuota"] - 1) if q else None
         p_mod, p_mk = p_modelo_mercado(s)
         if solo:
             p_mod = None
-        porque = _porque(jugada, p, p_mod, p_mk, cal and not derivada, conf, razones, alerta, f["crs_total"],
+        porque = _porque(jugada, p, p_mod, p_mk, d.alpha_calibrado and not derivada, conf, razones, alerta, f["crs_total"],
                          info["forma"], nom, fav)
         piernas.append(Pierna(
             partido_id=f["partido_id"], liga=f["liga"], partido=f"{f['local']} vs {f['visitante']}", hora=info["hora"],
             seleccion=s, jugada=jugada, detalle=detalle, p=p, cuota_justa=cj, cuota_min=cuota_minima(p, u.valor),
             umbral=u.valor, derivada=derivada, confianza=conf, categoria=_categoria(p, conf, cs),
             puntaje=_puntaje(p, conf), cuota_casa=q["cuota"] if q else None, casa=q["casa_nombre"] if q else None,
-            ev=ev_, valor=bool(q and propia(s) and clasificar(ev_, u, p_ok=p_suficiente(cfg, p)) == "valor"),
+            ev=ev_, valor=bool(q and propia and clasificar(ev_, u, p_ok=p_suficiente(cfg, p)) == "valor"),
             ev_sospechoso=bool(ev_ is not None and ev_ > cs["valor_ev_sospechoso"]), razones=razones,
             p_modelo=p_mod, p_mercado=p_mk, crs_total=f["crs_total"], crs_alerta=f["crs_alerta"],
-            porque=porque, cuota_min_estimada=not propia(s)))
+            porque=porque, cuota_min_estimada=not propia))
     piernas.sort(key=lambda x: -x.puntaje)
     info["_piernas"] = piernas
     info["jugadas"] = [asdict(x) for x in piernas[: cs["max_por_partido"]]]
@@ -406,7 +398,7 @@ def riesgo_del_favorito(info: dict, cfg: dict) -> dict | None:
                 and p.p >= cfg["sugerencias"]["p_equilibrada"]), None)
     return {"partido_id": info["partido_id"], "liga": info["liga"], "partido": f"{info['local']} vs {info['visitante']}",
             "hora": info["hora"], "razones": razones,
-            "alternativa": None if alt is None else {"jugada": alt.jugada, "p": alt.p, "cuota_min": alt.cuota_min,
+            "alternativa": None if alt is None else {"jugada": alt.jugada, "p": alt.p, **cuota_min_mostrada(alt.cuota_min),
                                                          "cuota_min_estimada": alt.cuota_min_estimada}}
 
 
@@ -443,13 +435,13 @@ def _calibrar_tarjetas(info: dict, cal_kpi: dict[str, dict], cfg: dict) -> None:
     if not cal_kpi or info.get("solo_mercado"):
         return
     from golmodel.servicios.calibracion_kpi import aplicar
-    u = float(cfg["valor"]["umbral_edge"])
+    u_max = umbral_sin_mercado(cfg).valor
     for m in info.get("mercados") or []:
         c = cal_kpi.get(TARJETA_KPI.get(m["clave"], ""))
         if not c:
             continue
         p = aplicar(m["p"], c["a"], c["b"])
-        m.update(p_original=m["p"], p=p, cuota_min=cuota_minima(p, u), calibrado=f"v{c['version']}",
+        m.update(p_original=m["p"], p=p, **cuota_min_mostrada(cuota_minima(p, m.get("umbral", u_max))), calibrado=f"v{c['version']}",
                  nivel="ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA")
 
 
@@ -588,7 +580,7 @@ def texto_panel(pan: dict) -> str:
     for x in pan["mejores"]:
         extra = f" · tu casa {x['casa']} {x['cuota_casa']:.2f} (EV {x['ev']:+.1%})" if x.get("cuota_casa") else ""
         L.append(f"- {x['hora']} {x['partido']} → {x['jugada']} · {x['p']:.0%} · justa {x['cuota_justa']:.2f} · "
-                 f"mín {x['cuota_min']:.2f}{' (estimada)' if x['cuota_min_estimada'] else ''} · confianza {x['confianza']}/10 "
+                 f"mín {x['cuota_min_mostrar']:.2f}{' (estimada)' if x['cuota_min_estimada'] else ''} · confianza {x['confianza']}/10 "
                  f"{ETIQUETAS[x['categoria']]}{extra}")
     if not pan["mejores"]:
         L.append("- (ninguna: faltan cuotas de referencia o predicciones)")

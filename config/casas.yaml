@@ -1,0 +1,15 @@
+# golmodelv2 · datos de las casas y de los impuestos de cada despliegue. Lo lee config.py::cargar_casas.
+# No entra a la huella del modelo: no cambia ninguna probabilidad.
+# Estado: las cifras de la app siguen en bruto. Este perfil se aplica cuando el dueño firme el ADR 0016.
+
+impuestos_por_defecto: mx_cdmx      # el que vale si el despliegue no elige otro con la variable GOLMODEL_IMPUESTOS
+
+impuestos:
+  mx_cdmx:                          # Ciudad de México · decisión del dueño, 2026-12-21
+    retenciones:                    # fracción de la base; la tasa total es la suma: 7 %
+      isr: 0.01
+      local: 0.06
+    base: pago_bruto                # pago_bruto: sobre todo lo que paga la casa (apuesta + ganancia) · ganancia: solo sobre lo ganado
+    base_estado: sin_resolver       # sin_resolver hasta comprobar la base con un boleto cobrado · verificada
+    push: sin_retencion             # una devolución regresa lo apostado, entero (única regla implementada)
+    parlay: una_vez_por_boleto      # sobre el pago del boleto completo, no por pierna (única regla implementada)

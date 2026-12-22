@@ -26,24 +26,25 @@ function pngGris(w, h) {
 let ULTIMO_LEER = null;                                                            // cuerpo que mandó la pantalla a /boleto/leer
 const XSS = '<img src=x onerror="window.__xss=1">';
 const BLOQUE = (h, l, v, j, p, c) => ({ hora: h, local: l, visitante: v, jugada: j, p_calibrada: p, cuota: c, crs_alerta: "BAJA", crs_total: 10, seleccion_a: "OU:1.5:over", seleccion_b: null, partido_id: 1, orden: 1 });
+const MINIMA = (exacta, mostrar, momio) => ({ cuota_min: exacta, cuota_min_mostrar: mostrar, momio_min: momio });      // ya redondeada por el servidor
 const PANEL = {
   fecha: "2026-11-10",
   partidos: [
     { partido_id: 1, escudo_local: "359", escudo_visitante: "363", liga: "EPL", liga_nombre: "Premier League", local: "Arsenal " + XSS, visitante: "Chelsea", hora: "10:30", estado: "programado", marcador: null, prediccion: true, solo_mercado: false,
       fuente: "modelo+mercado", confianza: 8, crs: { alerta: "ALTA", total: 61 }, rompe: { razones: ["Favorito frágil <b>x</b>"] },
       gana: { favorito: "Arsenal", lado: "local", empate: 0.24, p: 0.55, margen: 0.21, rival: "Chelsea" }, primer_gol: { equipo: "Arsenal", p: 0.41 }, otro_anota: { equipo: "Chelsea", p: 0.62 },
-      goles_esperados: { local: 1.8, visitante: 1.1 }, forma: { local: "WWDLW", visitante: "LDWWL" }, over25: 0.58, btts: 0.52, jugadas: [{ jugada: "Más de 1.5 goles", p: 0.8, cuota_min: 1.31 }],
+      goles_esperados: { local: 1.8, visitante: 1.1 }, forma: { local: "WWDLW", visitante: "LDWWL" }, over25: 0.58, btts: 0.52, jugadas: [{ jugada: "Más de 1.5 goles", p: 0.8, ...MINIMA(1.31, 1.31, -322) }],
       mercados: [
-        { clave: "ganador", titulo: "Ganador", pick: "Arsenal", p: 0.55, cuota_min: 1.95, aprox: false, nivel: "BAJA" },
-        { clave: "ambos", titulo: "Ambos anotan", pick: "Sí", p: 0.52, cuota_min: 2.06, aprox: false, nivel: "BAJA" },
-        { clave: "mas15", titulo: "Más de 1.5 goles", pick: "Sí", p: 0.82, cuota_min: 1.31, aprox: false, nivel: "ALTA" },
-        { clave: "mas25", titulo: "Más de 2.5 goles", pick: "Sí", p: 0.58, cuota_min: 1.85, aprox: false, nivel: "MEDIA" },
-        { clave: "menos35", titulo: "Menos de 3.5 goles", pick: "Sí", p: 0.71, cuota_min: 1.51, aprox: false, nivel: "MEDIA" },
-        { clave: "primer_gol", titulo: "Primer gol", pick: "Arsenal", p: 0.41, cuota_min: 2.61, aprox: true, nivel: "BAJA" }] },
+        { clave: "ganador", titulo: "Ganador", pick: "Arsenal", p: 0.55, ...MINIMA(1.95, 1.95, -105), aprox: false, nivel: "BAJA" },
+        { clave: "ambos", titulo: "Ambos anotan", pick: "Sí", p: 0.52, ...MINIMA(2.06, 2.06, 106), aprox: false, nivel: "BAJA" },
+        { clave: "mas15", titulo: "Más de 1.5 goles", pick: "Sí", p: 0.82, ...MINIMA(1.31, 1.31, -322), aprox: false, nivel: "ALTA" },
+        { clave: "mas25", titulo: "Más de 2.5 goles", pick: "Sí", p: 0.58, ...MINIMA(1.85, 1.85, -117), aprox: false, nivel: "MEDIA" },
+        { clave: "menos35", titulo: "Menos de 3.5 goles", pick: "Sí", p: 0.71, ...MINIMA(1.5032, 1.51, -198), aprox: false, nivel: "MEDIA" },
+        { clave: "primer_gol", titulo: "Primer gol", pick: "Arsenal", p: 0.41, ...MINIMA(2.61, 2.61, 161), aprox: true, nivel: "BAJA" }] },
     { partido_id: 2, escudo_local: "x') ;background:url(javascript:alert(1)", bandera_visitante: "es')x", liga: "LL", local: "Girona", visitante: "Getafe", hora: "13:00", estado: "programado", marcador: null, prediccion: false, motivo: "Sin histórico suficiente", jugadas: [], forma: { local: "", visitante: "" } },
   ],
-  mejores: [{ partido_id: 1, hora: "10:30", liga: "EPL", partido: "Arsenal vs Chelsea", jugada: "Más de 1.5 goles", detalle: "Goles totales", p: 0.8, cuota_justa: 1.25, cuota_min: 1.31, categoria: "segura", confianza: 8, cuota_casa: null, casa: null, ev: null, ev_sospechoso: false }],
-  valor: [], rompe: [{ hora: "10:30", liga: "EPL", partido: "Arsenal vs Chelsea", razones: ["Favorito frágil"], alternativa: { jugada: "Doble oportunidad 1X", p: 0.79, cuota_min: 1.32 } }],
+  mejores: [{ partido_id: 1, hora: "10:30", liga: "EPL", partido: "Arsenal vs Chelsea", jugada: "Más de 1.5 goles", detalle: "Goles totales", p: 0.8, cuota_justa: 1.25, ...MINIMA(1.31, 1.31, -322), categoria: "segura", confianza: 8, cuota_casa: null, casa: null, ev: null, ev_sospechoso: false }],
+  valor: [], rompe: [{ hora: "10:30", liga: "EPL", partido: "Arsenal vs Chelsea", razones: ["Favorito frágil"], alternativa: { jugada: "Doble oportunidad 1X", p: 0.79, ...MINIMA(1.32, 1.32, -312) } }],
   texto: "Resumen del día\n- Arsenal vs Chelsea", resumen: { partidos: 2, con_prediccion: 1, nombres_liga: {} },
   v3: { dia: "2026-11-10", estado: "APROBADO", techo_estado: "SIN_TOPE", calibrado_con: "oos_real", modo_experimental: false, sello: "BETA",
     advertencia: "⚠️ MODO BETA. La probabilidad central pasó la prueba de calibración y no se detectó sobredispersión por liga y día, pero la incertidumbre de cada partido (τ) NO está validada y la prueba solo descarta sesgos grandes. Kelly conservador; apuestas con sello BETA. Úsalo bajo tu propio riesgo.",
@@ -54,7 +55,7 @@ const ESTADO = { llaves: { API_FOOTBALL_KEY: true, ODDS_API_KEY: true, FOOTBALL_
   consumo_api: { odds_api: { periodo: "mes", limite: 500, usado: 120, restante_reportado: null } }, alias_pendientes: 3, conflictos_abiertos: 0, modelo: { version_id: 7, tipo: "semanal", creado: "09/11 10:00", calibrado: true },
   cobertura_ligas: [{ codigo: "EPL", finalizados: 2000, proximos: 0, pendientes: 1, problema: "Hay partidos sin guardar porque 1 nombres esperan revisión." }], ultima_ejecucion: { tipo: "recalcular", estado: "ok", etapas: [{ etapa: "recalculo_modulos", estado: "ok", error: null }] } };
 const PIERNA = (id, dia, hora, partido, jugada, p) => ({ partido_id: id, dia: "2026-11-14", dia_texto: dia, hora, inicio: "2026-11-14T" + hora, liga: "Premier League",
-  partido, tipo: String(jugada).startsWith("PA(1)") ? "primer_gol" : "ganador", jugada, detalle: "gana el partido (sin empate)", p, cuota_justa: 1 / p, cuota_min: 1.06 / p, confianza: 8,
+  partido, tipo: String(jugada).startsWith("PA(1)") ? "primer_gol" : "ganador", jugada, detalle: "gana el partido (sin empate)", p, cuota_justa: 1 / p, ...MINIMA(1.06, 1.06, -1666) / p, confianza: 8,
   c2: String(jugada).startsWith("PA(1)") ? { estado: "con_reservas", p: p - 0.05, casas: 6, nota: "la app ve 5 pts más que el mercado" } : { estado: "confirmada", p, casas: 7, nota: "confirmada" },
   alternativas: [{ jugada: "Doble oportunidad: <b>X</b> o empate", p: 0.9 }] });
 const PU = { dias: ["2026-11-14", "2026-11-15", "2026-11-16"], piernas_disponibles: 9, nota: "Cada pierna es «Gana» o «PA(1)».",
@@ -229,6 +230,7 @@ async function simular(page) {
     ok((await page.$$("#lista-diario img")).length === 0, "XSS: no se creó ningún <img> a partir de datos del servidor");
     ok((await page.$$("#lista-diario .tile")).length === 6, "Diario: seis mercados por partido (ganador, ambos, +1.5, +2.5, -3.5, primer gol)");
     ok(/CUOTA MÍN\. 1\.31/.test(diario) && /ALTA/.test(diario) && /MEDIA/.test(diario) && /BAJA/.test(diario), "Diario: cada mercado trae nivel y cuota mínima");
+    ok(/CUOTA MÍN\. 1\.51× · −198/.test(diario), "Diario: la cuota mínima se pinta como llega, redondeada hacia arriba (1.5032 → 1.51 y −198)");
     ok((await page.$$("#lista-diario .dia-h")).length === 2 && /Lyon/.test(diario), "Diario: varios días seguidos, agrupados por fecha (hoy y mañana)");
     await page.fill("#q", "girona");
     ok((await page.$$("#lista-diario .mc")).length === 1, "Diario: el buscador filtra por equipo");

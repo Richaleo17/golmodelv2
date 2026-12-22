@@ -11,6 +11,7 @@ import yaml
 
 RUTA_DEFECTO = Path(__file__).resolve().parents[2] / "config" / "config.yaml"
 RUTA_V3 = Path(__file__).resolve().parents[2] / "config" / "v3_umbrales.yaml"
+RUTA_CASAS = Path(__file__).resolve().parents[2] / "config" / "casas.yaml"
 SECCIONES_V3 = ("modo_experimental", "cerebro2", "umbrales_provisionales", "tickets", "dependencia", "calibracion_tickets",
                 "calibracion_mercado")      # (ligas_femeniles/backtest_oos/sonadoras: documentadas y probadas, pero opcionales para cargar)
 
@@ -61,6 +62,14 @@ def cargar_v3(ruta: Path | str = RUTA_V3) -> dict[str, Any]:
             raise ValueError("modo_operativo_beta.kelly_fraccion_parlay debe estar en (0, 0.25]")
         if not isinstance(b.get("sello"), str) or not b["sello"] or not isinstance(b.get("banner"), str) or not b["banner"]:
             raise ValueError("modo_operativo_beta.sello y .banner deben ser texto no vacío")
+    return cfg
+
+
+def cargar_casas(ruta: Path | str = RUTA_CASAS) -> dict[str, Any]:
+    """Carga config/casas.yaml. Va aparte de `cargar`: no entra a la huella del modelo. Cada perfil lo valida casas.py."""
+    cfg = yaml.safe_load(Path(ruta).read_text(encoding="utf-8"))
+    if not isinstance(cfg, dict) or not cfg.get("impuestos_por_defecto") or not isinstance(cfg.get("impuestos"), dict):
+        raise ValueError("casas.yaml incompleto: debe traer impuestos_por_defecto e impuestos")
     return cfg
 
 

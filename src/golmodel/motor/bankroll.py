@@ -10,6 +10,9 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from golmodel.casas import PerfilImpuestos
+from golmodel.motor.valor import cuota_neta
+
 
 def _validar(cuota: float, *probabilidades: float) -> None:
     """ValueError si la cuota no es finita y mayor que 1 o si una probabilidad no está en (0, 1). Un dato así no dice que falte valor
@@ -32,6 +35,19 @@ def kelly_push(p_gana: float, p_pierde: float, cuota: float) -> float:
         raise ValueError(f"p_gana + p_pierde = {p_gana + p_pierde} pasa de 1")
     b = cuota - 1.0
     return (b * p_gana - p_pierde) / (b * (p_gana + p_pierde))
+
+
+def kelly_neto(p_gana: float, cuota: float, perfil: PerfilImpuestos, *, p_pierde: float | None = None) -> float:
+    """f* con lo que de verdad se cobra. Recibe la cuota BRUTA de la casa. 0 si ni ganando se recupera lo apostado (cuota neta de 1 o
+    menos): el dato es válido, pero no hay apuesta. ValueError si la cuota o las probabilidades no son válidas."""
+    probabilidades = (p_gana,) if p_pierde is None else (p_gana, p_pierde)
+    _validar(cuota, *probabilidades)
+    if sum(probabilidades) > 1.0 + 1e-9:
+        raise ValueError(f"p_gana + p_pierde = {sum(probabilidades)} pasa de 1")
+    neta = cuota_neta(cuota, perfil)
+    if neta <= 1.0:
+        return 0.0
+    return kelly(p_gana, neta) if p_pierde is None else kelly_push(p_gana, p_pierde, neta)
 
 
 def log_crecimiento(p: float, cuota: float, f: float) -> float:

@@ -384,6 +384,13 @@ def test_el_js_no_usa_apis_peligrosas_y_cada_ruta_que_llama_existe_en_la_api():
         assert any(metodo in ms and (p == raiz or p.startswith(raiz + "/")) for ms, p in rutas), (metodo, prefijo)    # contrato PWA ↔ API
 
 
+def test_la_cuota_minima_se_pinta_como_llega_del_servidor():
+    """El servidor la redondea hacia arriba (`momios.momio_minimo`); la pantalla no la vuelve a redondear ni la convierte."""
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert not re.search(r"\.cuota_min\b", js) and js.count(".cuota_min_mostrar") >= 2 and ".momio_min" in js
+    assert js.count("${cuotaMin(") == 2 and "CUOTA MÍN. ${num(m.cuota_min_mostrar)}" in js
+
+
 def test_el_html_no_trae_scripts_en_linea_ni_manejadores_inline():
     html = (WEB / "index.html").read_text(encoding="utf-8")
     assert not re.search(r"<script(?![^>]*\bsrc=)", html) and not re.search(r"\son[a-z]+=", html)

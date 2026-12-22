@@ -704,3 +704,17 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 | BR1 | 6, sin cambio | [2027](https://en.wikipedia.org/wiki/2027_Campeonato_Brasileiro_S%C3%A9rie_A): la fuente dice 5 plazas en el texto y 6 en la tabla. Por confirmar |
 
 * **Datos ya guardados:** no se tocan. Las predicciones nuevas llevan `crs_version = crs_v3`.
+
+### 2026-12-21 (d) · Una sola cuota mínima en pantalla y cuentas netas listas
+
+* **Motivo:** la tarjeta del Diario, la jugada, la pierna de parlay y el detalle deben pedir la misma cuota a la misma selección, y el número
+  mostrado nunca debe pagar menos que el que hace falta.
+* **Umbral de tarjetas y piernas:** el de la selección que las respalda (`servicios/prediccion.py::p_decision`), no el 4 % base. Lo que sale
+  solo de un modelo (primer gol, córners, tarjetas y todo partido sin cuotas) lleva los dos recargos: 8 %. Ninguna mínima baja con este cambio.
+* **Devolución:** la mínima es `1 + (umbral + p_pierde) / p_gana`. Sin devolución posible es `(1 + umbral) / p`, como antes.
+* **Redondeo:** hacia arriba, en decimal y en americano (`momios.py::momio_minimo`): 1.5032 se muestra 1.51 y −198. Lo hace el servidor
+  (`cuota_min_mostrar` y `momio_min`); las pantallas solo lo pintan.
+* **Detalle (`/dia`):** la cuota justa de una selección sin precio propio sale de la misma probabilidad que el panel; `p_origen` dice cuál es.
+* **Impuestos (ADR 0016, sin firmar):** `config/casas.yaml` guarda el perfil `mx_cdmx` y `motor/valor.py` y `motor/bankroll.py` ya tienen las
+  cuentas netas, pero nadie las usa. EV, umbral, stake y cuota mínima siguen en bruto hasta que el dueño firme el ADR.
+* **Datos ya guardados:** no se tocan.

@@ -38,7 +38,7 @@ from golmodel.motor.bankroll import (
     log_crecimiento_push,
     stake_u,
 )
-from golmodel.motor.valor import clasificar, ev, ev_con_push, p_suficiente, umbral_efectivo
+from golmodel.motor.valor import Umbral, clasificar, ev, ev_con_push, p_suficiente, umbral_efectivo, umbral_sin_mercado
 from golmodel.servicios.modelo import alpha_para
 from golmodel import repositorio as repo
 
@@ -408,6 +408,39 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
     if not ejec:
         ctx.avisos.append("sin cuotas de ejecución")
     return ctx
+
+
+INSUMOS_MERCADO = ("1X2:1", "OU:2.5:over")     # de estos grupos salen las λ de mercado y, con ellas, toda p derivada
+
+
+@dataclass(frozen=True)
+class PDecision:
+    """Con qué probabilidad se decide una selección ya guardada y qué umbral le toca."""
+    p: float
+    p_pierde: float             # 1 − p, salvo en las líneas con devolución
+    origen: str                 # 'propia': tiene p_adj, la condición del motor para apostarla · 'derivada': de las λ de mercado · 'modelo'
+    alpha_calibrado: bool       # sin contar el recargo de la doble oportunidad, que suma dos selecciones
+    umbral: Umbral
+
+
+def p_decision(s: str, sels: dict[str, dict], m, m_mercado, cfg: dict) -> PDecision:
+    """Decisión de `s` con las filas de `predicciones_seleccion` de su predicción (`sels`), la matriz guardada `m` y la implícita del
+    mercado (None si no hay). La usan el panel y el detalle, para que den los mismos números. Sin p propia, sale de la matriz de
+    mercado; sin mercado, es la del modelo, con todos los recargos, y sirve solo para mostrarla."""
+    r = sels.get(s)
+    p_mod = r["p_modelo"] if r else probabilidad(m, s)
+    push = 0.0 if s not in PUSH else r["p_push"] if r else probabilidad_push(m, s)
+    if r and r["p_adj"] is not None:
+        cal = bool(r["alpha_calibrado"])
+        u = umbral_efectivo(cfg, alpha_calibrado=cal and not s.startswith("DC:"), referencia_sustituta=bool(r["p_mercado_consenso"]))
+        return PDecision(r["p_adj"], 1 - r["p_adj"] - push, "propia", cal, u)
+    if m_mercado is None:
+        return PDecision(p_mod, 1 - p_mod - push, "modelo", False, umbral_sin_mercado(cfg))
+    alpha = r["alpha"] if r else cfg["mercado"]["alpha_por_defecto"]
+    p = alpha * p_mod + (1 - alpha) * probabilidad(m_mercado, s)
+    push = alpha * push + (1 - alpha) * probabilidad_push(m_mercado, s)
+    consenso = any((sels.get(x) or {}).get("p_mercado_consenso") for x in INSUMOS_MERCADO)
+    return PDecision(p, 1 - p - push, "derivada", False, umbral_efectivo(cfg, alpha_calibrado=False, referencia_sustituta=consenso))
 
 
 def _ev_y_kelly(f: dict, s: str, cuota: float) -> tuple[float, float]:

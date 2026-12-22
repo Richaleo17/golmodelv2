@@ -19,7 +19,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from golmodel.motor.valor import cuota_minima
+from golmodel.momios import cuota_min_mostrada
+from golmodel.motor.valor import cuota_minima, umbral_sin_mercado
 
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
@@ -46,10 +47,11 @@ def _sel(clave: str, pick: str, lado: str | None) -> str | None:
 
 
 def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict) -> list[dict]:
-    """TODAS las jugadas razonables de cada partido (Gana, doble oportunidad, PA(1), goles, ambos, el otro anota, córners…)."""
+    """TODAS las jugadas razonables de cada partido (Gana, doble oportunidad, PA(1), goles, ambos, el otro anota, córners…). Cada una
+    lleva el umbral que le puso el panel; si no trae, el más alto."""
     cp = cfg.get("parlays_usuario") or {}
     conf_min = float(cp.get("confianza_min", 3.5))
-    u = float(cfg["valor"]["umbral_edge"])
+    u_max = umbral_sin_mercado(cfg).valor
     zona = ZoneInfo(cfg["zona_horaria"])
     rompe = {r["partido_id"] for r in pan.get("rompe") or []}
     out = []
@@ -65,22 +67,24 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict) -> lis
         ops = []
         for m in p.get("mercados") or []:                         # p de decisión: la recalibración por KPI no entra a los parlays
             texto = {"ganador": f"Gana {m['pick']}", "primer_gol": f"PA(1) {m['pick']}"}.get(m["clave"], f"{m['titulo']}: {m['pick']}")
-            ops.append((m["clave"], texto, DETALLE.get(m["clave"], m["titulo"]), float(m.get("p_original", m["p"])), _sel(m["clave"], m["pick"], lado)))
+            ops.append((m["clave"], texto, DETALLE.get(m["clave"], m["titulo"]), float(m.get("p_original", m["p"])),
+                        _sel(m["clave"], m["pick"], lado), m.get("umbral", u_max)))
         if not ops:
-            ops = [("ganador", f"Gana {g['favorito']}", DETALLE["ganador"], g["p"], _sel("ganador", "", lado)),
-                   ("primer_gol", f"PA(1) {pg['equipo']}", DETALLE["primer_gol"], pg["p"], _sel("primer_gol", "", lado))]
+            ops = [("ganador", f"Gana {g['favorito']}", DETALLE["ganador"], g["p"], _sel("ganador", "", lado), u_max),
+                   ("primer_gol", f"PA(1) {pg['equipo']}", DETALLE["primer_gol"], pg["p"], _sel("primer_gol", "", lado), u_max)]
         if g.get("empate") is not None:
             ops.append(("dc", f"Doble oportunidad: {g['favorito']} o empate", DETALLE["dc"], float(g["p"]) + float(g["empate"]),
-                        _sel("dc", "", lado)))
+                        _sel("dc", "", lado), g.get("umbral_doble", u_max)))
         ot = p.get("otro_anota") or {}
         if ot.get("p") is not None and ot.get("p") >= 0.5:
-            ops.append(("otro", f"{ot['equipo']} anota", "el que no es favorito anota al menos un gol", float(ot["p"]), _sel("otro", "", lado)))
-        for tipo, jugada, detalle, prob, sel in ops:
+            ops.append(("otro", f"{ot['equipo']} anota", "el que no es favorito anota al menos un gol", float(ot["p"]),
+                        _sel("otro", "", lado), ot.get("umbral", u_max)))
+        for tipo, jugada, detalle, prob, sel, u in ops:
             out.append({"partido_id": p["partido_id"], "dia": str(dia), "dia_texto": f"{DIAS_SEMANA[dia.weekday()]} {dia.day:02d}/{dia.month:02d}",
                         "hora": p["hora"], "inicio": inicio.isoformat(), "liga": p.get("liga_nombre") or p["liga"],
                         "partido": f"{p['local']} vs {p['visitante']}", "tipo": tipo, "jugada": jugada, "detalle": detalle,
-                        "p": prob, "cuota_justa": 1 / prob, "cuota_min": cuota_minima(prob, u), "confianza": p.get("confianza"), "fuente": p.get("fuente"),
-                        "sel": sel, **_escudos(p)})
+                        "p": prob, "cuota_justa": 1 / prob, **cuota_min_mostrada(cuota_minima(prob, u)),
+                        "confianza": p.get("confianza"), "fuente": p.get("fuente"), "sel": sel, **_escudos(p)})
     return out
 
 
@@ -270,7 +274,7 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
         try:
             extra = fn(conn, cfg, ahora, hasta, float(cp.get("p_min", 0.55)))
             conn.execute(f"RELEASE SAVEPOINT parlays_{clave}")
-            cands += extra
+            cands += [{**x, **cuota_min_mostrada(x["cuota_min"])} for x in extra]      # cada deporte trae la suya; aquí solo se redondea
             extras[clave] = len(extra)
         except Exception as e:                                   # noqa: BLE001
             conn.execute(f"ROLLBACK TO SAVEPOINT parlays_{clave}")

@@ -645,8 +645,8 @@ def tarjeta_diario(p: dict) -> str:
 def texto_cuota_min(x: dict) -> str:
     """Cuota mínima tal como la manda la API. La estimada no se presenta como una orden de compra: el servicio nunca le da valor."""
     if x["cuota_min_estimada"]:
-        return f'cuota mínima <b>{x["cuota_min"]:.2f}</b> (estimada)'
-    return f'mete si paga ≥ <b>{x["cuota_min"]:.2f}</b>'
+        return f'cuota mínima <b>{x["cuota_min_mostrar"]:.2f}</b> (estimada)'
+    return f'mete si paga ≥ <b>{x["cuota_min_mostrar"]:.2f}</b>'
 
 
 def fila_jugada(x: dict, con_partido: bool = True) -> str:
@@ -658,7 +658,7 @@ def fila_jugada(x: dict, con_partido: bool = True) -> str:
         elif x["cuota_min_estimada"]:
             ver = f'<div class="no">❌ {paga}: no cuenta como valor (sin precio de mercado propio, su cuota mínima es estimada)</div>'
         else:
-            ver = (f'<div class="no">❌ {paga}: NO vale (necesita ≥ {x["cuota_min"]:.2f} y la probabilidad mínima '
+            ver = (f'<div class="no">❌ {paga}: NO vale (necesita ≥ {x["cuota_min_mostrar"]:.2f} y la probabilidad mínima '
                    'para tener valor)</div>')
     sosp = ('<div class="no">⚠ EV muy alto: desconfía. Casi siempre es error del modelo o una cuota mal capturada; '
             'verifícala antes de apostar.</div>') if x.get("ev_sospechoso") else ""
