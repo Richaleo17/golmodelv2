@@ -13,6 +13,8 @@
 * Fuera: partidos que ya empezaron, los que «rompen parlays», confianza baja y lo vetado por Cerebro 2.
 * Probabilidad del parlay = producto de sus piernas con la probabilidad de la app (calibrada en producción). Son partidos DISTINTOS
   (casi independientes); no se combinan dos piernas del mismo partido.
+* Dinero (`numeros_de_dinero`, `pago_de_la_casa`): todo después de impuestos, con una sola retención sobre el pago del boleto. El momio justo
+  no es lo que paga la casa: la ganancia sale del momio que escribe la persona. Nada de esto se guarda.
 """
 from __future__ import annotations
 
@@ -20,8 +22,8 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from golmodel.casas import PerfilImpuestos, perfil_activo
-from golmodel.momios import cuota_min_mostrada
-from golmodel.motor.valor import cuota_bruta, cuota_minima, umbral_sin_mercado
+from golmodel.momios import cuota_min_mostrada, leer_momio
+from golmodel.motor.valor import cuota_bruta, cuota_justa, cuota_minima, cuota_neta, ev_neto, ganancia_neta, umbral_sin_mercado
 
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
@@ -221,6 +223,33 @@ def _parlay(piernas: list[dict]) -> dict:
             "dias": sorted({x["dia"] for x in piernas}), "piernas": orden, "c2_confirmadas": c2}
 
 
+def numeros_de_dinero(p: float, casa: str, perfil: PerfilImpuestos) -> dict:
+    """Lo que la pantalla enseña de un boleto antes de saber cuánto paga la casa. `cuota_equilibrio_neta`: la cuota que tiene que publicar
+    la casa para recuperar lo apostado después de impuestos; `cuota_min_mostrar` y `momio_min` son esa misma, redondeada hacia arriba."""
+    justo, equilibrio = cuota_justa(p), cuota_minima(p, 0.0, perfil=perfil)
+    return {"momio_justo": justo, "pago_por_unidad_justo": cuota_neta(justo, perfil) if justo and justo > 1 else None,
+            "cuota_equilibrio_neta": equilibrio, **cuota_min_mostrada(equilibrio), "casa": casa}
+
+
+def pago_de_la_casa(momio: str, p: float) -> dict:
+    """Lo que deja un boleto de probabilidad `p` con el momio que da la casa, por unidad apostada y después de impuestos."""
+    cuota = leer_momio(momio)
+    if cuota is None:
+        raise ValueError("Escribe el momio del boleto como lo muestra tu casa: 4.00 o +300.")
+    perfil = perfil_activo()
+    ev = ev_neto(p, cuota, perfil)
+    return {"momio": cuota, "pago_por_unidad": cuota_neta(cuota, perfil), "ganancia_por_unidad": ganancia_neta(cuota, perfil),
+            "ev_neto": ev, "llega_al_equilibrio": ev >= -1e-9}
+
+
+def _aviso_de_pago(boletos: list[dict]) -> str | None:
+    """Para la cabecera: ningún boleto recupera lo apostado aunque la casa pague el momio justo."""
+    if not boletos or any(x["momio_justo"] >= x["cuota_equilibrio_neta"] for x in boletos):
+        return None
+    return ("Ningún boleto recupera lo apostado si tu casa paga el momio justo: después de impuestos se cobra menos. "
+            "Solo conviene el que te pague su mínimo o más.")
+
+
 def armar_opciones(piernas: list[dict], tamanos: list[int]) -> tuple[list[dict], bool]:
     """Parlays sin partidos repetidos entre sí (los mejores primero). Si no alcanzan los partidos, se permite repetir
     (y se avisa) para no dejar la sección vacía."""
@@ -288,7 +317,7 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
     piernas, avisos = quitar_duplicados(elegir_por_partido(cands, cfg))
     avisos += avisos_extra + [f"Cerebro 2 dejó fuera {v}" for v in vetados]
     cands = [c for c in cands if not _vetada(c)]
-    bandas = cp.get("boletos") or [{"titulo": "🏆 Boleto seguro", "p_min": 0.75, "p_max": 0.92},
+    bandas = cp.get("boletos") or [{"titulo": "🏆 Boleto más probable", "p_min": 0.75, "p_max": 0.92},
                                    {"titulo": "🏆 Boleto balanceado", "p_min": 0.66, "p_max": 0.85},
                                    {"titulo": "🏆 Boleto que paga más", "p_min": 0.58, "p_max": 0.75}]
     dueno: dict = {}                                             # mismo equipo a la misma hora en dos «partidos» = dato malo
@@ -309,14 +338,18 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
     for clave, lista in (("que_meter", qm), ("sonadoras", so)):
         for i, x in enumerate(lista):
             x["titulo"] = nombres[clave][i] if i < 3 else f"Opción {i + 1}"
+    todos = [*qm, *so, *boletos]
+    for x in todos:
+        x.update(numeros_de_dinero(x["p"], cfg["mercado"]["casa_manual_nombre"], perfil))
     return {"dias": [str(d) for d in dias], "piernas_disponibles": len(piernas), "piernas_nfl": extras.get("nfl", 0), "piernas_tenis": extras.get("tenis", 0), "piernas_nba": extras.get("nba", 0), "que_meter": qm, "sonadoras": so, "boletos": boletos,
-            "repiten_partidos": {"que_meter": rep_qm, "sonadoras": rep_so}, "avisos": avisos, "cerebro2": auditoria,
+            "repiten_partidos": {"que_meter": rep_qm, "sonadoras": rep_so}, "avisos": avisos, "aviso_pago": _aviso_de_pago(todos),
+            "cerebro2": auditoria,
             "nota": "Fútbol: de cada partido, la jugada más segura del menú (gana, doble oportunidad, PA(1) = anota el primer gol, goles, "
                     "ambos anotan, el otro anota) que pague al menos 1.08, auditada por Cerebro 2 con el consenso de varias casas. NFL, NBA y "
                     "tenis: moneyline o líneas alternativas (una sola fuente de líneas, sin auditoría multicasa). Probabilidad del parlay = "
                     "producto de sus piernas (partidos distintos). «Mete si paga» es la cuota que debe publicar tu casa si apuestas esa jugada "
-                    "sola, con los impuestos ya descontados; en un parlay se cobran una sola vez, sobre lo que paga el boleto completo. "
-                    "Ninguna combinada es segura."}
+                    "sola, con los impuestos ya descontados; en un parlay se cobran una sola vez, sobre lo que paga el boleto completo: "
+                    "el mínimo que cuenta ahí es el del boleto. Ninguna combinada es segura."}
 
 
 CAMPOS_PIERNA = ("partido_id", "liga", "partido", "inicio", "tipo", "jugada", "p")

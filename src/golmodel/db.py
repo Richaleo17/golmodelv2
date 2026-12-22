@@ -9,6 +9,10 @@ import psycopg
 from psycopg.rows import dict_row
 
 CLAVE_BLOQUEO = 727_100   # advisory lock del fútbol. Cada trabajo tiene el suyo: docs/arquitectura/04_procesos.md
+TIPOS_FUTBOL = ("actualizar_todo", "solo_cuotas", "solo_alineaciones", "recalcular", "previa_partido", "snapshot_cierre", "backtest")
+# Tipo de `ejecuciones` -> su candado
+CANDADOS = {**dict.fromkeys(TIPOS_FUTBOL, CLAVE_BLOQUEO),
+            "nfl": 727_110, "nba": 727_111, "tenis": 727_112, "tenis_calendario": 727_112, "parlays_registro": 727_113}
 
 
 class Ocupado(Exception):
@@ -44,3 +48,10 @@ def bloqueo(dsn: str | None = None, clave: int = CLAVE_BLOQUEO) -> Iterator[psyc
             conn.execute("SELECT pg_advisory_unlock(%s)", (clave,))
     finally:
         conn.close()
+
+
+def candados_tomados(conn: psycopg.Connection) -> set[int]:
+    """Los candados que alguien tiene en este momento. Los mira sin tomarlos: tomar uno le diría «ocupado» a quien vaya a empezar."""
+    return {r["objid"] for r in conn.execute("""
+        SELECT objid::bigint AS objid FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0 AND objsubid = 1
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())""")}

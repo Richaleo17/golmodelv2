@@ -398,8 +398,6 @@ tenis:
 
 valor:
   umbral_edge: 0.04
-  umbral_edge_sgp: 0.08
-  umbral_edge_sgp_sin_mercado: 0.12
 
 parlays:
   bloques_min: 3
@@ -561,6 +559,7 @@ calibracion_kpi:
 calendario_espn:
   activo: true
   dias_atras: 5                # días de ESPN que se revisan hacia atrás (resultados) …
+  dias_atras_solo_mercado: 14  # … y en «solo mercado», si hay partidos jugados sin marcador más viejos (0 a 30) …
   dias_adelante: 7             # … y hacia adelante (fechas y horas)
   ventana_dias: 10             # distancia máxima entre nuestro partido y el evento de ESPN para considerarlos el mismo cruce
   refresco_h: 3

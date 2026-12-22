@@ -202,7 +202,7 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   Desde el 2026-12-22 (migración 025) cada código caduca a los `usuarios.codigo_dias` (90) y el administrador puede cambiarlo: el anterior deja
   de servir y se cierran sus sesiones (`usuarios_app.tokens_desde` contra la hora del token). Los que ya existían vencen a los 90 días de la
   migración. Las contraseñas compartidas no caducan. Lo que cambia el administrador queda en `acciones_admin`, en la misma transacción y con el
-  valor anterior; las corridas de NFL, tenis y NBA, cuando tengan su fila en `ejecuciones` (R22).
+  valor anterior; las corridas de NFL, tenis y NBA quedan en `ejecuciones` (R22).
 * **Alineaciones**: la etapa existía pero nunca guardó nada (0 filas): el plan gratis de API-Football no cubre la temporada actual,
   así que ningún partido vigente tiene `api_football_id` (lesiones tampoco: 0). `jobs/automatico` programa ahora `solo_alineaciones`
   cada 15 min en la ventana de 90 min previa a cada partido con id y sin alineación; no cuesta nada mientras no haya ids. Siguen sin
@@ -737,8 +737,8 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   se siguen revaluando en bruto, contra el umbral con el que nacieron, hasta su partido. Pasarlos a neto los cerraría casi todos sin que
   hubiera cambiado ni el precio ni la probabilidad. Su stake no cambia.
 * **Medir por separado:** la huella que guarda cada pick (`config_hash`) incluye la base y la tasa del perfil; la del modelo no.
-* **Siguen antes de impuestos, y la pantalla y la API lo dicen:** el EV y el stake del Ticket V3. Sus umbrales están prerregistrados y no se
-  pueden mover sin su propio cambio. También siguen en bruto las soñadoras, los boletos leídos, la ganancia de los parlays, la liquidación y el
+* **Siguen antes de impuestos:** el EV y el stake del Ticket V3. Lo dicen la pantalla y el resumen del día; las respuestas de `/parlays`,
+  `/tickets` y `/panel` traen esos números sin avisarlo. Sus umbrales están prerregistrados y no se pueden mover sin su propio cambio. También siguen en bruto las soñadoras, los boletos leídos, la ganancia de los parlays, la liquidación y el
   backtest.
 * **`config/casas.yaml` estricto:** una clave repetida o un perfil con nombre que no es texto detienen la carga y dicen cuál es.
 * **EV sospechoso:** mide cuánto se aleja la cuota de la probabilidad, para dudar del dato. Se compara sin impuestos, como antes.
@@ -766,3 +766,51 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Casas:** la de ejecución y las listas de casas se pasan a minúsculas al cargar.
 * **Ningún valor cambió:** lo cargado y su huella son los mismos que antes.
 * **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 (c) · Los parlays muestran lo que de verdad se cobra
+
+* **Motivo:** la pantalla llamaba «Ganancia» al monto por el momio justo (1 / p). Eso es más de lo que paga la casa, e incluía la entrada.
+* **Qué se ve ahora en cada boleto:** el momio justo, rotulado «no es lo que paga tu casa»; el mínimo que debe pagar el boleto completo; y un
+  campo para escribir el momio que da la casa, en decimal o americano. Con ese momio sale la ganancia neta: lo que se cobra menos la entrada.
+  100 a 4.00 son 272, no 300. Sin ese momio no hay ganancia. Cambia lo que dice la primera entrada del 2026-12-22: la de los parlays ya no va en bruto.
+* **El mínimo del boleto** es el equilibrio: con esa cuota se recupera lo apostado después de impuestos (EV neto 0). No lleva margen de ventaja.
+  Cada pierna conserva su «mete si paga ≥», que vale para apostarla sola.
+* **Una sola retención**, sobre el pago del boleto (`motor/valor.py`). Sin impuestos, lo justo, lo cobrado y el mínimo son el mismo número.
+* **La pantalla no calcula:** los números por unidad llegan de `/parlays_usuario/{fecha}` y de `/pago_boleto`; solo multiplica por el monto.
+* **Un «300» sin signo no se acepta:** puede ser +300 (paga 4.00) o 300.00. Se pide escribirlo completo.
+* **Títulos:** «Boleto seguro» pasa a «Boleto más probable». Están en `servicios/parlays_usuario.py`; `config.yaml` no los trae.
+* **Aviso arriba:** sale cuando ningún boleto recupera lo apostado ni a su momio justo. Con 7 % sobre el pago, siempre.
+* **Datos ya guardados:** no se tocan. `parlays_registro` no guarda momio, monto ni ganancia, y ninguna pantalla lo lee: siempre se ve lo recién
+  armado. Las filas viejas conservan el título con el que se guardaron.
+
+### 2026-12-22 (d) · Los partidos de «solo mercado» no se quedan sin resultado
+
+* **Problema:** cuando una competición cierra una fase, The Odds API deja de listarla y ya no se pedían sus marcadores: su última jornada se quedaba
+  «programado» y no entraba al Dashboard.
+* **The Odds API (`/scores`):** se consulta toda competición con partidos jugados sin marcador de los últimos 3 días, esté listada o no. Lo más
+  viejo no se consulta ahí: `/scores` no lo trae.
+* **ESPN (gratis):** en «solo mercado» mira hasta `calendario_espn.dias_atras_solo_mercado` (14) días atrás, y solo hasta el pendiente más viejo.
+* **Créditos:** 2 más por actualización de cuotas y por competición no listada, a lo más 3 días y solo mientras tenga pendientes. El tope sigue en
+  `max_creditos_resultados` por actualización, y ahora cuenta también las consultas que fallan.
+* **Lo que no tiene fuente se ve:** la etapa de cuotas trae `mercado.resultados` (guardados, pendientes, sin consultar, errores) y un aviso; `/estado`
+  avisa de los partidos con más de un día de jugados y sin resultado, de todas las ligas activas.
+* **Datos ya guardados:** `scripts/cerrar_pendientes_solo_mercado.py`, una vez (docs/operacion.md, sección 16).
+
+### 2026-12-22 (e) · «Analizar mi boleto» usa la p de decisión, después de impuestos
+
+* **Motivo:** el análisis daba EV y stake con las probabilidades del modelo solo, y la misma pantalla mostraba otra para cada selección.
+  Ahora las dos son la del Diario (`prediccion.p_decision`).
+* **Cómo:** cada partido entra al motor de dependencia con las λ del mercado. Si las cuotas no ajustan a una matriz, la conjunta se lleva al
+  nivel de `p_adj`. Dos selecciones del mismo partido suman celdas de la matriz del mercado. Si las casas no dan para saber la probabilidad,
+  el partido no entra y se avisa: la del modelo no la sustituye.
+* **Selecciones nacionales:** con modelo propio, la p es la mezcla que ya usa el Diario, y la nota del partido lleva su mismo rótulo. Dos
+  selecciones, o una línea 0.5 / 4.5, mezclan con ese mismo α las celdas de las dos matrices. Con α = 0 la nota dice que es la de las casas.
+* **Dinero:** EV, cuota mínima y stake descuentan los impuestos una vez, sobre el pago del boleto. La cuota justa de cada selección no.
+* **Stake de referencia:** solo con el boleto completo, matriz de mercado en todos sus partidos y EV pesimista mayor que
+  `umbral_ev_cons_ticket`. Si no, es 0 y se dice por qué (`stake_motivo`). Con α = 0 casi siempre dirá «sin ventaja medible».
+* **Pantalla:** «Efecto dependencia» se muestra solo si algún σ compartido es mayor que 0. La conservadora se rotula «escenario pesimista, no
+  validado».
+* **Claves retiradas:** `valor.umbral_edge_sgp` y `valor.umbral_edge_sgp_sin_mercado`. No las leía ninguna ruta de la app. Un `config.yaml`
+  que aún las traiga no carga y el mensaje dice cuáles son. Eran también el techo de `valor.umbral_edge`; ahora lo pone el esquema: 0.12.
+* **Huella:** al quitar esas claves cambia el `config_hash` de los picks y versiones nuevos, aunque ninguna regla de los picks cambió.
+* **Datos ya guardados:** no se tocan; el análisis no se guarda.

@@ -34,7 +34,9 @@ FRASES: list[tuple[re.Pattern, str | None]] = [(re.compile(patron, banderas), ve
      r"|no cabe en el límite diario \([\d.e-]+ > [\d.e-]+\))", None, 0),
     (r"Partido \d+ · [\w:.+-]+: cuota o probabilidad no válida; no se evaluó\.", None, 0),
     (r"Modelo con \d+ días sin reajuste", None, 0),
+    (r"\d+ partidos? de «solo mercado» ya jugados? siguen? sin resultado\.", None, 0),
     # alertas de /estado (servicios/vistas.py)
+    (r"\d+ partidos? jugados? sin resultado\.", None, 0),
     (r"Cuotas vencidas: los picks se marcan 'Cuota no vigente' y no se generan parlays\.", None, 0),
     (r"Modelo con más de \d+ días sin reajuste\.", None, 0),
     (r"α sin muestra: se usa el mercado \([\w.:]+: \d+ de \d+ partidos(; [\w.:]+: \d+ de \d+ partidos)*\)\.", None, 0),

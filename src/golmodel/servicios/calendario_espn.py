@@ -7,6 +7,9 @@ football-data no trae la Liguilla. Resultado: Toluca 2-0 Atlas (25-nov) seguía 
 
 Qué hace, por liga, con los días de ESPN (su scoreboard agrupa por día de Nueva York):
 
+Mira `dias_atras` días atrás. Si una competición «solo mercado» tiene partidos jugados sin marcador más viejos, llega hasta
+`dias_atras_solo_mercado`: cuando cierra una fase, The Odds API deja de publicarla y su última jornada se quedaba sin resultado.
+
 1. Empareja cada evento de ESPN con NUESTRO partido del mismo local y visitante a ≤ `ventana_dias` días: primero el que ya tiene ese
    espn_id; si no, el más cercano en hora. Es uno a uno: dos eventos reales del mismo cruce (series de MLS) se quedan con dos partidos.
 2. Al emparejado le pone el espn_id, la hora y el estado de ESPN, y si ESPN lo da por terminado, el marcador (fuente 'espn'). Nunca pisa un
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import Collection
 from datetime import date, datetime, timedelta
 
 from golmodel import repositorio as repo
@@ -37,7 +41,9 @@ def _dias(ahora: datetime, atras: int, adelante: int) -> list[date]:
     return [hoy + timedelta(days=k) for k in range(-atras, adelante + 1)]
 
 
-def conciliar(conn, fuente, cfg: dict, ahora: datetime, *, forzar: bool = False) -> dict:
+def conciliar(conn, fuente: E.FuenteESPN, cfg: dict, ahora: datetime, *, forzar: bool = False, solo_estos: Collection[int] | None = None) -> dict:
+    """solo_estos: ids de los únicos partidos que se pueden cambiar (lo usa el barrido de `scripts/cerrar_pendientes_solo_mercado.py`). Los demás
+    cuentan para saber de quién es cada evento, pero no se tocan, y una competición sin ninguno de ellos no se consulta."""
     c = cfg.get("calendario_espn") or {}
     if not c.get("activo", True):
         return {"omitida": "apagada en config"}
@@ -45,14 +51,16 @@ def conciliar(conn, fuente, cfg: dict, ahora: datetime, *, forzar: bool = False)
         return {"omitida": "reciente"}
     _ULTIMA["ultima"] = ahora
     ventana = timedelta(days=float(c.get("ventana_dias", 10)))
-    dias = _dias(ahora, int(c.get("dias_atras", 5)), int(c.get("dias_adelante", 7)))
-    t0 = datetime.combine(dias[0], datetime.min.time(), ET)
+    atras, adelante = int(c.get("dias_atras", 5)), int(c.get("dias_adelante", 7))
+    dias, dias_mercado = _dias(ahora, atras, adelante), _dias(ahora, max(atras, int(c.get("dias_atras_solo_mercado", 14))), adelante)
+    t0, t0_mercado = (datetime.combine(d[0], datetime.min.time(), ET) for d in (dias, dias_mercado))
     t1 = datetime.combine(dias[-1] + timedelta(days=1), datetime.min.time(), ET)
     filas = [dict(f) for f in conn.execute("""
         SELECT p.id, p.liga_id, p.inicio, p.estado, p.local_id, p.visitante_id, p.espn_id, p.goles_local, p.goles_visitante,
                p.resultado_confirmado, p.fase, l.codigo, l.odds_api_sport_key, l.solo_mercado
         FROM partidos p JOIN ligas l ON l.id = p.liga_id
-        WHERE l.activa AND p.inicio >= %s AND p.inicio < %s""", (t0 - ventana, t1 + ventana)).fetchall()]
+        WHERE l.activa AND p.inicio >= %s AND p.inicio < %s""",
+        (t0_mercado - ventana, t1 + ventana)).fetchall()]
     por_liga: dict[int, list[dict]] = defaultdict(list)
     for f in filas:
         por_liga[f["liga_id"]].append(f)
@@ -62,13 +70,17 @@ def conciliar(conn, fuente, cfg: dict, ahora: datetime, *, forzar: bool = False)
     resolvers: dict = {}
     for liga_id, ps in por_liga.items():
         slug = E.liga_espn(ps[0]["codigo"], ps[0]["odds_api_sport_key"])
-        pendientes = [p for p in ps if p["estado"] != "finalizado" and t0 <= p["inicio"] < t1]
-        if not slug or not pendientes:
+        mios = ps if solo_estos is None else [p for p in ps if p["id"] in solo_estos]
+        pendientes = [p for p in mios if p["estado"] != "finalizado" and t0 <= p["inicio"] < t1]
+        # De «solo mercado» se mira más atrás, y solo hasta el jugado más viejo que sigue sin marcador.
+        viejos = [p["inicio"] for p in mios if p["solo_mercado"] and p["estado"] in ("programado", "en_juego") and t0_mercado <= p["inicio"] < t0]
+        dias_liga = [d for d in dias_mercado if d >= min(viejos).astimezone(ET).date()] if viejos else dias
+        if not slug or not (pendientes or viejos):
             continue                                                     # ESPN no cubre esta liga, o no hay nada que arreglar
         res["ligas"] += 1
         eventos: dict[str, E.EventoESPN] = {}
         cubiertos: set[date] = set()
-        for d in dias:
+        for d in dias_liga:
             try:
                 for ev in fuente.eventos(slug, datetime.combine(d, datetime.min.time(), ET)):
                     eventos[ev.id] = ev
@@ -88,12 +100,13 @@ def conciliar(conn, fuente, cfg: dict, ahora: datetime, *, forzar: bool = False)
                 res["sin_resolver"] += 1
                 continue
             cruces.append((ev, lid, vid))
-        _aplicar(conn, ps, cruces, cubiertos, ventana, res)
+        _aplicar(conn, ps, cruces, cubiertos, ventana, res, solo_estos)
     res["cambios"] = res["cambios"][:40]
     return res
 
 
-def _aplicar(conn, ps: list[dict], cruces: list, cubiertos: set[date], ventana: timedelta, res: dict) -> None:
+def _aplicar(conn, ps: list[dict], cruces: list, cubiertos: set[date], ventana: timedelta, res: dict,
+             solo_estos: Collection[int] | None = None) -> None:
     pares = []
     for ev, lid, vid in cruces:
         for p in ps:
@@ -102,14 +115,21 @@ def _aplicar(conn, ps: list[dict], cruces: list, cubiertos: set[date], ventana: 
             if p["espn_id"] and p["espn_id"] != ev.id:
                 continue                                                 # ya es de otro evento de ESPN
             pares.append(((0 if p["espn_id"] == ev.id else 1, abs((p["inicio"] - ev.inicio).total_seconds())), ev, p))
-    usados_ev, usados_p = set(), set()
+    usados_ev, usados_p, con_dueno = set(), set(), set()                 # con_dueno: el evento ya quedó en un partido nuestro
     for _, ev, p in sorted(pares, key=lambda x: x[0]):
         if ev.id in usados_ev or p["id"] in usados_p:
             continue
         usados_ev.add(ev.id)
         usados_p.add(p["id"])
+        if solo_estos is not None and p["id"] not in solo_estos:
+            if p["estado"] == "finalizado":
+                con_dueno.add(ev.id)
+            continue
+        con_dueno.add(ev.id)
         _actualizar(conn, p, ev, res)
     for p in ps:                                                         # duplicados: del mismo cruce, sin evento propio
+        if solo_estos is not None and p["id"] not in solo_estos:
+            continue
         if p["id"] in usados_p or p["estado"] in ("finalizado", "cancelado", "abandonado") or p["goles_local"] is not None or p["espn_id"]:
             continue
         if p["inicio"].astimezone(ET).date() not in cubiertos:
@@ -117,9 +137,10 @@ def _aplicar(conn, ps: list[dict], cruces: list, cubiertos: set[date], ventana: 
         mismos = [ev for ev, lid, vid in cruces if (lid, vid) == (p["local_id"], p["visitante_id"])]
         if not mismos or any(abs(ev.inicio - p["inicio"]) <= MISMO_PARTIDO for ev in mismos):
             continue
-        if not any(abs(ev.inicio - p["inicio"]) <= ventana and ev.id in usados_ev for ev in mismos):
+        if not any(abs(ev.inicio - p["inicio"]) <= ventana and ev.id in con_dueno for ev in mismos):
             continue
-        conn.execute("UPDATE partidos SET estado = 'cancelado', actualizado_en = now() WHERE id = %s", (p["id"],))
+        if not repo.cancelar_duplicado(conn, p["id"]):
+            continue
         res["duplicados"] += 1
         res["cambios"].append(f"#{p['id']} {p['codigo']}: duplicado (ESPN no lo tiene ese día) → cancelado")
 
@@ -127,30 +148,26 @@ def _aplicar(conn, ps: list[dict], cruces: list, cubiertos: set[date], ventana: 
 def _actualizar(conn, p: dict, ev: E.EventoESPN, res: dict) -> None:
     res["emparejados"] += 1
     if p["espn_id"] != ev.id:
-        conn.execute("UPDATE partidos SET espn_id = %s WHERE id = %s", (ev.id, p["id"]))
+        repo.fijar_id_externo(conn, p["id"], "espn", ev.id)
     if ev.fase and ev.fase != p["fase"] and p["goles_local"] is None:
         repo.fijar_fase(conn, p["id"], ev.fase)
-    fin = ev.estado == "finalizado" and ev.goles_local is not None and ev.goles_visitante is not None
-    if p["estado"] == "finalizado" or p["goles_local"] is not None:
-        if fin and (p["goles_local"], p["goles_visitante"]) != (ev.goles_local, ev.goles_visitante):
-            repo._conflicto(conn, p["id"], "resultado", f"{p['goles_local']}-{p['goles_visitante']}", f"{ev.goles_local}-{ev.goles_visitante}", "espn")
+    if ev.estado == "finalizado" and ev.goles_local is not None and ev.goles_visitante is not None:
+        accion = repo.aplicar_resultado(conn, p, (ev.goles_local, ev.goles_visitante), "espn", "espn", inicio=ev.inicio)
+        if accion == "conflicto":
             res["conflictos"] += 1
-        elif fin and not p["resultado_confirmado"]:
-            conn.execute("UPDATE partidos SET resultado_confirmado = true WHERE id = %s", (p["id"],))
+        elif accion == "resultado":
+            res["resultados"] += 1
+            res["cambios"].append(f"#{p['id']} {p['codigo']}: resultado {ev.goles_local}-{ev.goles_visitante} (ESPN)")
         return
-    if fin:
-        conn.execute("""UPDATE partidos SET estado = 'finalizado', inicio = %s, goles_local = %s, goles_visitante = %s,
-                               resultado_fuente = 'espn', resultado_confirmado = true, actualizado_en = now() WHERE id = %s""",
-                     (ev.inicio, ev.goles_local, ev.goles_visitante, p["id"]))
-        res["resultados"] += 1
-        res["cambios"].append(f"#{p['id']} {p['codigo']}: resultado {ev.goles_local}-{ev.goles_visitante} (ESPN)")
+    if p["estado"] == "finalizado" or p["goles_local"] is not None:
         return
     if ev.estado in ("pospuesto", "cancelado", "abandonado") and abs(ev.inicio - p["inicio"]) > MISMO_PARTIDO:
         return                         # ESPN conserva la fecha vieja de un partido aplazado: si ya tenemos la nueva, no se regresa
     if ev.estado == "en_juego" or ev.estado == p["estado"] and abs((ev.inicio - p["inicio"]).total_seconds()) <= 60:
         if ev.estado != p["estado"]:
-            conn.execute("UPDATE partidos SET estado = %s WHERE id = %s", (ev.estado, p["id"]))
+            repo.marcar_estado(conn, p["id"], ev.estado)
         return
-    conn.execute("UPDATE partidos SET estado = %s, inicio = %s, actualizado_en = now() WHERE id = %s", (ev.estado, ev.inicio, p["id"]))
+    if not repo.marcar_estado(conn, p["id"], ev.estado, ev.inicio):
+        return
     res["reprogramados"] += 1
     res["cambios"].append(f"#{p['id']} {p['codigo']}: {p['inicio']:%d-%m %H:%M} → {ev.inicio:%d-%m %H:%M} UTC ({ev.estado})")

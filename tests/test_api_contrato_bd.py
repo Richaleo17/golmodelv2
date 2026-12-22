@@ -20,6 +20,7 @@ CALCULOS = {                                                    # no cambian nad
     "/sgp/probabilidad": lambda pid: {"partido_id": pid, "selecciones": ["1X2:1"]},
     "/boleto/analizar": lambda pid: {"legs": [{"partido_id": pid, "seleccion": "1X2:1", "cuota": 2.1}]},
 }
+PREGUNTAS = {"/pago_boleto": {"momio": "4.00", "p": 0.25}}          # consultas con parámetros obligatorios
 
 
 @pytest.fixture
@@ -42,7 +43,7 @@ def respuestas(api_bd, casos, adm, mundo_admin, monkeypatch):  # noqa: F811
             r = cli.post(ruta, json={"clave": ADMIN})
         elif metodo == "GET":
             rol = acceso.LECTOR if linea.quien == "lector" else acceso.ADMIN
-            r = cli.get(re.sub(r"{(\w+)}", lambda m: str(valores[m[1]]), ruta), headers=_h(acceso.crear_token(rol, secreto)))
+            r = cli.get(re.sub(r"{(\w+)}", lambda m: str(valores[m[1]]), ruta), params=PREGUNTAS.get(ruta), headers=_h(acceso.crear_token(rol, secreto)))
         elif ruta in CALCULOS:
             r = adm.post(ruta, json=CALCULOS[ruta](mundo_admin["partido"]))
         else:

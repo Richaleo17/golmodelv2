@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
+from golmodel.casas import PerfilImpuestos
 from golmodel.config import cargar
 from golmodel.servicios import parlays_usuario as pu
 from tests.impuestos import MX, SIN, despliegue_sin_impuestos
@@ -208,3 +209,52 @@ def test_las_piernas_de_otros_deportes_llevan_la_minima_para_mostrar(monkeypatch
     esperada = (1.04 / 0.70, 1.49, -205) if sin_impuestos else (pytest.approx(1.04 / 0.70 / 0.93), 1.60, -167)
     assert len(legs) == 3 and all((x["cuota_min"], x["cuota_min_mostrar"], x["momio_min"]) == esperada for x in legs)
     assert "con los impuestos ya descontados" in r["nota"] and "una sola vez" in r["nota"]
+
+
+# ------------------------------------------------------------------ pago de verdad del boleto completo
+
+@pytest.mark.parametrize("sin_impuestos, ganancia", [(False, 272.0), (True, 300.0)], ids=["neto", "sin impuestos"])
+def test_ganancia_con_momio_de_la_casa_es_neta(monkeypatch, tmp_path, sin_impuestos, ganancia):
+    """100 a 4.00: la casa paga 400, retiene 28 y entrega 372; menos los 100 apostados, 272."""
+    if sin_impuestos:
+        despliegue_sin_impuestos(monkeypatch, tmp_path)
+    r = pu.pago_de_la_casa("4.00", 0.25)
+    assert 100 * r["ganancia_por_unidad"] == pytest.approx(ganancia) and 100 * r["pago_por_unidad"] == pytest.approx(ganancia + 100)
+    assert r["ev_neto"] == pytest.approx(0.25 * r["pago_por_unidad"] - 1) and r["llega_al_equilibrio"] is sin_impuestos
+
+
+def test_el_impuesto_del_boleto_va_una_vez():
+    """Tres piernas de 0.80: justo 1 / 0.512 = 1.9531. Una sola retención deja 1.8164; la casa tiene que pagar 2.1001."""
+    d = pu.numeros_de_dinero(0.8 ** 3, "Caliente", MX)
+    assert d["momio_justo"] == pytest.approx(1.953125) and d["pago_por_unidad_justo"] == pytest.approx(1.81640625)
+    assert d["cuota_equilibrio_neta"] == pytest.approx(2.1001344) and (d["cuota_min_mostrar"], d["momio_min"]) == (2.11, 111)
+    base_ganancia = PerfilImpuestos("g", (("isr", 0.07),), "ganancia", "verificada")
+    d = pu.numeros_de_dinero(0.8 ** 3, "Caliente", base_ganancia)                                # 1 + 0.953125 · 0.93 y 1 + 0.953125 / 0.93
+    assert d["pago_por_unidad_justo"] == pytest.approx(1.88640625) and d["cuota_equilibrio_neta"] == pytest.approx(2.0248656)
+
+
+def test_una_pierna_segura_no_tumba_la_seccion():
+    d = pu.numeros_de_dinero(1.0, "Caliente", MX)
+    assert d["momio_justo"] == 1.0 and d["pago_por_unidad_justo"] is None
+
+
+def test_ningun_titulo_dice_seguro(monkeypatch):
+    """Con la configuración real. El boleto de más arriba sale menos de la mitad de las veces."""
+    from golmodel.servicios import sugerencias
+    monkeypatch.setattr(sugerencias, "panel", lambda conn, cfg, d, ahora: {"partidos": [_p(k + 100 * d.day, (0.80, 0.70, 0.66)[k % 3], 0.4) for k in range(12)]})
+    monkeypatch.setattr(pu, "auditar", lambda *a: {"activo": False})
+    r = pu.armar(type("C", (), {"execute": lambda self, *a: None})(), CFG, DIA, AHORA)
+    titulos = [x["titulo"] for s in ("que_meter", "sonadoras", "boletos") for x in r[s]]
+    assert len(r["boletos"]) == 3 and not [t for t in titulos if "segur" in t.lower()], titulos
+
+
+def test_el_registro_guarda_lo_mismo_que_antes():
+    """`parlays_registro` no lleva dinero: ni el momio justo ni lo neto se escriben, y lo ya guardado no se toca."""
+    filas = []
+    conn = type("C", (), {"execute": lambda self, sql, v: filas.append((sql, v)) or type("R", (), {"rowcount": 1})()})()
+    pierna = {"partido_id": 1, "liga": "LL", "partido": "A vs B", "inicio": "t", "tipo": "gana", "jugada": "Gana A", "p": 0.8, "cuota_min": 1.4}
+    armado = {"que_meter": [{"titulo": "Opción A", "n": 1, "p": 0.8, "piernas": [pierna], **pu.numeros_de_dinero(0.8, "Caliente", MX)}]}
+    assert pu.registrar(conn, CFG, DIA, AHORA, "recalcular", armado=armado) == 1
+    (sql, v), = filas
+    assert sql.split("(")[1].split(")")[0] == "dia, capturado_en, disparado_por, seccion, titulo, n, p, piernas, firma"
+    assert v[:7] == (DIA, AHORA, "recalcular", "que_meter", "Opción A", 1, 0.8) and "cuota" not in v[7] and "momio" not in v[7]

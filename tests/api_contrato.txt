@@ -46,9 +46,10 @@ POST /nfl/actualizar · admin
 GET /nfl/dashboard · lector · - · temporada desempeno curva delta_semana temporada_pasada nombres version
 GET /nfl/semana · lector · semana:integer|null · juegos semanas semana_sel n_juegos_historico sigma_margen sigma_total version aviso peso_modelo nombres hfa_puntos temporada desempeno por_semana ranking_elo destacados actualizacion
 GET /openapi.json · lector
+GET /pago_boleto · lector · momio:string! p:number! · momio pago_por_unidad ganancia_por_unidad ev_neto llega_al_equilibrio
 GET /panel/{fecha} · lector · fecha:string! · fecha partidos mejores valor rompe v3 resumen texto
 GET /parlays/{fecha} · lector · fecha:string!
-GET /parlays_usuario/{fecha} · lector · fecha:string! · dias piernas_disponibles piernas_nfl piernas_tenis piernas_nba que_meter sonadoras boletos repiten_partidos avisos cerebro2 nota
+GET /parlays_usuario/{fecha} · lector · fecha:string! · dias piernas_disponibles piernas_nfl piernas_tenis piernas_nba que_meter sonadoras boletos repiten_partidos avisos aviso_pago cerebro2 nota
 POST /picks/{pick_id}/evento · admin · pick_id:integer! tipo:string! cuota_real:null|number · ok
 GET /redoc · lector
 GET /resumen/{fecha} · lector · fecha:string! · texto

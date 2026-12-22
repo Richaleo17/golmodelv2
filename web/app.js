@@ -484,7 +484,8 @@ async function parlaysUsuario() {
   return { d: S.cache[k] };
 }
 
-/* Parlays con la forma de una entrada de Draftea (2026-11-24, pedido del responsable): monto, momio y ganancia arriba; cada pierna con su
+/* Parlays con la forma de una entrada de Draftea (2026-11-24, pedido del responsable): monto, momio y ganancia arriba. El momio justo no es lo que
+   paga la casa: la ganancia sale del momio que escribe la persona y la calcula la API, por unidad (/pago_boleto). Cada pierna con su
    mercado (GANA · PA(1) · 90'), la selección resaltada, su momio justo y los dos equipos con escudo. PA(1) = ese equipo anota primero. */
 const leerEntrada = () => { try { const v = Number(localStorage.getItem("golmodel.entrada")); return v > 0 ? v : 10; } catch { return 10; } };
 const pesos = (x) => "$" + Number(x).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -517,7 +518,7 @@ function htmlPiernaDraftea(p) {
   const eq = (nombre, lado) => `<div class="dtk-eq">${escudoFut(p, lado)}<span>${esc(nombre || "")}</span></div>`;
   return `<div class="dtk-p"><div class="dtk-est">${esc(p.dia_texto)} · ${esc(p.hora)} · ${esc(p.liga)}</div>` +
     `<div class="dtk-mer"><span class="dtk-m">${esc(m)}</span>${chips.map((c) => `<span class="dtk-chip">${esc(c)}</span>`).join("")}` +
-    `<b class="dtk-sel">${esc(sel)}</b><span class="dtk-x">${num(p.cuota_justa)}x</span></div>` +
+    `<b class="dtk-sel">${esc(sel)}</b><span class="dtk-x">justo ${num(p.cuota_justa)}x</span></div>` +
     (vis ? eq(loc, "local") + eq(vis, "visitante") : eq(p.partido, "local")) +
     `<div class="meta">${pct(p.p)} · mete si paga ≥ ${cuotaMin(p)}</div>` + c2Pierna(p) + alts + `</div>`;
 }
@@ -525,11 +526,14 @@ function htmlPiernaDraftea(p) {
 function htmlParlay(x) {
   const n1 = Number(x.uno_de_cada).toLocaleString("es-MX", { maximumFractionDigits: 1 });
   const monto = leerEntrada(), piernas = [...x.piernas].sort((a, b) => String(a.inicio).localeCompare(String(b.inicio)));
-  return `<div class="dtk" data-momio="${Number(x.cuota_justa)}"><h4>${esc(x.titulo)}</h4>` +
+  return `<div class="dtk"><h4>${esc(x.titulo)}</h4>` +
     `<div class="dtk-cab"><label><span>Entrada</span><input class="dtk-monto" type="number" min="1" step="1" inputmode="decimal" value="${monto}" aria-label="Monto de la entrada"></label>` +
-    `<div><span>Momio</span><b>${num(x.cuota_justa)}x</b></div><div><span>Ganancia antes de impuestos</span><b class="dtk-gan">${esc(pesos(monto * x.cuota_justa))}</b></div></div>` +
+    `<div><span>Momio justo (no es lo que paga tu casa)</span><b>${num(x.momio_justo)}x</b></div>` +
+    `<label><span>Momio que te da ${esc(x.casa)}</span><input class="dtk-momio" type="text" maxlength="12" autocomplete="off" placeholder="4.00 o +300" aria-label="Momio del boleto en tu casa"></label></div>` +
+    `<p class="dtk-min">Solo conviene si el boleto paga ≥ ` + cuotaMin(x) + `</p>` +
+    `<div class="dtk-pago"><span>Ganancia neta</span> <b class="dtk-gan">—</b><p class="dtk-res meta"></p></div>` +
     piernas.map(htmlPiernaDraftea).join("") +
-    `<div class="dtk-pie">${esc(x.n)} piernas · sale ${pct(x.p, 1)} · 1 de cada ${esc(n1)} · momio justo (Draftea paga menos: compara antes de meter)` +
+    `<div class="dtk-pie">${esc(x.n)} piernas · sale ${pct(x.p, 1)} · 1 de cada ${esc(n1)} · a momio justo cobrarías <b class="dtk-justo">—</b> después de impuestos` +
     (x.c2_confirmadas != null ? ` · Cerebro 2 confirmó ${esc(x.c2_confirmadas)} de ${esc(x.n)}` : "") + `</div></div>`;
 }
 
@@ -538,7 +542,8 @@ function htmlSeccionParlays(d, clave, vacio) {
   if (!lista.length) return `<div class="card vacio">${vacio} (piernas disponibles: ${esc(d.piernas_disponibles)}). Ve a <b>Datos → Actualizar datos</b>.</div>`;
   const rep = d.repiten_partidos && d.repiten_partidos[clave] ? `<p class="meta">⚠ No alcanzaron los partidos para que las opciones no se repitan: alguna comparte partido con otra.</p>` : "";
   const av = (d.avisos || []).length ? `<p class="meta">⚠ ${d.avisos.map(esc).join("<br>⚠ ")}</p>` : "";
-  return lista.map(htmlParlay).join("") + rep + av + `<p class="meta">${esc(d.nota)} Días: ${d.dias.map(esc).join(", ")}.</p>`;
+  const pago = d.aviso_pago ? `<div class="aviso-prov">${esc(d.aviso_pago)}</div>` : "";
+  return pago + lista.map(htmlParlay).join("") + rep + av + `<p class="meta">${esc(d.nota)} Días: ${d.dias.map(esc).join(", ")}.</p>`;
 }
 
 async function vMeter() {
@@ -549,7 +554,7 @@ async function vMeter() {
     `<b>Cerebro 2</b> la recalcula con el consenso de varias casas; si no la respalda, no entra. También NFL, NBA y tenis. Se mezclan ligas y hasta 3 días; ` +
     `las opciones no comparten partidos: si se cae una, no tumba a las otras.</p>`;
   if (error) return fallo("Qué meter", "No se pudieron armar los parlays: " + error);
-  return { html: cab + htmlSeccionParlays(d, "que_meter", "Todavía no hay suficientes partidos para armar parlays") };
+  return { html: cab + htmlSeccionParlays(d, "que_meter", "Todavía no hay suficientes partidos para armar parlays"), boletos: d.que_meter };
 }
 
 // ------------------------------------------------------------------ Dashboard
@@ -951,6 +956,40 @@ function vHoy() {
   return ({ futbol: vDiario, nfl: vNfl, tenis: vTenis, nba: vNba }[S.deporte] || vDiario)();
 }
 
+/* Lo que cobra un boleto. La API da el pago y la ganancia por unidad; aquí solo se multiplican por el monto. Mientras no se sepa cuánto paga la casa
+   por ese boleto, no hay ganancia que enseñar. Devuelve la función que lo vuelve a pintar cuando cambia el monto. */
+function montarPago(t, x) {
+  const campo = $(".dtk-momio", t), res = $(".dtk-res", t);
+  let pago = null, error = "", espera = 0;
+  const pintar = () => {
+    const monto = Number($(".dtk-monto", t).value), hay = monto > 0;
+    $(".dtk-justo", t).textContent = hay && x.pago_por_unidad_justo != null ? pesos(monto * x.pago_por_unidad_justo) : "—";
+    $(".dtk-gan", t).textContent = hay && pago ? pesos(monto * pago.ganancia_por_unidad) : "—";
+    res.className = "dtk-res " + (error || (pago && !pago.llega_al_equilibrio) ? "no" : pago ? "ok" : "meta");
+    if (error) res.textContent = error;
+    else if (!pago) res.textContent = `Escribe el momio que te da ${x.casa} por este boleto para ver cuánto ganarías después de impuestos.`;
+    else {
+      res.textContent = `${pago.llega_al_equilibrio ? "Llega a su mínimo" : "No conviene: no llega a su mínimo"} (EV neto ${pct(pago.ev_neto, 1)}). ` +
+        `A ${num(pago.momio)}x cobrarías ${hay ? pesos(monto * pago.pago_por_unidad) : "—"}, con tu entrada incluida y después de impuestos.`;
+    }
+  };
+  campo.addEventListener("input", () => {
+    pago = null; error = "";
+    clearTimeout(espera);
+    pintar();
+    const texto = campo.value.trim();
+    if (!texto) return;
+    espera = setTimeout(async () => {
+      const r = await api("GET", `/pago_boleto?momio=${encodeURIComponent(texto)}&p=${encodeURIComponent(x.p)}`);
+      if (campo.value.trim() !== texto) return;                            // ya escribió otro: esta respuesta no es de ese
+      if (r.ok) pago = r.data; else error = r.error;
+      pintar();
+    }, 400);
+  });
+  pintar();
+  return pintar;
+}
+
 async function vParlays() {
   const tabs = `<div class="chips ptabs" id="ptabs">${[["boletos", "🏆 Boletos de 7"], ["meter", "🎯 Qué meter · 3-5"], ["sonadoras", "🎰 Soñadoras · 6-10"]]
     .map(([k, t]) => `<button class="chip" type="button" data-pt="${esc(k)}" aria-pressed="${S.ptab === k}">${esc(t)}</button>`).join("")}</div>`;
@@ -959,15 +998,13 @@ async function vParlays() {
     html: tabs + r.html,
     alMontar: (v) => {
       $$("#ptabs .chip", v).forEach((b) => b.addEventListener("click", () => { S.ptab = b.dataset.pt; render(); }));
+      const pintores = $$(".dtk", v).map((t, i) => montarPago(t, r.boletos[i]));
       $$(".dtk-monto", v).forEach((inp) => inp.addEventListener("input", () => {       // un solo monto para todos los boletos
-        const monto = Number(inp.value);
-        if (!(monto > 0)) return;
-        try { localStorage.setItem("golmodel.entrada", String(monto)); } catch { /* sin almacenamiento: solo esta vista */ }
-        $$(".dtk", v).forEach((t) => {
-          const otro = $(".dtk-monto", t);
-          if (otro !== inp) otro.value = inp.value;
-          $(".dtk-gan", t).textContent = pesos(monto * Number(t.dataset.momio));
-        });
+        if (Number(inp.value) > 0) {
+          try { localStorage.setItem("golmodel.entrada", String(Number(inp.value))); } catch { /* sin almacenamiento: solo esta vista */ }
+        }
+        $$(".dtk-monto", v).forEach((otro) => { if (otro !== inp) otro.value = inp.value; });
+        pintores.forEach((pintar) => pintar());
       }));
       if (r.alMontar) r.alMontar(v);
     },
@@ -979,11 +1016,11 @@ async function vParlays() {
 async function vBoletos() {
   const { d, error } = await parlaysUsuario();
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🏆</b> Boletos de 7</h2>` +
-    `<p class="lead">Tres boletos de 7 partidos, como tus ganadores: <b>seguro</b> (piernas de 75% o más), <b>balanceado</b> (66-85%) y ` +
+    `<p class="lead">Tres boletos de 7 partidos: <b>más probable</b> (piernas de 75% o más), <b>balanceado</b> (66-85%) y ` +
     `<b>el que paga más</b> (58-75%). Cada pierna es la jugada más probable de su partido dentro de ese rango (gana, primer gol, goles, ambos anotan…), ` +
     `hasta 3 días y todos los deportes. Los tres no comparten partidos.</p>`;
   if (error) return fallo("Boletos", "No se pudieron armar los boletos: " + error);
-  return { html: cab + htmlSeccionParlays(d, "boletos", "Todavía no hay 7 partidos con piernas en el rango") };
+  return { html: cab + htmlSeccionParlays(d, "boletos", "Todavía no hay 7 partidos con piernas en el rango"), boletos: d.boletos };
 }
 
 // ------------------------------------------------------------------ Soñadoras
@@ -994,7 +1031,7 @@ async function vSonadoras() {
     `auditada por el Cerebro 2, hasta 3 días y sin repetir partidos entre opciones. ` +
     `Son de alto riesgo: juega montos chicos.</p>`;
   if (error) return fallo("Soñadoras", "No se pudieron armar las soñadoras: " + error);
-  return { html: cab + htmlSeccionParlays(d, "sonadoras", "Todavía no hay suficientes partidos para una soñadora de 6+") };
+  return { html: cab + htmlSeccionParlays(d, "sonadoras", "Todavía no hay suficientes partidos para una soñadora de 6+"), boletos: d.sonadoras };
 }
 
 
@@ -1222,20 +1259,20 @@ function htmlBoletoLegs(b) {
 function htmlBoletoResultado(a) {
   const c = a.conjunta;
   let h = `<h3>📊 Análisis del boleto</h3>`;
-  h += `<table class="t"><tr><th>Partido</th><th>Selección</th><th>Modelo</th><th>Cuota justa</th></tr>${a.piernas.map((f) =>
-    `<tr><td>${esc(f.partido)}${f.bloque === "independiente" ? ' <span class="chip viejo">mercado</span>' : ""}${f.nota ? `<div class="meta">${esc(f.nota)}</div>` : ""}</td><td>${f.selecciones.map((s) => esc(etqSel(s))).join(" + ")}</td>` +
+  h += `<table class="t"><tr><th>Partido</th><th>Selección</th><th>Probabilidad</th><th>Cuota justa antes de impuestos</th></tr>${a.piernas.map((f) =>
+    `<tr><td>${esc(f.partido)}${f.bloque === "independiente" ? ` <span class="chip viejo">${f.fuente ? "mercado + modelo" : "mercado"}</span>` : ""}${f.nota ? `<div class="meta">${esc(f.nota)}</div>` : ""}</td><td>${f.selecciones.map((s) => esc(etqSel(s))).join(" + ")}</td>` +
     (f.estado === "ok" ? `<td><b style="color:${colorP(f.p_mostrar)}">${pct(f.p_mostrar)}</b></td><td>${num(f.cuota_justa)}</td>` : `<td colspan="2" class="no">${esc(f.motivo)}</td>`) + `</tr>`).join("")}</table>`;
   const fuera = a.piernas.filter((f) => f.estado !== "ok").length;           // partidos que NO entraron a ningún cálculo
   if (c) {
     if (a.independiente || fuera) h += `<p class="meta"><b>Motor V3:</b> los números de este bloque son solo de ${esc(c.n_partidos)} partido(s) con modelo propio, no de todo el boleto.</p>`;
-    h += `<div class="kpis"><div class="kpi"><div class="v">${pct(c.p_media, 1)}</div><div class="l">Prob. conjunta</div></div><div class="kpi"><div class="v">${pct(c.p_conservadora, 1)}</div><div class="l">Conservadora</div></div>` +
+    h += `<div class="kpis"><div class="kpi"><div class="v">${pct(c.p_media, 1)}</div><div class="l">Prob. conjunta</div></div><div class="kpi"><div class="v">${pct(c.p_conservadora, 1)}</div><div class="l">Conservadora: escenario pesimista, no validado</div></div>` +
       `<div class="kpi"><div class="v">${pct(c.p_independencia, 1)}</div><div class="l">Si fueran independientes</div></div>` +
-      `<div class="kpi"><div class="v">${num(c.lift, 2)}×</div><div class="l">Efecto dependencia</div></div>` +
-      `<div class="kpi"><div class="v">${num(c.cuota_justa_conservadora)}</div><div class="l">Cuota mín. conserv. antes de impuestos</div></div>` +
-      (c.ev_conservador != null ? `<div class="kpi"><div class="v" style="color:${c.ev_conservador > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * c.ev_conservador).toFixed(1)}%</div><div class="l">EV conservador antes de impuestos</div></div>` : "") + `</div>`;
+      (c.dependencia_medida ? `<div class="kpi"><div class="v">${num(c.lift, 2)}×</div><div class="l">Efecto dependencia</div></div>` : "") +
+      `<div class="kpi"><div class="v">${num(c.cuota_justa_conservadora)}</div><div class="l">Cuota mín. conserv. con impuestos</div></div>` +
+      (c.ev_conservador != null ? `<div class="kpi"><div class="v" style="color:${c.ev_conservador > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * c.ev_conservador).toFixed(1)}%</div><div class="l">EV conservador después de impuestos</div></div>` : "") + `</div>`;
     if (c.cuota_total) {
-      h += `<p class="${c.ev_conservador > 0 ? "ok" : "no"}">${c.cuota_parcial ? "Con la cuota de estos partidos (" + num(c.cuota_total) + ", el producto de sus cuotas)" : "Con tu cuota total " + num(c.cuota_total)}: EV antes de impuestos con la prob. media ${(100 * c.ev_media).toFixed(1)}% · con la conservadora ${(100 * c.ev_conservador).toFixed(1)}%. ` +
-        (c.stake_referencia_u ? `Referencia de stake, antes de impuestos: ${num(c.stake_referencia_u)} u.` : "El modelo no ve ventaja con la conservadora: no hay stake de referencia.") + `</p>`;
+      h += `<p class="${c.stake_referencia_u ? "ok" : "no"}">${c.cuota_parcial ? "Con la cuota de estos partidos (" + num(c.cuota_total) + ", el producto de sus cuotas)" : "Con tu cuota total " + num(c.cuota_total)}: EV después de impuestos con la prob. media ${(100 * c.ev_media).toFixed(1)}% · con la conservadora ${(100 * c.ev_conservador).toFixed(1)}%. ` +
+        (c.stake_referencia_u ? `Referencia de stake: ${num(c.stake_referencia_u)} u. No cuenta lo que ya apostaste hoy.` : `Sin stake de referencia: ${esc(c.stake_motivo)}.`) + `</p>`;
     }
     if (c.sin_cada_partido && c.sin_cada_partido.length) {
       h += `<h3>✂️ ¿Y si quitas un partido?</h3><table class="t"><tr><th>Sin…</th><th>Prob. conservadora</th><th>Sube</th><th>Cuota resultante</th></tr>${c.sin_cada_partido.map((x) =>
@@ -1247,15 +1284,15 @@ function htmlBoletoResultado(a) {
     h += `<h3>🎟️ ${fuera ? "Partidos calculados" : "Boleto completo"} (aproximado)</h3>` +
       (fuera ? `<p class="no">Faltan ${esc(fuera)} partido(s) que no se pudieron calcular: esto NO es la probabilidad de todo tu boleto, solo de los ${esc(cm.n_partidos)} calculados.</p>` : "") +
       `<div class="kpis"><div class="kpi"><div class="v">${pct(cm.p_media, cm.p_media < 0.01 ? 2 : 1)}</div><div class="l">${fuera ? "Prob. de los calculados" : "Prob. de que TODO se cumpla"}</div></div>` +
-      `<div class="kpi"><div class="v">${num(cm.cuota_justa)}</div><div class="l">Cuota justa</div></div>` +
-      (cm.p_conservadora != null ? `<div class="kpi"><div class="v">${pct(cm.p_conservadora, cm.p_conservadora < 0.01 ? 2 : 1)}</div><div class="l">Conservadora</div></div>` : "") +
-      (cm.ev_media != null ? `<div class="kpi"><div class="v" style="color:${cm.ev_media > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * cm.ev_media).toFixed(1)}%</div><div class="l">EV antes de impuestos con ${cm.cuota_parcial ? "la cuota de estos partidos" : "tu cuota"} ${num(cm.cuota_total)}</div></div>` : "") + `</div>` +
+      `<div class="kpi"><div class="v">${num(cm.cuota_justa)}</div><div class="l">Cuota mín. con impuestos</div></div>` +
+      (cm.p_conservadora != null ? `<div class="kpi"><div class="v">${pct(cm.p_conservadora, cm.p_conservadora < 0.01 ? 2 : 1)}</div><div class="l">Conservadora: escenario pesimista, no validado</div></div>` : "") +
+      (cm.ev_media != null ? `<div class="kpi"><div class="v" style="color:${cm.ev_media > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * cm.ev_media).toFixed(1)}%</div><div class="l">EV después de impuestos con ${cm.cuota_parcial ? "la cuota de estos partidos" : "tu cuota"} ${num(cm.cuota_total)}</div></div>` : "") + `</div>` +
       `<p class="meta">${esc(cm.supuesto)} ${a.independiente ? esc(a.independiente.n_partidos) + " de " + esc(cm.n_partidos) + " partidos van por este camino (solo mercado o línea fuera del catálogo)." : ""}</p>`;
   }
   const sugs = [...((c && c.sugerencias) || []).map((s) => ({ ...s, _d: s.p_conservadora_despues, _u: "conservadora" })),
     ...((a.independiente && a.independiente.sugerencias) || []).map((s) => ({ ...s, _d: s.p_despues, _u: "(aprox.)" }))].sort((x, y) => y.sube_x - x.sube_x).slice(0, 8);
   if (sugs.length) {
-    h += `<h3>💡 Qué cambiaría el modelo</h3><p class="meta">Ordenado por cuánto sube la probabilidad del boleto. Cambiar a una opción más segura <b>paga menos</b>: mételo solo si tu casa paga más que la cuota justa indicada, que está antes de impuestos. ` +
+    h += `<h3>💡 Qué sube la probabilidad</h3><p class="meta">Ordenado por cuánto sube la probabilidad del boleto. Cambiar a una opción más segura <b>paga menos</b>: mételo solo si tu casa paga más que la cuota justa indicada, que está antes de impuestos. ` +
       `Para quitar un partido, mira primero los de menor probabilidad: son los eslabones débiles.</p>` +
       sugs.map((s) => s.tipo === "bajar"
         ? `<div class="card"><b>${esc(s.partido)}</b>: cambia «${esc(s.de_etiqueta)}» por «${esc(s.a_etiqueta)}».<div class="meta">Esa selección pasa de ${pct(s.p_pierna_antes)} a ${pct(s.p_pierna_despues)} (cuota justa ${num(s.cuota_justa_nueva)}); el boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${esc(s._u)} (${num(s.sube_x, 2)}×).</div></div>`
@@ -1527,7 +1564,7 @@ async function vDatos() {
   }).join("");
   if (e.modelo) h += `<h3>🧠 Modelo</h3><div class="card meta">Versión ${esc(e.modelo.version_id)} · ${esc(e.modelo.tipo)} · ${esc(e.modelo.creado)} · calibrado: ${e.modelo.calibrado ? "sí" : "no"}</div>`;
   if (e.impuestos) h += `<h3>💸 Impuestos</h3><div class="card meta">Perfil <b>${esc(e.impuestos.perfil)}</b>: ${esc(Number((100 * e.impuestos.tasa).toFixed(2)))}% sobre ` +
-    `${e.impuestos.base === "ganancia" ? "la ganancia" : "todo lo que paga la casa"}. Ya lo descuentan el valor y la cuota mínima de Diario, Qué meter y NFL, y el stake de los picks nuevos. Lo que todavía no lo descuenta dice «antes de impuestos»: Ticket V3, boleto leído y ganancia de los parlays. Las cuotas se muestran como las publica la casa.` +
+    `${e.impuestos.base === "ganancia" ? "la ganancia" : "todo lo que paga la casa"}. Ya lo descuentan el valor y la cuota mínima de Diario, Qué meter y NFL, el stake de los picks nuevos, el análisis de tu boleto, y el mínimo y la ganancia de los parlays. Lo que todavía no lo descuenta dice «antes de impuestos»: Ticket V3. Las cuotas se muestran como las publica la casa.` +
     `${e.impuestos.base_estado === "verificada" ? "" : " Falta comprobarlo con un boleto cobrado."}</div>`;
   h += `<h3>🌍 Cobertura por liga</h3><div class="card"><table class="t"><tr><th>Liga</th><th>Histórico</th><th>Próx. 3 días</th><th></th></tr>${(e.cobertura_ligas || []).map((c) =>
     `<tr><td>${esc(LIGAS[c.codigo] || c.codigo)}</td><td>${esc(c.finalizados)}</td><td>${esc(c.proximos)}</td><td>${c.problema ? "⚠" : "✅"}</td></tr>${c.problema ? `<tr><td colspan="4" class="meta">${esc(c.problema)}</td></tr>` : ""}`).join("")}</table></div>`;

@@ -8,10 +8,10 @@ import contextlib
 import logging
 import math
 import os
-import threading
 from pathlib import Path
 from collections.abc import Callable, Iterator
-from datetime import date, datetime, timezone
+from datetime import date
+from functools import partial
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -24,68 +24,33 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from golmodel import acceso, db, limites, migraciones, repositorio as repo, usuarios
 from golmodel.api import lector, rutas, seguridad
-from golmodel.config import cargar, cargar_v3, config
-from golmodel.ingesta.pipeline import ETAPAS, Pipeline
-from golmodel.ingesta.proveedores.cadena import Interruptor
-from golmodel.ingesta.proveedores.registro import construir_cadenas, construir_presupuestos, construir_proveedores
+from golmodel.config import cargar_v3, config
+from golmodel.ingesta.normalizacion import corregir_alias
+from golmodel.ingesta.pipeline import ETAPAS
+from golmodel.jobs import deportes, trabajos
+from golmodel.jobs.servicio import Servicio as ServicioBase
 from golmodel.modelos.mercados import CONDICIONES
 from golmodel.servicios import boleto, captura, catalogo, sugerencias, vistas
 
 
-class Servicio:
-    """Estado compartido de la app (inyectable en pruebas)."""
+def _poner_al_dia(dsn: str | None) -> None:
+    """La base ya llega al día (scripts/iniciar_nube.py): esto lo comprueba y, si alguien arrancó la API sin pasar por ahí, aplica lo que falte.
+    Una migración que falla lanza `migraciones.Fallo` y no hay Servicio: la API no trabaja con un esquema a medias."""
+    try:
+        c = db.conectar(dsn)
+    except psycopg.Error as e:
+        logging.getLogger(__name__).warning("La base no responde: no se revisaron las migraciones (%s)", type(e).__name__)
+        return
+    with contextlib.closing(c):
+        migraciones.aplicar(c)
 
-    def __init__(self, cfg: dict | None = None, cadenas: dict | None = None, dsn: str | None = None,
-                 reloj=lambda: datetime.now(timezone.utc)):
-        self.cfg = cfg or cargar()
-        self.dsn = dsn
-        self.reloj = reloj
-        self.interruptor = Interruptor()
-        self.registrador = None
-        if cadenas is None:
-            self.registrador = repo.registrador_api(dsn)
-            provs = construir_proveedores(self.cfg, dict(os.environ), registrar=self.registrador)
-            self.presupuestos = construir_presupuestos(self.cfg)
-            cadenas = construir_cadenas(self.cfg, provs, self.presupuestos, self.interruptor)
-        espn = None
-        if self.registrador is not None:                          # construcción real; las pruebas inyectan proveedores simulados y no usan la red
-            from golmodel.ingesta.proveedores.espn import FuenteESPN
-            from golmodel.ingesta.proveedores.fotmob import FuenteFotMob
-            espn = FuenteESPN(registrar=self.registrador)
-            fotmob = FuenteFotMob(registrar=self.registrador)
-        else:
-            fotmob = None
-        self.pipeline = Pipeline(self.cfg, cadenas, dsn=dsn, reloj=reloj, registrador=self.registrador, espn=espn, fotmob=fotmob)
-        self._revisar_base()
 
-    def _revisar_base(self) -> None:
-        """La base ya llega al día (scripts/iniciar_nube.py): esto lo comprueba y, si alguien arrancó la API sin pasar por ahí, aplica lo que falte.
-        Una migración que falla lanza `migraciones.Fallo` y no hay Servicio: la API no trabaja con un esquema a medias."""
-        log = logging.getLogger(__name__)
-        try:
-            c = db.conectar(self.dsn)
-        except psycopg.Error as e:
-            log.warning("La base no responde: no se revisaron las migraciones (%s)", type(e).__name__)
-            return
-        with contextlib.closing(c):
-            migraciones.aplicar(c)
-            if self.registrador is None:           # las pruebas inyectan proveedores simulados
-                return
-            try:
-                repo.sincronizar_ligas(c, self.cfg)
-                for nombre, dup, liga in repo.reparar_duplicados_mercado(c):
-                    log.warning("Equipo duplicado fundido: %s (%s → %s)", nombre, dup, liga)
-                c.commit()
-            except psycopg.Error as e:
-                log.warning("No se pudieron sincronizar las ligas ni fundir los equipos duplicados: %s", e)
+class Servicio(ServicioBase):
+    """El de `jobs/servicio.py`, con la base al día: `jobs` no migra (R19)."""
 
-    def sincronizar_presupuestos(self, conn) -> None:
-        """El presupuesto en memoria arranca con lo ya gastado hoy/este mes (llamadas_api)."""
-        for prov, c in repo.consumo_actual(conn).items():
-            p = getattr(self, "presupuestos", {}).get(prov)
-            if p:
-                p.usado = int((c["hoy_utc"] if p.periodo == "dia" else c["mes_utc"]) or 0)      # NULL (sin consumo hoy/este mes) = 0; antes `or 0` solo cubría el mes
-                p.restante_reportado = c["restante_reportado"]
+    def __init__(self, cfg: dict | None = None, cadenas: dict | None = None, dsn: str | None = None, **kw):
+        _poner_al_dia(dsn)
+        super().__init__(cfg, cadenas, dsn, **kw)
 
 
 app = FastAPI(title="golmodelv2", version="0.1.0")
@@ -383,16 +348,7 @@ def post_actualizar(tipo: str, request: Request, s: Servicio = Depends(servicio)
     except psycopg.errors.UniqueViolation:
         conn.rollback()
         raise HTTPException(409, "Ya hay una actualización en curso")
-
-    def correr():
-        try:
-            s.pipeline.ejecutar(tipo, ejecucion_id=eid)
-        except db.Ocupado:
-            c = db.conectar(s.dsn)
-            c.execute("UPDATE ejecuciones SET estado='error', terminada_en=now() WHERE id=%s", (eid,))
-            c.commit()
-            c.close()
-    threading.Thread(target=correr, daemon=True).start()
+    trabajos.lanzar_futbol(s, tipo, eid)
     return {"ejecucion_id": eid}
 
 
@@ -559,12 +515,22 @@ def get_sonadoras_analiticas(fecha: str, cuota_min: float | None = None, cuota_m
         raise HTTPException(422, str(e))
 
 
-def _actualizacion(request: Request, a: dict) -> dict:
+def _lanzar(s: Servicio, tipo: str, trabajo: Callable, nombre: str) -> dict:
+    """El botón de otro deporte: corre en segundo plano y su avance sale en `actualizacion`."""
+    try:
+        trabajos.lanzar(s, tipo, partial(trabajo, s))
+    except db.Ocupado:
+        raise HTTPException(409, f"Ya hay una actualización {nombre} en curso")
+    return {"estado": "en_curso"}
+
+
+def _actualizacion(request: Request, conn, tipo: str) -> dict:
     """La última actualización de otro deporte, como la ve quien pregunta."""
+    a = repo.ultima_ejecucion(conn, tipo)
+    if a and a["estado"] == "en_curso" and vistas.limpiar_huerfanas(conn):       # la que se quedó sin proceso no sigue «en curso»
+        a = repo.ultima_ejecucion(conn, tipo)
+    a = a or {"estado": "inactivo", "resumen": None, "error": None, "inicio": None}
     return _para_rol(request, {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in a.items()}, lector.actualizacion)
-
-
-_NFL = {"estado": "inactivo", "resumen": None, "error": None, "inicio": None}
 
 
 @app.get("/nfl/semana")
@@ -577,7 +543,7 @@ def get_nfl_semana(request: Request, semana: int | None = Query(default=None, ge
     except psycopg.errors.UndefinedTable:
         conn.rollback()
         raise HTTPException(503, "Faltan las tablas NFL: reinicia la API para aplicar la migración 007.")
-    out["actualizacion"] = _actualizacion(request, _NFL)
+    out["actualizacion"] = _actualizacion(request, conn, "nfl")
     return out
 
 
@@ -596,28 +562,7 @@ def get_nfl_dashboard(s: Servicio = Depends(servicio), conn=Depends(conexion)):
 def post_nfl_actualizar(s: Servicio = Depends(servicio)):
     """Descarga calendario y marcadores (nflverse), EPA (play-by-play, solo lo que falta) y cuotas (The Odds API, ≈ 3 créditos).
     Corre en segundo plano; el avance se ve en GET /nfl/semana → actualizacion."""
-    from golmodel.motor_nfl import servicio as nfl
-    from golmodel.motor_nfl.datos import FuenteNFL
-    if _NFL["estado"] == "en_curso":
-        raise HTTPException(409, "Ya hay una actualización NFL en curso")
-    _NFL.update(estado="en_curso", error=None, inicio=s.reloj())
-
-    def correr():
-        c = db.conectar(s.dsn)
-        try:
-            kw = {"registrar": s.registrador} if s.registrador else {}
-            fuente = FuenteNFL(os.environ.get("ODDS_API_KEY"), s.cfg, **kw)
-            _NFL.update(resumen=nfl.actualizar(c, fuente, s.cfg, s.reloj()), estado="ok")
-        except Exception as e:                                                   # noqa: BLE001 — se muestra en la pestaña NFL
-            c.rollback()
-            _NFL.update(estado="error", error=f"{type(e).__name__}: {str(e)[:200]}")
-        finally:
-            c.close()
-    threading.Thread(target=correr, daemon=True).start()
-    return {"estado": "en_curso"}
-
-
-_TENIS = {"estado": "inactivo", "resumen": None, "error": None, "inicio": None}
+    return _lanzar(s, "nfl", deportes.nfl, "NFL")
 
 
 def _tablas_tenis(fn):
@@ -632,7 +577,7 @@ def get_tenis_semana(request: Request, s: Servicio = Depends(servicio), conn=Dep
     """Tenis: próximos partidos (Elo por superficie mezclado con el mercado), ranking Elo y efectividad de la temporada."""
     from golmodel.motor_tenis import servicio as tenis
     out = _tablas_tenis(lambda: tenis.semana(conn, s.cfg, s.reloj()))
-    out["actualizacion"] = _actualizacion(request, _TENIS)
+    out["actualizacion"] = _actualizacion(request, conn, "tenis")
     return out
 
 
@@ -646,28 +591,7 @@ def get_tenis_dashboard(s: Servicio = Depends(servicio), conn=Depends(conexion))
 def post_tenis_actualizar(s: Servicio = Depends(servicio)):
     """Descarga resultados y momios de cierre (tennis-data.co.uk, solo lo que falta) y momios de los torneos activos
     (The Odds API, ≈ 1 crédito por torneo). Corre en segundo plano; el avance se ve en GET /tenis/semana → actualizacion."""
-    from golmodel.motor_tenis import servicio as tenis
-    from golmodel.motor_tenis.datos import FuenteTenis
-    if _TENIS["estado"] == "en_curso":
-        raise HTTPException(409, "Ya hay una actualización de tenis en curso")
-    _TENIS.update(estado="en_curso", error=None, inicio=s.reloj())
-
-    def correr():
-        c = db.conectar(s.dsn)
-        try:
-            kw = {"registrar": s.registrador} if s.registrador else {}
-            _TENIS.update(resumen=tenis.actualizar(c, FuenteTenis(os.environ.get("ODDS_API_KEY"), s.cfg, **kw), s.cfg, s.reloj()),
-                          estado="ok")
-        except Exception as e:                                                   # noqa: BLE001
-            c.rollback()
-            _TENIS.update(estado="error", error=f"{type(e).__name__}: {str(e)[:200]}")
-        finally:
-            c.close()
-    threading.Thread(target=correr, daemon=True).start()
-    return {"estado": "en_curso"}
-
-
-_NBA = {"estado": "inactivo", "resumen": None, "error": None, "inicio": None}
+    return _lanzar(s, "tenis", deportes.tenis, "de tenis")
 
 
 def _tablas_nba(fn):
@@ -683,7 +607,7 @@ def get_nba_semana(request: Request, s: Servicio = Depends(servicio), conn=Depen
     lesiones y descanso. El modelo propio no mejoró al mercado en el backtest, por eso no se usa."""
     from golmodel.motor_nba import servicio as nba
     out = _tablas_nba(lambda: nba.semana(conn, s.cfg, s.reloj()))
-    out["actualizacion"] = _actualizacion(request, _NBA)
+    out["actualizacion"] = _actualizacion(request, conn, "nba")
     return out
 
 
@@ -696,26 +620,7 @@ def get_nba_dashboard(s: Servicio = Depends(servicio), conn=Depends(conexion)):
 @app.post("/nba/actualizar", status_code=202)
 def post_nba_actualizar(s: Servicio = Depends(servicio)):
     """Descarga calendario, líneas, resultados, lesiones y promedios (ESPN, gratis). Corre en segundo plano."""
-    from golmodel.motor_nba import servicio as nba
-    from golmodel.motor_nba.datos import FuenteNBA
-    if _NBA["estado"] == "en_curso":
-        raise HTTPException(409, "Ya hay una actualización de NBA en curso")
-    _NBA.update(estado="en_curso", error=None, inicio=s.reloj())
-
-    def correr():
-        c = db.conectar(s.dsn)
-        try:
-            kw = {"registrar": s.registrador} if s.registrador else {}
-            r = nba.actualizar(c, FuenteNBA(**kw), s.cfg, s.reloj())
-            c.commit()
-            _NBA.update(resumen=r, estado="ok")
-        except Exception as e:                                                   # noqa: BLE001
-            c.rollback()
-            _NBA.update(estado="error", error=f"{type(e).__name__}: {str(e)[:200]}")
-        finally:
-            c.close()
-    threading.Thread(target=correr, daemon=True).start()
-    return {"estado": "en_curso"}
+    return _lanzar(s, "nba", deportes.nba, "de NBA")
 
 
 @app.get("/tickets/{fecha}")
@@ -894,7 +799,7 @@ def post_boleto_leer(b: LeerBoleto, s: Servicio = Depends(servicio), conn=Depend
 
 @app.post("/boleto/analizar")
 def post_boleto_analizar(a: AnalizarBoleto, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    """Probabilidad conjunta REAL (dependencia entre partidos, motor V3) del boleto confirmado, EV con su cuota total y qué pasa si quitas cada partido."""
+    """Probabilidad conjunta (p de decisión, motor V3) del boleto confirmado, EV con su cuota total después de impuestos y qué pasa si quitas cada partido."""
     try:
         cfg_v3 = cargar_v3()
     except FileNotFoundError:
@@ -956,10 +861,7 @@ def post_alias(aid: int, r: ResolverAlias, request: Request, conn=Depends(conexi
             raise HTTPException(409, f"Ya existe el equipo «{a['nombre_externo']}» en ese país: elígelo en lugar de crearlo.")
         eid = nuevo["id"]
     try:
-        previo = conn.execute("""INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo) VALUES (%s, %s, %s)
-                                 ON CONFLICT (fuente, nombre_externo) DO UPDATE SET equipo_id = EXCLUDED.equipo_id, automatico = false
-                                 RETURNING (SELECT e.equipo_id FROM equipo_alias e WHERE e.fuente = %s AND e.nombre_externo = %s) AS equipo_id""",
-                              (eid, a["fuente"], a["nombre_externo"], a["fuente"], a["nombre_externo"])).fetchone()
+        previo = corregir_alias(conn, eid, a["fuente"], a["nombre_externo"])
     except psycopg.errors.ForeignKeyViolation:
         raise HTTPException(404, "Ese equipo no existe.")
     conn.execute("UPDATE alias_pendientes SET resuelto = true WHERE id = %s", (aid,))
@@ -975,27 +877,10 @@ class ResolverConflicto(BaseModel):
 @app.post("/conflictos/{cid}")
 def post_conflicto(cid: int, r: ResolverConflicto, request: Request, conn=Depends(conexion)):
     """Resuelve a mano un desacuerdo entre fuentes. Hasta entonces el partido no se liquida."""
-    c = conn.execute("""SELECT c.*, p.goles_local, p.goles_visitante, p.resultado_fuente, p.resultado_confirmado, p.xg_local, p.xg_visitante
-                        FROM conflictos_datos c JOIN partidos p ON p.id = c.partido_id WHERE c.id = %s AND NOT c.resuelto FOR UPDATE""",
-                     (cid,)).fetchone()
+    c = repo.resolver_conflicto(conn, cid, r.correcto)
     if c is None:
         raise HTTPException(404, "conflicto no encontrado o ya resuelto")
-    antes = {k: c[k] for k in ("partido_id", "goles_local", "goles_visitante", "resultado_fuente", "resultado_confirmado", "xg_local", "xg_visitante")}
-    cambia = {}
-    if r.correcto == "nuevo":
-        a, b = (float(x) for x in c["valor_nuevo"].split("-"))
-        if c["campo"] == "resultado":
-            conn.execute("""UPDATE partidos SET goles_local = %s, goles_visitante = %s, resultado_fuente = %s,
-                            resultado_confirmado = true WHERE id = %s""", (int(a), int(b), c["fuente_nueva"], c["partido_id"]))
-            cambia = {"goles_local": int(a), "goles_visitante": int(b), "resultado_fuente": c["fuente_nueva"], "resultado_confirmado": True}
-        else:
-            conn.execute("UPDATE partidos SET xg_local = %s, xg_visitante = %s WHERE id = %s", (a, b, c["partido_id"]))
-            cambia = {"xg_local": a, "xg_visitante": b}
-    elif c["campo"] == "resultado":
-        conn.execute("UPDATE partidos SET resultado_confirmado = true WHERE id = %s", (c["partido_id"],))
-        cambia = {"resultado_confirmado": True}
-    conn.execute("UPDATE conflictos_datos SET resuelto = true WHERE id = %s", (cid,))
-    _anotar(request, conn, "conflicto_resuelto", f"conflicto:{cid}", antes, {**antes, **cambia, "correcto": r.correcto, "campo": c["campo"]})
+    _anotar(request, conn, "conflicto_resuelto", f"conflicto:{cid}", c["antes"], {**c["antes"], **c["cambia"], "correcto": r.correcto, "campo": c["campo"]})
     return {"ok": True}
 
 
