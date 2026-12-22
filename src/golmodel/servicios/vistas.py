@@ -13,7 +13,7 @@ from golmodel.modelos.matriz import Matriz
 from golmodel.modelos.mercados import PUSH
 from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, ev, ev_con_push, umbral_efectivo
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
-from golmodel.servicios.prediccion import vigente
+from golmodel.servicios.prediccion import MOTIVO_ERROR, vigente
 from golmodel import repositorio as repo
 
 ETIQUETA_FUENTE = {"resultados_xg": "Resultados", "reajuste_modelo": "Modelo", "lesiones": "Lesiones", "cuotas": "Cuotas"}
@@ -59,6 +59,15 @@ def _ultima_ejecucion(conn) -> dict | None:
         e["etapas"] = conn.execute("""SELECT etapa, estado, error, resumen FROM ejecucion_etapas
                                       WHERE ejecucion_id = %s ORDER BY orden""", (e["id"],)).fetchall()
     return e
+
+
+def _omitidos_por_error(conn) -> list[int]:
+    """Partidos que el último recálculo terminado omitió por una excepción (no los que no tienen historial).
+    Se busca la última corrida CON recálculo: una de solo alineaciones no borra el aviso."""
+    r = conn.execute("""SELECT resumen FROM ejecucion_etapas WHERE etapa = 'recalculo_modulos' AND estado IN ('ok','error')
+                        ORDER BY ejecucion_id DESC LIMIT 1""").fetchone()
+    omitidos = ((r["resumen"] if r else None) or {}).get("omitidos") or []
+    return [o["partido_id"] for o in omitidos if o["motivo"].startswith(MOTIVO_ERROR)]
 
 
 def cobertura_ligas(conn, cfg: dict, ahora: datetime) -> list[dict]:
@@ -134,6 +143,10 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) 
     if "1X2" in motivos:
         detalle = "; ".join(f"{g}: {x['n']} de {MIN_PARTIDOS_CALIBRAR} partidos" for g, x in motivos.items())
         alertas.append(f"α sin muestra: se usa el mercado ({detalle}).")
+    omitidos = _omitidos_por_error(conn)
+    if omitidos:
+        alertas.append(f"Recálculo incompleto: {len(omitidos)} partido{'s' if len(omitidos) > 1 else ''} sin predicción nueva por "
+                       f"un error (id {', '.join(map(str, omitidos[:5]))}{'…' if len(omitidos) > 5 else ''}).")
     f = cfg["fuentes"]
     consumo = repo.consumo_actual(conn)
     limites = {"api_football": ("dia", f["api_football"]["limite_diario"]),
