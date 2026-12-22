@@ -19,6 +19,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from golmodel.motor.valor import cuota_minima
+
 DIAS_SEMANA = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
 
 
@@ -77,7 +79,7 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict) -> lis
             out.append({"partido_id": p["partido_id"], "dia": str(dia), "dia_texto": f"{DIAS_SEMANA[dia.weekday()]} {dia.day:02d}/{dia.month:02d}",
                         "hora": p["hora"], "inicio": inicio.isoformat(), "liga": p.get("liga_nombre") or p["liga"],
                         "partido": f"{p['local']} vs {p['visitante']}", "tipo": tipo, "jugada": jugada, "detalle": detalle,
-                        "p": prob, "cuota_justa": 1 / prob, "cuota_min": (1 + u) / prob, "confianza": p.get("confianza"), "fuente": p.get("fuente"),
+                        "p": prob, "cuota_justa": 1 / prob, "cuota_min": cuota_minima(prob, u), "confianza": p.get("confianza"), "fuente": p.get("fuente"),
                         "sel": sel, **_escudos(p)})
     return out
 

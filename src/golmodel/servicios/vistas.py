@@ -11,7 +11,7 @@ import psycopg
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos.matriz import Matriz
 from golmodel.modelos.mercados import PUSH
-from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, ev, ev_con_push, umbral_efectivo
+from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, ev, ev_con_push, p_suficiente, umbral_efectivo
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
 from golmodel.servicios.prediccion import MOTIVO_ERROR, vigente
 from golmodel import repositorio as repo
@@ -249,10 +249,11 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
                                 cuota_hace_min=int((ahora - q[1]).total_seconds() // 60))
                     if s["p_adj"] is not None:
                         e = ev_con_push(s["p_adj"], pierde, q[0]) if s["seleccion"] in PUSH else ev(s["p_adj"], q[0])
-                        # Mismo umbral que usa el motor para crear picks (vista y decisión coinciden)
+                        # Mismo umbral y misma p mínima que usa el motor para crear picks (vista y decisión coinciden)
                         u = umbral_efectivo(cfg, alpha_calibrado=s["alpha_calibrado"] and not s["seleccion"].startswith("DC:"),
                                             referencia_sustituta=s["p_mercado_consenso"])
-                        fila.update(ev=e, umbral=u.valor, clasificacion=clasificar(e, u) if vig else "cuota_no_vigente")
+                        fila.update(ev=e, umbral=u.valor, clasificacion=clasificar(e, u, p_ok=p_suficiente(cfg, s["p_adj"])) if vig
+                                    else "cuota_no_vigente")
                 item["mercados"].append(fila)
             # Datos para las gráficas: 1X2 modelo vs mercado, mejor oportunidad y marcadores
             por_sel = {m["seleccion"]: m for m in item["mercados"]}
@@ -260,7 +261,7 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
                             "mercado": [por_sel.get(k, {}).get("p_mercado") for k in ("1X2:1", "1X2:X", "1X2:2")],
                             "ajustada": [por_sel.get(k, {}).get("p_adj") for k in ("1X2:1", "1X2:X", "1X2:2")]}
             con_ev = [m for m in item["mercados"] if m.get("ev") is not None and m.get("cuota_vigente")
-                      and not m["filtrado_crs"]]
+                      and not m["filtrado_crs"] and p_suficiente(cfg, m["p_adj"])]
             item["mejor"] = max(con_ev, key=lambda m: m["ev"]) if con_ev else None
             mat = np.array(pr["matriz"]).reshape(11, 11)
             item["marcadores"] = [[float(mat[i, j]) for j in range(6)] for i in range(6)]

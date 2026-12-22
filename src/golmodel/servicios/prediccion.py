@@ -34,7 +34,7 @@ from golmodel.motor.bankroll import (
     log_crecimiento_push,
     stake_u,
 )
-from golmodel.motor.valor import ev, ev_con_push, umbral_efectivo
+from golmodel.motor.valor import clasificar, ev, ev_con_push, p_suficiente, umbral_efectivo
 from golmodel.servicios.modelo import alpha_para
 from golmodel import repositorio as repo
 
@@ -300,7 +300,7 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
     # --- probabilidades por selección
     sel: dict[str, dict] = {}
     for s in CONDICIONES:
-        alpha, cal_a = alpha_para(hp, cfg, partido["liga"], grupo_alpha(s))
+        alpha, cal_a = alpha_para(hp, cfg, partido["liga"], grupo_alpha(s), consenso=s in sust)
         pw, pp = probabilidad(m_dec, s), probabilidad_push(m_dec, s)
         if p_ens is not None and s in p_ens:
             pw = p_ens[s]
@@ -354,7 +354,7 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
 
 
 def simples(ctx: Contexto, cfg: dict) -> list[dict]:
-    """Selecciones del Módulo 1 con valor (EV >= umbral efectivo) y cuota vigente."""
+    """Selecciones del Módulo 1 con valor (EV >= umbral efectivo y p mínima) y cuota vigente."""
     b = cfg["bankroll"]
     vetadas = set(ctx.crs.selecciones_vetadas) if (ctx.crs.veto and cfg["crs"]["veto"]["aplica_simples"]) else set()
     out = []
@@ -370,7 +370,7 @@ def simples(ctx: Contexto, cfg: dict) -> list[dict]:
             k = kelly_push(f["p_adj"], f["p_adj_pierde"], q["cuota"])
         else:
             v, k = ev(f["p_adj"], q["cuota"]), kelly(f["p_adj"], q["cuota"])
-        if v < u.valor:
+        if clasificar(v, u, p_ok=p_suficiente(cfg, f["p_adj"])) != "valor":
             continue
         st = stake_u(k, fraccion=b["kelly_fraccion_simple"], max_u=b["stake_max_simple_u"],
                      unidad_pct=b["unidad_pct_banca"])

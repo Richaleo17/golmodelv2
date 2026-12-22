@@ -184,7 +184,7 @@ sugerencias:
   confianza_min_segura: 5.0         # con poca confianza en los datos, una jugada no se etiqueta "segura"
   cuota_justa_minima: 1.20          # no se sugieren jugadas que pagarían menos (no valen la comisión)
   valor_p_min: 0.30                 # «con valor» solo para jugadas con al menos esta probabilidad (las de muy baja
-                                    # probabilidad con EV enorme casi siempre son error del modelo)
+                                    # probabilidad con EV enorme casi siempre son error del modelo). Rige panel, detalle y picks
   valor_ev_sospechoso: 0.20         # EV mayor a esto se marca «desconfía»
   max_por_partido: 3
   max_mejores: 12

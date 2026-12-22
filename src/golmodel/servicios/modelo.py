@@ -141,12 +141,15 @@ def calibrar_alpha(pred: pd.DataFrame, cuotas_pre: pd.DataFrame, metodo: str) ->
     return salida, motivos
 
 
-def alpha_para(hp: dict, cfg: dict, liga: str, grupo: str) -> tuple[float, bool]:
+def alpha_para(hp: dict, cfg: dict, liga: str, grupo: str, *, consenso: bool = False) -> tuple[float, bool]:
     """(α, calibrado). Orden: α propio de la liga y mercado > factor × α(1X2 de la liga) > α agrupado de todas
-    las ligas (el mercado correspondiente, o su 1X2 × factor) > α por defecto (conservador)."""
+    las ligas (el mercado correspondiente, o su 1X2 × factor) > α por defecto (conservador).
+
+    El α se calibra contra la casa de referencia: si la p de mercado sale del `consenso` de otras casas, vale lo mismo
+    pero no cuenta como calibrado."""
     a = hp.get("alpha", {}).get(liga, {})
     if grupo in a:
-        return a[grupo]["valor"], True
+        return a[grupo]["valor"], not consenso
     mk = cfg["mercado"]
     if "1X2" in a:
         return round(mk["factor_alpha_no_calibrado"] * a["1X2"]["valor"], 4), False

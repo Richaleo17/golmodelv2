@@ -28,6 +28,11 @@ def cuota_justa_con_push(p_gana: float, p_pierde: float) -> float | None:
     return None if p_gana <= 0 else 1.0 + p_pierde / p_gana
 
 
+def cuota_minima(p: float, umbral: float) -> float | None:
+    """Cuota desde la que el EV alcanza el umbral: (1 + umbral) / p."""
+    return None if p <= 0 else (1.0 + umbral) / p
+
+
 @dataclass(frozen=True)
 class Umbral:
     valor: float
@@ -51,7 +56,15 @@ def umbral_efectivo(cfg: dict, *, sgp: bool = False, sgp_con_mercado: bool = Tru
     return Umbral(round(base, 6), tuple(razones))
 
 
-def clasificar(ev_: float, umbral: Umbral) -> str:
+def p_suficiente(cfg: dict, p: float) -> bool:
+    """¿La probabilidad de decisión llega al mínimo para declarar valor? Regla única de picks, panel y detalle."""
+    return p >= cfg["sugerencias"]["valor_p_min"]
+
+
+def clasificar(ev_: float, umbral: Umbral, *, p_ok: bool = True) -> str:
+    """`p_ok`: resultado de `p_suficiente`. Con poca probabilidad no hay valor, por alto que sea el EV."""
+    if not p_ok:
+        return "sin_valor"
     if ev_ >= umbral.valor:
         return "valor"          # verde
     if ev_ > 0:

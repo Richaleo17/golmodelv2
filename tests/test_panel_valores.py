@@ -5,6 +5,7 @@ Sin base de datos. Solo se ofrecen las selecciones que cada prueba pone en `sels
 from __future__ import annotations
 
 import copy
+from dataclasses import asdict
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -12,7 +13,7 @@ import pytest
 
 from golmodel.config import cargar
 from golmodel.modelos.matriz import matriz_marcadores
-from golmodel.servicios.sugerencias import _calibrar_tarjetas, _puntaje, analizar_partido
+from golmodel.servicios.sugerencias import _calibrar_tarjetas, _puntaje, analizar_partido, texto_panel
 
 CFG = cargar()
 ZONA = ZoneInfo("America/Mexico_City")
@@ -35,10 +36,14 @@ def _fila(p: float, calibrado: bool = True, consenso: bool = False) -> dict:
 
 
 def _analizar(extra: dict[str, float], cuotas: dict[str, float] | None = None, *, calibrado=True, consenso=False,
-              cfg=CFG, pesos=None, **partido) -> dict[str, object]:
-    """Piernas por selección. 1X2 fijo en 0.50 / 0.26 / 0.24 (favorito local) salvo que `extra` lo cambie."""
+              sin_mercado=(), cfg=CFG, pesos=None, **partido) -> dict[str, object]:
+    """Piernas por selección. 1X2 fijo en 0.50 / 0.26 / 0.24 (favorito local) salvo que `extra` lo cambie.
+
+    `consenso`: todas (bool) o solo las selecciones dadas. `sin_mercado`: filas sin p de mercado ni de decisión propias."""
     ps = {"1X2:1": 0.50, "1X2:X": 0.26, "1X2:2": 0.24} | extra
-    sels = {s: _fila(p, calibrado, consenso) for s, p in ps.items()}
+    sels = {s: _fila(p, calibrado, consenso if isinstance(consenso, bool) else s in consenso) for s, p in ps.items()}
+    for s in sin_mercado:
+        sels[s] |= {"p_adj": None, "p_mercado": None}
     casa = {s: {"cuota": c, "casa_nombre": "Caliente"} for s, c in (cuotas or {}).items()}
     info = analizar_partido(_partido(**partido), sels, {10: 30.0, 20: 30.0} if pesos is None else pesos, {}, casa, cfg, ZONA)
     return {x.seleccion: x for x in info["_piernas"]} | {"_info": info}
@@ -61,6 +66,63 @@ def test_cuota_minima_usa_el_umbral_efectivo(calibrado, consenso, umbral, cuota_
 def test_doble_oportunidad_es_derivada_y_lleva_recargo():
     x = _analizar({"DC:1X": 0.75})["DC:1X"]
     assert x.derivada and x.umbral == pytest.approx(0.06) and x.cuota_min == pytest.approx(1.06 / 0.75)
+
+
+UNO_X_DOS = {"1X2:1", "1X2:X", "1X2:2"}
+DE_CONSENSO = {OVER, "OU:2.5:under"}
+MERCADO = {"lambda_mercado_local": 1.5, "lambda_mercado_visitante": 1.2}      # λ que salen de 1X2 y Más/Menos 2.5
+
+
+def test_panel_umbral_por_seleccion():
+    """Cada jugada lleva el recargo de SU fuente: 1X2 de Pinnacle y Más de 2.5 de consenso, con α sin calibrar."""
+    r = _analizar({OVER: 0.50}, {OVER: 2.14, "1X2:1": 2.14}, calibrado=False, consenso=DE_CONSENSO)
+    assert r[OVER].umbral == pytest.approx(0.08) and r[OVER].cuota_min == pytest.approx(2.16)
+    assert r["1X2:1"].umbral == pytest.approx(0.06) and r["1X2:1"].cuota_min == pytest.approx(2.12)
+    assert r[OVER].ev == r["1X2:1"].ev == pytest.approx(0.07)
+    assert (r[OVER].valor, r["1X2:1"].valor) == (False, True)
+
+
+def test_el_consenso_del_1x2_no_encarece_lo_que_viene_de_pinnacle():
+    r = _analizar({OVER: 0.50, "DC:1X": 0.76}, calibrado=False, consenso=UNO_X_DOS | {"DC:1X"})
+    assert [r[s].umbral for s in ("1X2:1", "DC:1X", OVER)] == pytest.approx([0.08, 0.08, 0.06])
+
+
+@pytest.mark.parametrize("consenso, umbral", [
+    (set(), 0.06),
+    (DE_CONSENSO, 0.08),                                  # basta con uno de los dos insumos
+    (UNO_X_DOS, 0.08),
+    (UNO_X_DOS | DE_CONSENSO, 0.08),
+])
+@pytest.mark.parametrize("con_fila", [True, False])
+def test_derivada_hereda_el_consenso_de_sus_insumos(consenso, umbral, con_fila):
+    extra = {OVER: 0.50} | ({"BTTS:si": 0.55} if con_fila else {})
+    x = _analizar(extra, consenso=consenso, sin_mercado=["BTTS:si"] if con_fila else [], **MERCADO)["BTTS:si"]
+    assert x.umbral == pytest.approx(umbral) and x.cuota_min == pytest.approx((1 + umbral) / x.p)
+
+
+def test_derivada_va_etiquetada_y_sin_bandera_de_valor():
+    """Sin p de mercado propia el motor no apuesta: el panel la enseña como estimación y nunca «con valor»."""
+    cfg = CFG | {"sugerencias": CFG["sugerencias"] | {"max_por_partido": 99}}
+    r = _analizar({OVER: 0.50, "BTTS:si": 0.55}, {"BTTS:si": 2.40, OVER: 2.40}, sin_mercado=["BTTS:si"], cfg=cfg, **MERCADO)
+    x = r["BTTS:si"]
+    assert x.ev > x.umbral and x.p > CFG["sugerencias"]["valor_p_min"]        # lo único que le falta es mercado propio
+    assert x.derivada is True and x.valor is False and x.cuota_min_estimada is True
+    assert r[OVER].derivada is False and r[OVER].valor is True and r[OVER].cuota_min_estimada is False
+    fila = next(j for j in r["_info"]["jugadas"] if j["seleccion"] == "BTTS:si")
+    assert fila["derivada"] is True and fila["cuota_min_estimada"] is True
+
+
+def test_doble_oportunidad_con_mercado_puede_tener_valor():
+    """Su p es la suma del 1X2 de mercado y el motor sí la apuesta: panel y motor dicen lo mismo."""
+    x = _analizar({"DC:1X": 0.75}, {"DC:1X": 1.44})["DC:1X"]
+    assert x.derivada and x.valor is True and x.cuota_min_estimada is False
+
+
+def test_el_texto_del_panel_marca_la_cuota_estimada():
+    r = _analizar({OVER: 0.58, "BTTS:si": 0.55}, sin_mercado=["BTTS:si"], **MERCADO)
+    pan = {"fecha": "2026-11-08", "rompe": [], "v3": None}
+    con, sin = (texto_panel(pan | {"mejores": [asdict(r[s])]}) for s in ("BTTS:si", OVER))
+    assert f"mín {r['BTTS:si'].cuota_min:.2f} (estimada)" in con and "estimada" not in sin
 
 
 # ------------------------------------------------------------------ EV y marca de valor
