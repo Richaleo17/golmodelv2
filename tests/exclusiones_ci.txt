@@ -4,6 +4,3 @@
 
 # Motivo: mide segundos de reloj; en una máquina cargada o lenta se pasa del límite.
 tests/test_dependencia.py::test_presupuesto_tiempo
-
-# Motivo: compara decimales bit a bit con valores capturados en otra máquina; el último bit cambia con el procesador y NumPy.
-tests/test_mc_unificado.py::test_valores_dorados_de_la_ruta_de_tickets_no_cambiaron_con_la_unificacion

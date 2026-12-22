@@ -12,10 +12,9 @@ import yaml
 RAIZ = Path(__file__).resolve().parents[1]
 VARIABLE = "GOLMODEL_TEST_ADMIN_DSN"
 SIN_BASE = "postgresql://postgres@127.0.0.1:1/postgres?connect_timeout=2"       # puerto 1: nadie escucha
-# Las dos previstas. La lista solo se encoge: al corregir una prueba se borra de aquí y de tests/exclusiones_ci.txt.
+# La única que queda. La lista solo se encoge: al corregir una prueba se borra de aquí y de tests/exclusiones_ci.txt.
 EXCLUSIONES_CONOCIDAS = {
     "tests/test_dependencia.py::test_presupuesto_tiempo",
-    "tests/test_mc_unificado.py::test_valores_dorados_de_la_ruta_de_tickets_no_cambiaron_con_la_unificacion",
 }
 
 
