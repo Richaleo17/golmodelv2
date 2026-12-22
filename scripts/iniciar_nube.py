@@ -18,9 +18,14 @@ from golmodel.api import seguridad
 
 RAIZ = Path(__file__).resolve().parents[1]
 ESPERA_CONEXION_S = 10      # cada intento de conexión
-ESPERA_BASE_S = 60          # en total: la base puede tardar en aceptar conexiones
+ESPERA_BASE_S = 60          # seguidos sin que la base conteste: puede tardar en aceptar conexiones, o reiniciarse a media espera
 ESPERA_TURNO_S = 300        # en total: otro proceso está migrando, o el contenedor anterior ocupa una tabla
 PAUSA_S = 2
+# Lo que trae db/seed.sql. Una parte también la agregan las migraciones y la ingesta: los datos iniciales entraron solo si está todo.
+SEMILLA = {
+    ("ligas", "codigo"): ("EPL", "SA", "MX1", "MLS", "BR1", "LL", "BUN", "L1", "ERE", "BEL", "POR", "MXF"),
+    ("casas_apuestas", "clave"): ("pinnacle", "bet365", "promedio", "maximo", "manual"),
+}
 # El texto del error de conexión trae el servidor y el usuario, y a veces un trozo de la clave: se dice el motivo, no el texto.
 MOTIVOS = (
     ("password authentication failed", "la base rechazó el usuario o la clave"),
@@ -33,12 +38,13 @@ MOTIVOS = (
 
 
 def _pendientes(conn: psycopg.Connection) -> list[str]:
-    """Qué falta de lo que trae una base nueva. La casa `manual` solo la crea db/seed.sql: sin ella, los datos iniciales no entraron."""
+    """Qué archivos faltan de los que arman una base nueva."""
     with migraciones.paso(conn, "revisar la base"):
         if conn.execute("SELECT to_regclass('golmodel.ligas') IS NULL AS falta").fetchone()["falta"]:
             return ["db/schema.sql", "db/seed.sql"]
-        if conn.execute("SELECT NOT EXISTS (SELECT 1 FROM golmodel.casas_apuestas WHERE clave = 'manual') AS falta").fetchone()["falta"]:
-            return ["db/seed.sql"]
+        for (tabla, columna), claves in SEMILLA.items():
+            if conn.execute(f"SELECT count(*) AS n FROM golmodel.{tabla} WHERE {columna} = ANY(%s)", (list(claves),)).fetchone()["n"] < len(claves):
+                return ["db/seed.sql"]
     return []
 
 
@@ -53,18 +59,18 @@ def preparar(conn: psycopg.Connection) -> None:
     print(f"Base al día. Migraciones aplicadas ahora: {', '.join(hechas) or 'ninguna'}.", flush=True)
 
 
-def _intentar(destino: str) -> tuple[str, float] | None:
-    """None si la base quedó lista; si no, el motivo y durante cuántos segundos vale la pena seguir intentando."""
+def _intentar(destino: str) -> tuple[str, float, bool] | None:
+    """None si la base quedó lista; si no, el motivo, durante cuántos segundos vale la pena seguir intentando y si la base contestó."""
     try:
         conn = db.conectar(destino)
     except (psycopg.Error, OSError, ValueError) as e:
         motivo = next((m for texto, m in MOTIVOS if texto in str(e)), f"{type(e).__name__}; revisa DATABASE_URL")
-        return f"no se pudo conectar a la base: {motivo}", ESPERA_BASE_S if isinstance(e, psycopg.OperationalError) else 0
+        return f"no se pudo conectar a la base: {motivo}", ESPERA_BASE_S if isinstance(e, psycopg.OperationalError) else 0, False
     with contextlib.closing(conn):
         try:
             preparar(conn)
         except migraciones.Fallo as e:
-            return str(e), ESPERA_TURNO_S if e.pasajero else 0
+            return str(e), ESPERA_TURNO_S if e.pasajero else 0, True
     return None
 
 
@@ -83,9 +89,12 @@ def main() -> int:
               file=sys.stderr)
         return 1
     inicio, dicho = time.monotonic(), None
+    contesto = inicio                         # la última vez que la base contestó: un reinicio corto no se suma a lo que ya se esperó
     while pendiente := _intentar(destino):
-        motivo, limite = pendiente
-        if time.monotonic() - inicio >= limite:
+        motivo, limite, contesta = pendiente
+        if contesta:
+            contesto = time.monotonic()
+        if time.monotonic() - (inicio if contesta else contesto) >= limite:
             print(f"ARRANQUE DETENIDO: {motivo}.", file=sys.stderr, flush=True)
             return 1
         if motivo != dicho:

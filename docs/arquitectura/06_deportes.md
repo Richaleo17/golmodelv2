@@ -25,7 +25,7 @@ Un deporte `<x>` es un paquete `src/golmodel/motor_<x>/` con:
 Reglas del contrato:
 1. Las cuatro funciones existen y reciben `conn` como primer parámetro.
 2. El paquete solo importa del proyecto: `ingesta.proveedores.http`, `modelos.devig`, `motor.valor`, `motor.bankroll`,
-   `momios` y `config`; cuando existan (objetivo), también `casas` y `modelos.lineas`. Es la fila `motor_<x>` de R1
+   `momios`, `config` y `casas`; cuando exista (objetivo), también `modelos.lineas`. Es la fila `motor_<x>` de R1
    ([02](02_capas_y_dependencias.md)).
 3. Solo escribe tablas con su prefijo (`<x>_`), creadas por su propia migración, y nadie más las escribe.
 4. Fuera del paquete, un deporte solo se importa desde las entradas (`api`, `jobs`) y desde

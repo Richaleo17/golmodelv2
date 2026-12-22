@@ -1,6 +1,7 @@
 # ADR 0006 · Una puerta de red, cadenas de respaldo y presupuesto
 
-- **Estado:** propuesto. Dice cómo debe ser. El estado de R17 y R28 es reservado.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  Dice cómo debe ser. El estado de R17 y R28 es reservado.
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R4, R5, R17, R28
 

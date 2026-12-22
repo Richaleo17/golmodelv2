@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import psycopg
 
+from golmodel.integracion import beta as modo_beta
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos.matriz import Matriz, matriz_marcadores
 from golmodel.modelos.mercados import PUSH
@@ -15,7 +16,7 @@ from golmodel.momios import cuota_min_mostrada
 from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, cuota_minima, ev, ev_con_push, p_suficiente
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
 from golmodel.servicios.prediccion import (
-    EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, p_decision, stake_comprometido, vigente,
+    EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, motivo_sin_stake, p_decision, stake_comprometido, vigente,
 )
 from golmodel import repositorio as repo
 
@@ -208,8 +209,8 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
     Los partidos del día son los del panel. Uno que quedó fuera de ese conteo solo aparece si tiene picks, con el motivo en
     `fuera_del_conteo` y sin predicción ni mercados: el motor sigue contando su stake. Cada pick dice, con las reglas de
     `prediccion.recalcular`, si se sigue revaluando (`abierto`) y si ocupa su parte del tope diario (`en_tope`), y cuál fue la última
-    decisión sobre él (`decision`: apostado, descartado o anulado). `exposicion_dia_u` es el total del día según el motor y es
-    igual en todos los partidos."""
+    decisión sobre él (`decision`: apostado, descartado o anulado). `exposicion_dia_u` es el total del día según el motor, con el
+    Ticket V3, y es igual en todos los partidos."""
     zona = ZoneInfo(cfg["zona_horaria"])
     exposicion = stake_comprometido(conn, d)
     salida = []
@@ -322,20 +323,24 @@ def decision_v3(conn, d: date) -> dict | None:
         v = conn.execute("""SELECT estado, categoria, motivo FROM auditoria_decisiones WHERE componente = 'cerebro2'
                             AND ticket_id = %s ORDER BY id DESC LIMIT 1""", (fila["ticket_id"],)).fetchone()
         ver = None if v is None else {"estado": v["estado"], "categoria": v["categoria"], "motivo": v["motivo"]}
-    aud = fila["payload"]["auditoria"]
+    aud, ticket, exposicion = (fila["payload"].get(k) for k in ("auditoria", "ticket", "exposicion"))
     beta = fila["payload"].get("beta")                       # sello BETA + banner guardados al decidir (integracion/beta.py); None si no se solicitó
-    beta_ok = bool(beta and beta.get("efectivo"))
-    return {"dia": d.isoformat(), "estado": ver["estado"] if ver else "ABSTENCION", "estado_tickets": fila["estado"],
+    sello, estado = modo_beta.sello(beta), ver["estado"] if ver else "ABSTENCION"
+    if ticket:                                               # el stake que se muestra es el que ocupa el tope diario; el payload guarda además el que dio Kelly
+        lleva = motivo_sin_stake(estado, sello, ticket["promovible"], exposicion) is None
+        ticket = {**ticket, "stake_u": (exposicion or ticket)["stake_u"] if lleva else 0.0}
+    return {"dia": d.isoformat(), "estado": estado, "estado_tickets": fila["estado"],
             "motivo": fila["motivo"], "categoria": fila["categoria"], "veredicto": ver,
             "modo_experimental": fila["modo_experimental"], "techo_estado": fila["techo_estado"],
             "calibrado_con": fila["calibrado_con"], "info_asof": fila["info_asof"], "ticket_id": fila["ticket_id"],
-            "n_candidatas": aud["n_candidatas"], "ticket": fila["payload"]["ticket"],
-            "advertencia": beta["banner"] if beta_ok else ADVERTENCIA_V3, "beta": beta, "sello": beta["sello"] if beta_ok else None}
+            "n_candidatas": aud["n_candidatas"], "ticket": ticket, "exposicion": exposicion,
+            "advertencia": beta["banner"] if sello else ADVERTENCIA_V3, "beta": beta, "sello": sello}
 
 
 def _ticket_v3_como_parlay(conn, dec: dict) -> dict:
     """Misma forma que una fila de `parlays_sugeridos` (la UI y la API ya la consumen) + campos V3. Presentación, no modelo."""
     t = dec["ticket"]
+    sin_stake = motivo_sin_stake(dec["estado"], dec.get("sello"), t.get("promovible"), dec.get("exposicion"))
     bloques = []
     for k, pt in enumerate(t["piernas"], start=1):
         sels = pt["selecciones"]
@@ -353,9 +358,8 @@ def _ticket_v3_como_parlay(conn, dec: dict) -> dict:
     return {"id": None, "fuente": "v3", "ranking": 1, "n_bloques": t["n"], "dia": dec["dia"],
             "p_parlay": t["p_conservadora"], "p_media": t["p_media"], "p_independencia": t["p_independencia"], "lift": t["lift"],
             "cuota_combinada": t["cuota_combinada"], "cuota_justa": 1.0 / t["p_conservadora"], "ev": t["ev_cons"],
-            "stake_u": t["stake_u"],
-            # solo promovible con el modo Beta EFECTIVO (calibración oos_real, sin techo) y si el auditor lo APROBÓ; con modo_experimental nunca
-            "es_apuesta_del_dia": bool(dec.get("sello") and dec["estado"] == "APROBADO" and t.get("promovible")),
+            "stake_u": 0.0 if sin_stake else t["stake_u"], "stake_motivo": sin_stake,
+            "es_apuesta_del_dia": sin_stake is None,
             "sello": dec.get("sello"), "beta": dec.get("beta"),
             "estado": dec["estado"], "techo_estado": dec["techo_estado"], "modo_experimental": dec["modo_experimental"],
             "calibrado_con": dec["calibrado_con"], "advertencia": dec["advertencia"], "bloques": bloques,
@@ -459,7 +463,8 @@ def resumen_texto(conn, cfg: dict, d: date, ahora: datetime) -> str:
     L += ["", "## Parlays"]
     pls = parlays(conn, d)
     L += [f"- #{x['ranking']} {x['n_bloques']} bloques · P {100 * x['p_parlay']:.1f}% · cuota {float(x['cuota_combinada']):.2f} "
-          f"· EV {100 * x['ev']:+.1f}% · stake {x['stake_u']} u" for x in pls] or ["- (ninguno)"]
+          f"· EV {100 * x['ev']:+.1f}% · " + (f"sin stake ({x['stake_motivo']})" if x.get("stake_motivo") else f"stake {x['stake_u']} u")
+          for x in pls] or ["- (ninguno)"]
     k = clv(conn, cfg)["criterio"]
     L += ["", "## CLV (¿le gana al mercado?)",
           f"- Partidos con CLV: {k['partidos_independientes']}/{k['minimo']} · CLV medio {k['clv_ev_medio']} · "

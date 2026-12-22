@@ -83,6 +83,7 @@ class Apuesta:
     log_crec: float                 # con el stake propuesto
     stake_final_u: float = 0.0
     nota: str = ""
+    entera: bool = False            # no se recorta: cabe completa o queda sin stake
 
 
 @dataclass
@@ -94,7 +95,7 @@ class Asignacion:
 
 def asignar_exposicion(apuestas: list[Apuesta], *, max_diaria_u: float,
                        max_simples_por_partido: int = 1) -> Asignacion:
-    """Llena el límite diario en orden de crecimiento logarítmico; la última se recorta.
+    """Llena el límite diario en orden de crecimiento logarítmico; la última se recorta, salvo una `entera`, que cabe completa o no entra.
 
     Simples y parlays comparten el límite. Un partido que aparece en varias
     apuestas cuenta en cada una (exposición correlacionada).
@@ -126,6 +127,10 @@ def asignar_exposicion(apuestas: list[Apuesta], *, max_diaria_u: float,
                 continue
         if restante <= 0:
             a.nota = "límite diario alcanzado"
+            excluidas.append(a)
+            continue
+        if a.entera and round(a.stake_u, 3) > restante:
+            a.nota = f"no cabe en el límite diario ({a.stake_u} > {restante})"
             excluidas.append(a)
             continue
         a.stake_final_u = round(min(a.stake_u, restante), 3)

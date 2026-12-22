@@ -55,11 +55,11 @@ Las de integración necesitan PostgreSQL vía `GOLMODEL_TEST_ADMIN_DSN`; sin él
 
 - **Solo las que no usan base:** `pytest $(grep -v '^#' tests/suite_rapida.txt)`, o `pytest -m "not base"`.
 - **En cada pull request y en cada cambio a `main`** corren los jobs `pruebas` (todo, con base) y `rapida` (sin base). `tests/exclusiones_ci.txt` lista las pruebas que ahí no bloquean, con su motivo.
-- **`pruebas` suma seis partes.** La suite corre repartida en `parte 1` a `parte 6`, al mismo tiempo; si `pruebas` sale en rojo, la falla está en la parte en rojo. Para repetir una en tu computadora: `pytest --parte=2/6` (con la misma base de pruebas). Un archivo de prueba nuevo entra solo. Si las partes se acercan a su tope de 30 minutos, se agrega una en `.github/workflows/pruebas.yml`: el número en `matrix` y su línea en `outputs`.
+- **`pruebas` suma seis partes.** La suite corre repartida en `parte 1` a `parte 6`, al mismo tiempo; si `pruebas` sale en rojo, la falla está en la parte en rojo; si ninguna parte está en rojo, falló la suma y el motivo sale en el propio job `pruebas`. GitHub crea ese check cuando terminan las partes. Para repetir una en tu computadora: `pytest --parte=2/6` (con la misma base de pruebas). Un archivo de prueba nuevo entra solo. Si las partes se acercan a su tope de 30 minutos, se agrega una en `.github/workflows/pruebas.yml`: el número en `matrix` y su línea en `outputs`.
 - **Cada noche** corre `nocturna`: todo, también las excluidas. Es informativa: si algo falla lo deja como aviso en la pestaña Actions y no detiene despliegues.
 
 ```bash
-psql -f db/tests/test_schema.sql
+psql -v ON_ERROR_STOP=1 -f db/tests/test_schema.sql
 ```
 Corre las pruebas del esquema.
 
@@ -80,8 +80,8 @@ Cambia `TuClaveAdmin` y `ClaveParaTuAmigo` por claves largas, **solo letras y n�
 - **Llave de las sesiones** (`APP_SECRET`, la crea el segundo comando): la pantalla completa (8501) y la API la comparten para reconocerse; si falta, la pantalla te dice cómo crearla. No la escribes al entrar ni se la das a nadie.
 - **Administrador** (`APP_PASSWORD`): todo, incluido actualizar, capturar cuotas y resolver nombres.
 - **Consulta** (`APP_VIEWER_PASSWORD`): ve todo, no puede cambiar nada. Es la que le das a tu amigo.
-- En el login puedes marcar **"Recordarme en este dispositivo (30 días)"**: el enlace de esa pestaña queda como llave; agrégala a la pantalla de inicio de tu celular. No compartas ese enlace.
-- 5 intentos fallidos en 10 minutos bloquean el acceso 5 minutos; entrar bien no borra los fallos anteriores. Cambiar cualquier contraseña o `APP_SECRET` cierra **todas** las sesiones y los enlaces "recordados", también los de quien no cambió de clave: cada quien vuelve a entrar.
+- La pantalla completa (8501) no recuerda la sesión: pide la contraseña cada vez que la abres o la recargas. La app del celular (`:8000/app/`) sí te recuerda 30 días en ese dispositivo. Un enlace guardado de antes, con `?s=`, sigue abriendo la pantalla completa hasta que venza (30 días desde que se creó): es una llave, así que no lo compartas y bórralo de tus favoritos. Si lo compartiste, cambia `APP_SECRET`.
+- 5 intentos fallidos en 10 minutos bloquean el acceso 5 minutos; entrar bien no borra los fallos anteriores. Cambiar cualquier contraseña o `APP_SECRET` cierra **todas** las sesiones y los enlaces guardados, también los de quien no cambió de clave: cada quien vuelve a entrar.
 
 **En tu WiFi (casa):**
 ```bash

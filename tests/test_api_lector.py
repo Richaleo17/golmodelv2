@@ -182,6 +182,9 @@ def _avisos_de_la_app() -> list[str]:
           enumerate([("1X2:1", 2.0), ("OU:2.5:over", 1.25), ("AH:-1.0:local", 2.0), ("BTTS:si", 0.0), ("DC:1X", 2.0), ("ANOTA:local:si", 1.5), ("1X2:X", float("nan"))])]
     for tope in (3.0, 2.0):
         salida += [f"{a.id}: {a.nota}" for a in asignar_exposicion(ap, max_diaria_u=tope, max_simples_por_partido=1).excluidas if a.nota]
+    for stake, tope in ((0.5, 0.0), (0.5, 0.2), (0.0, 1.0), (float("nan"), 1.0)):                                     # el Ticket V3: completo o nada
+        ticket = Apuesta("v3:2026-11-28", "parlay", frozenset({1, 2}), stake, 0.1, entera=True)
+        salida += [f"{a.id}: {a.nota}" for a in asignar_exposicion([ticket], max_diaria_u=tope).excluidas]
     return sorted(set(salida))
 
 

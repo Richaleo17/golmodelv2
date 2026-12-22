@@ -123,13 +123,19 @@ def generar_decision_v3(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3: 
     return DecisionV3(dia, ahora, cands, salida, veredicto, error, modo_beta.resolver(cfg_v3, version_cal)[2])
 
 
-def persistir(conn, d: DecisionV3) -> dict:
-    """Guarda en auditoria_decisiones / evaluaciones_riesgo (migración 004). Falla en voz alta si no está aplicada."""
+def persistir(conn, d: DecisionV3, exposicion: dict | None = None, en_juego: list[int] | None = None) -> dict:
+    """Guarda en auditoria_decisiones / evaluaciones_riesgo (migración 004). Falla en voz alta si no está aplicada.
+    `exposicion` (solo de un ticket apostable): el stake que le tocó dentro del tope diario y su nota (`prediccion._lugar_en_el_tope`).
+    `en_juego` (solo si el día ya tuvo un ticket con stake): los ids de las decisiones cuyos tickets siguen en el tope después de esta."""
     ids = {}
     if d.salida is not None:
         extra = {"dia": d.dia.isoformat()}
         if d.beta and d.beta.get("solicitado"):                  # sello BETA + banner en auditoria_decisiones.payload (también si no surtió efecto: queda el motivo)
             extra["beta"] = d.beta
+        if exposicion is not None:
+            extra["exposicion"] = exposicion
+        if en_juego is not None:
+            extra["en_juego"] = en_juego
         ids["tickets"] = persistencia.guardar_decision_tickets(conn, d.salida, payload_extra=extra)
         if d.veredicto is not None:
             ids["cerebro2"] = persistencia.guardar_veredicto(conn, d.veredicto)

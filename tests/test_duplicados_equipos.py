@@ -129,3 +129,29 @@ def test_fusionar_equipo_no_pierde_filas_si_una_tabla_no_se_puede_mover(bd):
     out = fusionar_equipo(bd, dup, a)
     assert out["borrado"] is True and bd.execute("SELECT equipo_id FROM equipo_alias WHERE nombre_externo = 'Real Madrid'").fetchone()["equipo_id"] == a
     assert fusionar_equipo(bd, a, a) == {}                                                   # fundir un equipo consigo mismo no hace nada
+
+
+def test_fusionar_equipo_respeta_los_parametros_de_un_modelo_ya_usado(bd):
+    """Los parámetros de una versión del modelo no se cambian. El duplicado que los tiene se queda, sin nombres ni partidos: todo lo demás
+    pasa al equipo de la liga, y no se vuelve a intentar."""
+    ll = _liga(bd, "LL")
+    madrid, celta = _equipo_liga(bd, "LL", "Real Madrid", "España"), _equipo_liga(bd, "LL", "Celta", "España")
+    dup = _duplicado_mercado(bd, "Real Madrid")
+    bd.execute("INSERT INTO equipo_temporada (equipo_id, liga_id, temporada) VALUES (%s, %s, '2026-2027')", (dup, ll))
+    pid = bd.execute("INSERT INTO partidos (liga_id, temporada, inicio, local_id, visitante_id) VALUES (%s, '2026-2027', now(), %s, %s) RETURNING id",
+                     (ll, dup, celta)).fetchone()["id"]
+    v = bd.execute("""INSERT INTO versiones_modelo (origen, tipo_ajuste, datos_hasta, n_partidos, hiperparametros, config, config_hash, codigo_version)
+                      VALUES ('produccion', 'diario', now(), 1, '{}', '{}', 'x', 'x') RETURNING id""").fetchone()["id"]
+    bd.execute("INSERT INTO parametros_equipo (version_id, equipo_id, liga_id, ataque, defensa, peso_efectivo) VALUES (%s, %s, %s, 0.3, 0.1, 5)",
+               (v, dup, ll))
+    bd.commit()
+    parametros = bd.execute("SELECT * FROM parametros_equipo").fetchall()
+
+    assert repo.reparar_duplicados_mercado(bd) == [("Real Madrid", dup, madrid)]
+    assert bd.execute("SELECT * FROM parametros_equipo").fetchall() == parametros
+    assert bd.execute("SELECT local_id FROM partidos WHERE id = %s", (pid,)).fetchone()["local_id"] == madrid
+    for tabla in ("equipo_alias", "equipo_temporada"):
+        assert bd.execute(f"SELECT DISTINCT equipo_id AS e FROM {tabla} WHERE equipo_id IN (%s, %s)", (dup, madrid)).fetchall() == [{"e": madrid}]
+    assert bd.execute("SELECT 1 FROM equipos WHERE id = %s", (dup,)).fetchone()
+    assert repo.reparar_duplicados_mercado(bd) == []
+    assert ResolverEquipos(bd).resolver("odds_api", "Real Madrid", ll) == madrid

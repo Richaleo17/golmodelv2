@@ -391,9 +391,81 @@ def test_la_cuota_minima_se_pinta_como_llega_del_servidor():
     assert js.count("${cuotaMin(") == 2 and "CUOTA MÍN. ${num(m.cuota_min_mostrar)}" in js
 
 
+def test_el_ticket_v3_pinta_su_stake_solo_si_lo_lleva():
+    """Si lleva stake lo dice el servicio (`stake_motivo`); la pantalla no lo decide."""
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert js.count("p.stake_u") == 1 and '${p.stake_motivo ? "—" : num(p.stake_u) + " u"}' in js and "Sin stake: ${esc(p.stake_motivo)}" in js
+
+
 def test_el_html_no_trae_scripts_en_linea_ni_manejadores_inline():
     html = (WEB / "index.html").read_text(encoding="utf-8")
     assert not re.search(r"<script(?![^>]*\bsrc=)", html) and not re.search(r"\son[a-z]+=", html)
+
+
+# ------------------------------------------------------------------ cabeceras de la PWA
+def _csp(cli) -> dict[str, list[str]]:
+    partes = [p.split() for p in cli.get("/app/").headers["content-security-policy"].split(";")]
+    assert len({p[0] for p in partes}) == len(partes)                                          # el navegador ignora una directiva repetida
+    return {p[0]: p[1:] for p in partes}
+
+
+@pytest.mark.parametrize("metodo,ruta,enviar,estado", [
+    ("GET", "/app/", {}, 200), ("GET", "/app/app.js", {}, 200), ("GET", "/app/sw.js", {}, 200), ("GET", "/app/manifest.webmanifest", {}, 200),
+    ("HEAD", "/app/", {}, 200), ("GET", "/app/icon.svg", {"If-None-Match": "etag"}, 304), ("GET", "/app/no-existe.png", {}, 404), ("GET", "/app", {}, 307),
+    ("POST", "/app/", {}, 405),
+])
+def test_cabeceras_de_seguridad(cli, metodo, ruta, enviar, estado):
+    if enviar:
+        enviar = {"If-None-Match": cli.get(ruta).headers["etag"]}
+    r = cli.request(metodo, ruta, headers=enviar, follow_redirects=False)
+    assert r.status_code == estado
+    assert "script-src 'self'" in r.headers["content-security-policy"]
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["cache-control"] == "no-cache"
+
+
+def test_un_error_de_la_parte_estatica_tambien_lleva_las_cabeceras(monkeypatch):
+    async def falla(*_):
+        raise RuntimeError("detalle interno")
+    monkeypatch.setattr(main.StaticFiles, "get_response", falla)
+    r = TestClient(main.app, raise_server_exceptions=False).get("/app/")
+    assert r.status_code == 500 and "detalle interno" not in r.text and "incidente" in r.json()
+    assert "script-src 'self'" in r.headers["content-security-policy"] and r.headers["x-content-type-options"] == "nosniff"
+
+
+@pytest.mark.parametrize("ruta", ["/docs", "/openapi.json", "/salud", "/auth/estado", "/no-existe"])
+def test_la_csp_es_solo_de_la_pwa(cli, ruta):
+    """/docs carga su propia pantalla de otro origen, y quien usa la API no necesita estas cabeceras."""
+    r = cli.get(ruta)
+    assert "content-security-policy" not in r.headers and "referrer-policy" not in r.headers
+
+
+def test_la_csp_deja_cargar_lo_que_usa_la_pwa_y_nada_mas(cli):
+    """Cada origen que aparece en web/ está en su directiva: sin escudos, sin fuentes o sin subir el boleto la app no sirve. Y no sobra ninguno."""
+    csp = _csp(cli)
+    html, css, js = ((WEB / a).read_text(encoding="utf-8") for a in ("index.html", "app.css", "app.js"))
+    externos = {f"https://{h}" for h in re.findall(r"https:(?://|\\/\\/)([\w.-]+\.[a-z]+)", html + css + js)}
+    assert externos == {o for origenes in csp.values() for o in origenes if o.startswith("https:")}
+    hojas = set(re.findall(r'<link href="(https://[\w.-]+)[^>]*rel="stylesheet"', html))
+    assert hojas and hojas <= set(csp["style-src"]) and hojas <= set(csp["style-src-elem"])
+    assert csp["font-src"] == ["https://fonts.gstatic.com"]
+    escudos = set(re.findall(r"`(https://[\w.-]+)/", js))
+    assert escudos == {"https://a.espncdn.com", "https://flagcdn.com"} and escudos <= set(csp["img-src"])      # `background-image` también es img-src
+    assert "URL.createObjectURL(archivo)" in js and "blob:" in csp["img-src"]                                    # la foto del boleto
+    assert "url(" not in css                                                                                      # las hojas no cargan imágenes
+    for directiva in ("default-src", "script-src", "img-src"):
+        assert "'self'" in csp[directiva]                                                                         # API, service worker, manifiesto e iconos
+
+
+def test_la_csp_no_deja_correr_nada_en_linea(cli):
+    csp = _csp(cli)
+    assert csp["script-src"] == ["'self'"] and "'unsafe-inline'" not in csp["style-src-elem"]
+    assert [d for d, v in csp.items() if "'unsafe-inline'" in v] == ["style-src"]                                 # solo atributos `style`: barras y colores
+    for d in ("object-src", "base-uri", "form-action", "frame-ancestors"):
+        assert csp[d] == ["'none'"]
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert "<style" not in html and "style=" not in html and "http-equiv" not in html
 
 
 # ------------------------------------------------------------------ la pantalla completa (Streamlit) con la API ya protegida

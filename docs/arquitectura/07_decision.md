@@ -25,7 +25,8 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
   calibrado (`servicios/prediccion.py::construir_mercado`). Es una excepción conocida de R32. En las demás competiciones
   «solo mercado» α es 0.
 - Las tarjetas del Diario aplican encima la calibración por KPI cuando está activa (`servicios/calibracion_kpi.py`) y
-  conservan la probabilidad original.
+  conservan la probabilidad original. Hoy está en modo sombra (`calibracion_kpi.modo` en `config/config.yaml`): se calcula y
+  se guarda, pero no cambia ninguna cifra.
 - Quien muestre o use una probabilidad dice cuál de las tres es. Código nuevo no inventa una cuarta (requiere ADR).
 
 ## Casa de referencia y casa de ejecución
@@ -48,6 +49,10 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
   fórmula general, con devolución (push) o sin ella; sin devolución, `p_pierde = 1 − p_gana` y se reduce a
   `(1 + umbral) / p_gana`. La pantalla muestra su equivalente en cuota bruta de la casa (la neta entre 0.93), redondeado
   hacia arriba. Ejemplo: gana 0.50, pierde 0.30, se devuelve 0.20 y el umbral es 4%: neta 1.68, bruta 1.81.
+- **Lo que ya se cumple en el fútbol:** la cuota mínima del panel, el detalle, los mosaicos y los parlays sale de una sola
+  función, `motor/valor.py::cuota_minima`, con el umbral de cada selección. El servidor la redondea hacia arriba, en decimal
+  y en americano (`momios.py::momio_minimo`), y las pantallas solo la pintan. Las cuentas netas ya están en
+  `motor/`, pero ninguna cifra las usa todavía: descontar el impuesto sigue como (objetivo).
 - El perfil de impuestos y la casa **no** entran a la huella del modelo; **sí** entran a la huella de las reglas de
   decisión, para no mezclar regímenes al medir.
 
@@ -58,10 +63,10 @@ pruebas de cada calibrador (R32).
 
 | Regla | Dónde se incumple hoy |
 |---|---|
-| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/sugerencias.py`, `servicios/parlays_usuario.py`, `servicios/boleto.py`, `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/mercados.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py`, `web/app.js` |
-| R29 · usa las funciones de `motor/`, pero con cuota bruta | `servicios/prediccion.py`, `servicios/vistas.py` |
+| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/sugerencias.py`, `servicios/boleto.py`, `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/mercados.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py`, `web/app.js` |
+| R29 · usa las funciones de `motor/`, pero con cuota bruta | `servicios/prediccion.py`, `servicios/vistas.py`, `servicios/parlays_usuario.py` |
 | R30 | `servicios/prediccion.py`, `servicios/sugerencias.py`, `servicios/captura.py`, `servicios/vistas.py`, `servicios/liquidacion.py`, `integracion/candidatas.py`, `integracion/mercados_extendidos.py`, `api/main.py` |
-| R32 · los elige el código en cada calibración | α de clubes (`servicios/modelo.py::calibrar_alpha`), ξ y `w_xg` (`servicios/modelo.py::calibrar`), Elo (`modelos/elo_clubes.py`), calibración por KPI (`servicios/calibracion_kpi.py`) |
+| R32 · los elige el código en cada calibración | α de clubes (`servicios/modelo.py::calibrar_alpha`), ξ y `w_xg` (`servicios/modelo.py::calibrar`), Elo (`modelos/elo_clubes.py`) |
 | R32 · valores fijos de `config/config.yaml`, puestos antes de esta norma | α de selecciones nacionales (`selecciones_modelo.alpha`) y los demás coeficientes de `selecciones_modelo`, `factores_partido`, `nfl` y `tenis` |
 
 ## El recorrido
@@ -136,12 +141,13 @@ parte» u «(objetivo)». Lo marcado «precisión» aclara la promesa original.
    probabilidades. Con córners o jugadores tampoco se multiplica: la conjunta sale de `motor/dependencia_mercados.py`.
 4. **Margen.** Se quita antes de comparar. Sin Pinnacle, `p_mercado` es la mediana sin margen de 3 o más casas y el umbral
    de los picks sube 0.02. Con menos de 3 casas no hay `p_mercado` y no se apuesta.
-   *(objetivo):* con consenso, α se trata siempre como no calibrado, y el panel sube el umbral selección por selección.
+   Con consenso, α se trata siempre como no calibrado, y el panel sube el umbral selección por selección.
    *Precisión (objetivo):* las 3 casas son **3 operadores independientes**, de la **misma captura** y con **edad
    máxima**.
 5. **Banca.** Kelly 0.25 en simples y 0.10 en parlays; tope de 2u por simple y 0.5u por parlay; exposición diaria máxima
-   de 5u. *Precisión (objetivo):* el tope diario cuenta todo pick del día con stake, liquidado o no, salvo anulado o
-   descartado, e incluye el Ticket V3.
+   de 5u. *Precisión:* el tope diario cuenta todo pick del día con stake, liquidado o no, salvo anulado o descartado, e
+   incluye el Ticket V3. Si no cabe todo, el orden es: lo ya comprometido, luego el ticket del día y al final las simples
+   nuevas (`servicios/prediccion.py::recalcular`).
 6. **CRS.** Veta las selecciones del favorito con CRS de 70 o más. La probabilidad mostrada no se altera (modo sombra).
 7. **Hándicap asiático** ±1.0 y ±1.5 con devolución (push) correcta.
 8. **Un resultado sin confirmar no liquida. En parte.** La liquidación solo toma resultados confirmados y sin conflicto; lo
@@ -161,8 +167,9 @@ parte» u «(objetivo)». Lo marcado «precisión» aclara la promesa original.
     por texto y en cualquier otra competición femenil.
 13. **Dinero real** solo con 300 o más partidos independientes y la cota inferior del CLV medio mayor que 0.
     *Precisión (objetivo; [ADR 0017](adr/0017-regla-de-dinero-real.md), sin firmar):* el CLV es **neto**, de la casa de
-    ejecución y de un solo conjunto de reglas; se mira solo en hitos fijos, con corrección por varias miradas y error
-    agrupado por semana; los parlays cuentan por boleto; existe el estado «No».
+    ejecución y de un solo conjunto de reglas; los picks cuyo cierre se midió con el consenso de casas no cuentan para el veredicto y
+    se reportan aparte; se mira solo en hitos fijos, con corrección por varias miradas y error agrupado por semana; los
+    parlays cuentan por boleto; existe el estado «No».
 14. **Acceso.** Dos roles, administrador y lector; el lector no modifica nada; sin credenciales configuradas la app no
     muestra datos; hay freno a los intentos fallidos; cambiar una contraseña cierra las sesiones. Estado: reservado.
 15. **Diagnóstico.** Sin su token no responde, solo hace consultas fijas y no muestra llaves. Estado: reservado.

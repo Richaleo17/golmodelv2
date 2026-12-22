@@ -49,15 +49,16 @@ def semillas() -> dict[str, dict[str, str]]:
 
 
 # Tablas que apuntan a `equipos` (db/schema.sql). `equipo_alias` se mueve aparte y `equipo_temporada` tiene llave compuesta.
+# `parametros_equipo` no va aquí: son los parámetros de un modelo ya usado y no se cambian (R9).
 TABLAS_EQUIPO = (("partidos", "local_id"), ("partidos", "visitante_id"), ("alias_pendientes", "sugerencia_id"),
                  ("jugadores", "equipo_id"), ("jugador_produccion", "equipo_id"), ("contexto_lesiones", "equipo_id"),
-                 ("alineaciones", "equipo_id"), ("calendario_equipos", "equipo_id"), ("parametros_equipo", "equipo_id"))
+                 ("alineaciones", "equipo_id"), ("calendario_equipos", "equipo_id"))
 
 
 def fusionar_equipo(conn: psycopg.Connection, viejo: int, nuevo: int) -> dict:
     """Funde el equipo duplicado `viejo` en `nuevo`: todo lo que lo apuntaba pasa a `nuevo` y `viejo` se borra si queda libre.
-    Cada tabla va en su propio punto de guardado: si una no se puede mover (llave repetida o tabla inmutable) se deja y se informa;
-    en ese caso `viejo` no se borra (nunca se pierde una fila)."""
+    Cada tabla va en su propio punto de guardado: si una no se puede mover (llave repetida) se deja y se informa; en ese caso `viejo` no
+    se borra (nunca se pierde una fila). Tampoco se borra si ya tiene parámetros en alguna versión del modelo."""
     if viejo == nuevo:
         return {}
     out: dict = {}

@@ -1,6 +1,7 @@
 # ADR 0018 · Tablas nuevas de la remodelación
 
-- **Estado:** propuesto. Todo es objetivo; falta la firma del dueño.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  Todo es objetivo.
 - **Fecha:** 2026-12-21
 - **Reglas que toca:** R0, R9, R10, R19 (sin cambios: dice cómo las cumple cada tabla nueva)
 
@@ -53,7 +54,7 @@
 | Corregir la fila original en lugar de tablas de ajuste y resultado | Rompe la inmutabilidad (ADR 0004) |
 
 ## Consecuencias
-- Las diez tareas pueden crear sus tablas sin detenerse a pedir un ADR cada una, una vez firmado este.
+- Las diez tareas pueden crear sus tablas sin detenerse a pedir un ADR cada una.
 - La base crece en 18 tablas; tres son mutables.
 - Se amplían `03_datos.md` y la lista de dueños e inmutables de `tests/test_arquitectura.py`, tabla por tabla.
 
