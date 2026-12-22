@@ -625,3 +625,18 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Datos ya guardados:** no se tocan. Los partidos terminados conservan su fase y las predicciones su CRS. La tabla es por torneo, así que los
   torneos cerrados no entran a ninguna predicción nueva. Si en el torneo en curso quedó una eliminatoria guardada como `regular`, sus equipos
   pasan de las jornadas de la liga y la motivación no se mide. Las predicciones nuevas llevan `crs_version = crs_v2`.
+
+### 2026-12-21 (e) · Lector de boletos: lista cerrada de mercados de 90 minutos
+
+* **Motivo:** la probabilidad de un boleto es la del partido completo (90 minutos). Cada fila debe ser, con certeza, de un mercado que la app calcula.
+* **Regla** (`servicios/boleto.py::clasificar`): una fila es `ok` solo si el mercado está en la lista y se entendió todo lo que dice. Lo demás es `no_soportado`, con el texto leído y sin opción de elegirlo a mano.
+  `no_reconocido` queda para un mercado de la lista al que le falta un dato.
+* **Encabezado y partido ambiguo:** si el nombre del partido trae algo de otro mercado, sus filas no entran. Si hay varios partidos posibles, se sugiere una selección solo cuando se lee igual en todos.
+  Si el mercado no entra en ninguno, la fila es `no_soportado` y no se pide elegir partido.
+* **Cuota de lo analizado:** `resolver` numera las filas («[fila 2 de 5]») al final de `texto` y la pantalla lo devuelve; con eso `analizar` sabe si la cuota total cubre filas que no recibió. Entonces usa el producto de las
+  cuotas incluidas, o no da EV si falta alguna o si quedan varias selecciones de un mismo partido, y lo avisa. Con todas las filas, la cuota total se respeta; si pasa del producto, se avisa.
+* **Nombre junto al mercado:** la liga o el partido, separados por un guion, dos puntos o paréntesis, no cambian el mercado. Las copas no están en la lista: en una final, «Ganador - Copa» puede ser el título.
+* **Promociones:** «Pago anticipado» cambia cuándo se paga y «Cuota mejorada», sola, no dice el mercado: no entran.
+* **Línea 0, 90 o «null»** en un mercado que no lleva línea: se ignora. Un hándicap se reconoce por el nombre del mercado o por cualquier otra línea.
+* **Hándicap de línea entera (±1.0):** `analizar` lo rechaza con aviso, igual que los tickets: la casa puede devolver la apuesta.
+* **Consecuencia:** más filas fuera del análisis. Un nombre legítimo que falte se agrega a la lista y a la tabla de `tests/test_boleto_normalizar.py`.

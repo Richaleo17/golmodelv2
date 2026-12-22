@@ -1,10 +1,10 @@
 """Boleto por captura: imagen → (visión de Anthropic) → partidos y selecciones del catálogo → análisis con el MODELO del v2.
 
 Flujo (todo admin): `leer_captura` manda la imagen a la API de Anthropic y obtiene un JSON con lo que se VE (no se inventa nada); `resolver` empareja cada partido con los
-programados de la BD (mismos alias que «Capturar cuotas») y traduce cada selección al catálogo (1X2, doble oportunidad, ambos anotan, más/menos 1.5-3.5, anota); lo que no
-se reconoce o el modelo no cubre (esquinas, tarjetas, primer gol…) se marca y NO entra al análisis. `analizar` calcula, con las MISMAS primitivas que el ticket V3
+programados de la BD (mismos alias que «Capturar cuotas») y traduce cada selección al catálogo (1X2, doble oportunidad, ambos anotan, más/menos 0.5-4.5, anota). Solo entran
+mercados de los 90 minutos de una lista cerrada (ver `clasificar`); cualquier otro texto se marca con lo que se leyó y NO entra al análisis. `analizar` calcula, con las MISMAS primitivas que el ticket V3
 (`motor/dependencia.py`: factores compartidos + incertidumbre por equipo), la probabilidad conjunta REAL del boleto —no el producto—, su cota conservadora, el EV con la cuota
-total del boleto y qué pasa si quitas cada partido.
+que corresponde a lo analizado (la total solo si entró todo el boleto) y qué pasa si quitas cada partido.
 
 Honestidad: la lectura de la imagen puede equivocarse → el usuario la confirma/edita antes de analizar. La llave `ANTHROPIC_API_KEY` solo se lee del entorno (jamás del repo ni de
 la imagen) y no se registra. Es análisis estadístico, no una garantía ni una recomendación de apostar.
@@ -12,11 +12,14 @@ la imagen) y no se registra. Es análisis estadístico, no una garantía ni una 
 from __future__ import annotations
 
 import base64
+import difflib
+import itertools
 import json
 import math
 import os
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -24,8 +27,9 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from golmodel import repositorio as repo
+from golmodel.ingesta.normalizacion import ABREVIATURAS, PALABRAS_VACIAS
 from golmodel.modelos import incertidumbre as inc
-from golmodel.modelos.mercados import CONDICIONES, probabilidad
+from golmodel.modelos.mercados import CONDICIONES, PUSH, probabilidad
 from golmodel.motor import dependencia as dep
 from golmodel.servicios import captura, catalogo
 
@@ -42,6 +46,8 @@ PROMPT = """Eres un lector de capturas de boletos de apuestas deportivas. Devuel
 {"partidos":[{"fecha":"DD/MM"|null,"local":"..","visita":"..","local_completo":null|"..","visita_completo":null|"..","selecciones":[{"mercado_texto":"..","seleccion_texto":"..","linea":null|número,"cuota":null|número,"cuota_americana":null|número}]}],
 "monto":número|null,"cobro":número|null,"cuota_total":número|null,"cuota_total_americana":null|número,"moneda":"MXN","confianza_lectura":0-1}
 Reglas: copia los textos tal como aparecen (ej. mercado "GANA" + selección "Cruz Azul"; mercado "TOTAL DE GOLES" + selección "Más 2.5" -> seleccion_texto "Más", linea 2.5).
+"mercado_texto" lleva el nombre COMPLETO del mercado, con el periodo y la variante si se ven en la fila o en su título (p. ej. «1er tiempo», «tiempo extra», «hándicap», «empate no apuesta»): no lo resumas,
+no lo traduzcas y no quites nada. Si hay más de una línea («2.5, 3.0»), "linea" va en null y se copia completa en "seleccion_texto".
 "local"/"visita" van TAL COMO se ven (si la casa abrevia con 3 letras como "CHE", pon "CHE"). En "local_completo"/"visita_completo" pon el nombre completo del club SOLO si estás seguro de a cuál se refiere la abreviatura; si dudas, null (nunca adivines).
 "cuota" es la cuota de ESA selección si se ve; si solo se ve la cuota total del boleto, ponla en "cuota_total". No inventes datos que no se vean: lo ilegible va como null.
 Formato de Caliente, Draftea y casas parecidas: cada fila trae fecha/hora, «ABC vs XYZ» (abreviaturas de 3 letras: copia las letras tal cual), el mercado (p. ej. «GOLES TOTALES 90'») y la selección con una flecha:
@@ -197,79 +203,330 @@ def _n(t) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", str(t or "").lower()) if unicodedata.category(c) != "Mn").strip()
 
 
-def _lado(texto: str, local: str, visita: str, nl: set[str] | None = None, nv: set[str] | None = None) -> str | None:
+MAX_TEXTO = 160                              # ningún mercado ni selección es más largo
+_FRACCIONES = tuple((re.compile(rf"\s*{c}"), r) for c, r in (("½", ".5"), ("¼", ".25"), ("¾", ".75")))
+_SIMBOLOS = tuple((re.compile(p), r) for p, r in (
+    (r"[‐‑‒–—−]", "-"), (r"[↑▲⬆]", " mas "), (r"[↓▼⬇]", " menos "), (r"(?<=\d),(?=\d)", "."),                                    # ↑/↓ = Draftea
+    (r"[+-]\d{3,5}(?![\d.])|\d+\.\d+\s?x(?!\w)", " "),                                                                       # el momio junto a la selección: «-120», «1.16x»
+    (r"\+\s*/\s*-", " mas menos "), (r"\+\s*(?=\.?\d|de\s)", " mas "), (r"^\s*-\s*(?=\.?\d|de\s)|(?<=[\s(\[:])-(?=\.?\d)", " menos "),   # «+2.5» y «-2.5»: junto a un equipo, un hándicap
+    (r"\.{2,}", " … "), (r"(?<!\d)\.(?=\d)", "0."), (r"(?<!\d)\.|\.(?!\d)|[\s/|\\()\[\]{}:;,·•_\-'\"«»“”‘’`´′″¿?¡!*]+", " ")))
+
+# «90 minutos» dicho de cualquier forma: no cambia el mercado
+_NOVENTA = re.compile(
+    r"(?:\b(?:en|a|al|los|de|del|el|final|em|in|at)\s)*"
+    r"(?:(?:(?<![\d.])90\s?(?:min(?:uto|ute)?s?)?(?![\w.])|tiempo\s?(?:reglamentario|regular|completo|normal)|partido\s?completo|full\s?time|\bft\b"
+    r"|regula(?:r|tion)\s?time|tempo\s?(?:regulamentar|regular|normal))(?:\s?(?:mas|y|\+|incluye)\s?tiempo\s?(?:anadido|agregado|de\s(?:compensacion|descuento)))?"
+    r"|(?:sin(?:\sincluir)?|no\sincluye)\s(?:tiempos?\sextras?|prorroga)(?:\sni\s(?:tiempos?\sextras?|prorroga|penal(?:es|tis)))*)")
+
+# Palabras de otro mercado, otro periodo u otra variante. La lista de lo que se acepta NO depende de ellas: explican el rechazo y revisan los nombres del encabezado.
+_SIN_MODELO = r"esquinas?|corners?|escanteios?|tarjetas?|cards?|cartoes|amarillas?|rojas|tiros|remates|shots|faltas|fouls?|jugador\w*|players?|jogador\w*|puntos"
+_PERIODO = (r"\d\s?[th]|tiempos?|tempos?|medio|mitad(?:es)?|partes?|half\w*|halves|ht|pt|descanso|intervalo|et|aet|prorroga|extra|alargue|overtime|penal(?:es|ty|ties)?|penaltis?"
+            r"|clasific\w*|avanza\w*|qualif\w*|eliminatoria")
+_VARIANTE = r"(?:mas|menos) \d\S*|handicaps?|spread|asiatic\w*|exact[oa]s?|cero|gol(?:es)?|goals?|gols|total|ambos|dnb"
+_AJENO = re.compile(rf"\b(?:{_SIN_MODELO}|{_PERIODO}|{_VARIANTE})\b")
+_PEGADO = re.compile(rf"{_SIN_MODELO}|{_PERIODO}|{_VARIANTE}|st")                  # lo mismo, pegado al nombre de un equipo («AméricaHT»)
+
+
+def _texto(t) -> str:
+    """En minúsculas, sin acentos y con un espacio en lugar de cada separador. Lo que no se conoce (otro alfabeto, otro símbolo, los puntos de un texto cortado) se conserva: así no pasa inadvertido."""
+    s = "" if t is None else str(t)
+    for patron, por in _FRACCIONES:                                               # antes de NFKD, que las separa en «1⁄2»
+        s = patron.sub(por, s)
+    s = "".join(c for c in unicodedata.normalize("NFKD", s.lower()) if unicodedata.category(c) not in ("Mn", "Cf"))
+    for patron, por in _SIMBOLOS:
+        s = patron.sub(por, s)
+    return " ".join(s.split())
+
+
+def _sin_90(texto: str) -> str:
+    """«resultado tiempo reglamentario» → «resultado»."""
+    return " ".join(_NOVENTA.sub(" ", texto).split())
+
+
+def _junto(texto: str) -> str:
+    """Sin espacios, salvo entre dos números: da igual que la casa lo escriba pegado, con guiones o en dos líneas."""
+    return re.sub(r"(?<!\d) | (?!\d)", "", texto)
+
+
+def _frases(*partes: str) -> frozenset[str]:
+    """Combina una opción de cada parte (separadas por «|»; una vacía = se puede omitir)."""
+    return frozenset(_junto(" ".join(c)) for c in itertools.product(*(p.split("|") for p in partes)))
+
+
+# ---- LISTA CERRADA de mercados: lo que no está aquí no entra al análisis
+_DEL_PARTIDO = "|partido|de partido|del partido|el partido|encuentro|del encuentro|el encuentro|juego|del juego|da partida|a partida|do jogo|o jogo|do encontro|match|the match"
+_TRES_VIAS = "|1x2|3 vias|a 3 vias|3 opciones|3 way"
+_MONEYLINE = "moneyline|money line|linea de dinero"
+_SOLO_90 = _frases("tiempo reglamentario|tiempo regular|tempo regulamentar|full time|regular time|regulation time|90|90 min|90 minutos")       # así titulan algunas casas el 1X2
+_GANADOR = (_frases("gana|ganar|ganara|ganador|equipo ganador|para ganar|a ganar|quien gana|quien ganara|resultado|resultado final|1x2|vencedor|vence|para vencer|to win", _DEL_PARTIDO, _TRES_VIAS, "|1x2")
+            | _frases("partido|encuentro|1x2", f"1x2|ganador|ganador del partido|resultado|resultado final|resultado del partido|{_MONEYLINE}")
+            | _frases(f"winner|result|final result|match winner|match result|match odds|match betting|{_MONEYLINE}", _TRES_VIAS, "|1x2")
+            | _frases("3 way|3 vias|a 3 vias", f"result|match result|{_MONEYLINE}"))
+_DOBLE = _frases("|resultado", "doble oportunidad|doble op|doble chance|double chance|dupla chance|chance dupla|dupla hipotese", _DEL_PARTIDO, "|1x2")
+_AMBOS = "|".join(sorted(_frases("ambos|ambos equipos|los dos|los dos equipos", "anotan|anotaran|en anotar|marcan|marcaran", "|gol|un gol|al menos un gol", "|en el partido") | _frases("anotan|marcan", "ambos|ambos equipos|los dos|los dos equipos")
+                         | _frases("ambas|ambas equipes|ambas as equipes|ambas as equipas", "marcam", "|gol") | _frases("btts|both teams to score|both teams score|both to score"), key=len, reverse=True))
+_SI_NO = {"si": "si", "yes": "si", "sim": "si", "no": "no", "nao": "no"}
+_AMBOS_MERCADO = re.compile(rf"(?:{_AMBOS})(?:btts)?(?:sino|yesno|simnao)?(si|yes|sim|no|nao)?")
+_AMBOS_SELECCION = re.compile(rf"(?:(?:{_AMBOS})(?:btts)?(?:sino|yesno|simnao)?)?(si|yes|sim|no|nao)?(?:{_AMBOS})?")
+# El total de goles se titula de muchas formas con las mismas palabras: TODAS deben ser de esta lista y alguna, de goles o de más/menos.
+_LADO_GOLES = {**{w + cola: {"over"} for w in ("mas", "mais", "over", "alta", "altas", "acima") for cola in ("", "de", "que")},
+               **{w + cola: {"under"} for w in ("menos", "under", "baja", "bajas", "abaixo") for cola in ("", "de", "que")},
+               **{w: {"over", "under"} for w in ("masomenos", "masymenos", "maisoumenos", "altasybajas", "altaybaja", "ou")}}                                   # «O/U»
+_PALABRA_GOLES = re.compile("|".join([*sorted((*_LADO_GOLES, *"total totales goles goals gols suma numero cantidad linea lineas principal alternativo alternativos alternativa alternativas alternative adicional adicionales".split(),
+                                               *"partido encuentro match jogo partida delpartido departido enelpartido delencuentro enelencuentro dojogo nojogo dapartida napartida".split()),
+                                              key=len, reverse=True), r"de(?=gol|total)"]))
+_ANOTA = frozenset(("anota", "anotara", "marca", "marcara", "score", "scores"))
+_ANOTA_RELLENO = frozenset(("equipo", "el", "gol", "to", "team"))
+# Lo que algunas casas ponen junto al nombre del mercado sin cambiarlo: la liga o el partido («Ganador - Liga MX», «Cruz Azul vs América - Ganador»).
+# Las copas no están: «Ganador - Champions League» en una final puede ser quién se lleva el título.
+_LIGA = _frases("liga mx|liga bbva mx|liga mx femenil|mls|premier league|laliga|la liga|serie a|bundesliga|ligue 1|eredivisie|pro league|primeira liga|liga portugal|brasileirao|brasileirao serie a")
+_SEPARA = re.compile(r"\s[-‐‑‒–—−]|[-‐‑‒–—−]\s|[|·•:()\[\]\n]")
+_CONTRA = re.compile(r"(.+?)\s+(?:vs?\.?|contra)\s+(.+)", re.I | re.S)
+_SIN_LINEA = frozenset(("null", "none"))      # «sin línea» escrito como texto
+_LINEA_NEUTRA = frozenset((0.0, 90.0))        # una línea 0 o el 90 de los minutos no cambian un mercado que no lleva línea
+# ---- Cómo se escribe un resultado
+_DICHO = {**dict.fromkeys(("1", "local", "ellocal", "equipolocal", "home", "hometeam", "casa", "mandante"), "local"),
+          **dict.fromkeys(("2", "visitante", "elvisitante", "equipovisitante", "visita", "away", "awayteam", "fora"), "visitante"),
+          **dict.fromkeys(("x", "empate", "elempate", "empata", "empatan", "draw", "thedraw", "tie"), "empate")}
+_1X2 = {"local": "1X2:1", "empate": "1X2:X", "visitante": "1X2:2"}
+_DC = {frozenset(("local", "empate")): "DC:1X", frozenset(("visitante", "empate")): "DC:X2", frozenset(("local", "visitante")): "DC:12"}
+_DC_CODIGO = {"1x": "DC:1X", "x2": "DC:X2", "12": "DC:12"}
+_DC_PARTES = re.compile(r"\s+(?:o|ó|u|or|ou)\s+|\s[-–—]\s|[/|()\[\],;:]", re.I)
+_GANAR = re.compile(r"^(?:gana(?:r|ra|dor)?|vence(?:r|dor)?|winner|(?:victoria|triunfo)(?:\sdel?)?)\s(?:el partido\s)?(?=\S)"
+                    r"|\s(?:(?:para|a|to)\s)?(?:gana(?:r|ra|dor)?|vencer?|wins?)(?:\s(?:el partido|a partida|the match))?(?:\s(?:si|yes|sim))?$|\s(?:si|yes|sim)$")
+_RUIDO = catalogo.RUIDO | PALABRAS_VACIAS | frozenset("f fem femenino feminino futbol rcd sd sl gd cp cr sk fk bk vfb vfl tsg fsv rsc krc kv aj ogc osc".split())    # femenil y siglas de club
+
+
+def _lado(texto: str, nl: set[str], nv: set[str]) -> str | None:
     """«local» / «visitante» según a qué equipo se parece `texto` (nombre completo, parcial o abreviatura de 2-4 letras como «CHE»).
-    `nl`/`nv`: todos los nombres y alias de cada equipo (si se dan). Si encaja igual con los dos, no se adivina (None)."""
-    t = _n(texto)
-    if not t:
-        return None
+    `nl`/`nv`: todos los nombres y alias de cada equipo. Si encaja igual con los dos, no se adivina (None)."""
     if catalogo.es_abreviatura(texto):
-        al, av = catalogo.encaja(texto, nl or {local}), catalogo.encaja(texto, nv or {visita})
+        al, av = catalogo.encaja(texto, nl), catalogo.encaja(texto, nv)
         if not (al or av) or abs(al - av) < 0.05:
             return None
         return "local" if al > av else "visitante"
-    sl = max(captura.puntaje(t, {_n(x) for x in (nl or {local})}), 0.0)
-    sv = max(captura.puntaje(t, {_n(x) for x in (nv or {visita})}), 0.0)
+    sl, sv = captura.puntaje(texto, {_n(x) for x in nl}), captura.puntaje(texto, {_n(x) for x in nv})
     if max(sl, sv) < 0.6 or abs(sl - sv) < 0.05:
         return None
     return "local" if sl > sv else "visitante"
 
 
+def _son_de(palabras: list[str], nombres: set[str]) -> bool:
+    """¿Todas las palabras son de esos nombres? Vale una abreviatura («Atl»), una inicial («R. Madrid») o una errata, si es de una palabra que no está ya escrita."""
+    listas = [_texto(n).split() for n in nombres]
+    conocidas = {x for ps in listas for p in ps for x in (p, ABREVIATURAS.get(p, p))}
+    juntas = {"".join(ps[i:j]) for ps in listas for i in range(len(ps)) for j in range(i + 2, len(ps) + 1)}
+    libres = {x for x in conocidas if len(x) >= 4 and x.isalpha() and x not in palabras}
+
+    def es(i: int, p: str) -> bool:
+        if p in conocidas or p in juntas or ABREVIATURAS.get(p) in conocidas:
+            return True
+        if not p.isalpha() or _AJENO.fullmatch(p):
+            return False
+        if len(p) == 1:
+            return i + 1 < len(palabras) and any(x[0] == p for x in libres)
+        return any(len(p) >= 3 and x.startswith(p) or len(p) >= 4 and _es_errata(p, x) for x in libres)
+    return all(es(i, p) for i, p in enumerate(palabras))
+
+
+def _es_errata(p: str, x: str) -> bool:
+    """¿`p` es la palabra `x` mal escrita o en otro idioma («Amérca», «Hamburgo»)? Dos o más letras de más al principio o al final son otra cosa pegada
+    («AméricaHT»), salvo las siglas de un club («AméricaFC») y el «er» alemán («Hamburger»)."""
+    m = difflib.SequenceMatcher(None, p, x)
+    if m.ratio() < 0.8:
+        return False
+    bloques = m.get_matching_blocks()                                              # el último es el fin de los textos, de largo 0
+    puntas = p[:bloques[0].a], p[bloques[-2].a + bloques[-2].size:]
+    return all(len(t) < 2 or t in _RUIDO or t == "er" for t in puntas)
+
+
+def _repite(palabras: list[str], nombres: set[str]) -> bool:
+    """¿Dice lo mismo dos veces («Cruz Azul/Cruz Azul», «X/X»)? Son dos resultados (descanso y final), no el del partido. «Colo Colo» se llama así."""
+    de_nombre = [_texto(n).split() for n in nombres]
+    return any(v > max((ps.count(p) for ps in de_nombre), default=0) for p, v in Counter(palabras).items() if v > 1 and p not in _RUIDO)
+
+
+def _resultado(texto: str, nl: set[str], nv: set[str]) -> tuple[str | None, bool]:
+    """(«local» | «visitante» | «empate» | None, ¿se conoce todo el texto?). Si sobra una palabra, el texto no se conoce."""
+    if not texto:
+        return None, True
+    t = _GANAR.sub("", texto)
+    escritos = {_junto(texto), _junto(t)}
+    dichos = ({lado for lado, ns in (("local", nl), ("visitante", nv)) if escritos & {_junto(_texto(n)) for n in ns}} | {_DICHO[x] for x in escritos & set(_DICHO)})
+    if dichos:
+        return (dichos.pop() if len(dichos) == 1 else None), True
+    if _repite(t.split(), nl | nv):
+        return None, False
+    if m := re.fullmatch(r"([12x]) (\D.*)", t):                                     # «1 - Cruz Azul», «X (Empate)»
+        igual = _resultado(m.group(2), nl, nv)[0] == _DICHO[m.group(1)]
+        return (_DICHO[m.group(1)] if igual else None), igual
+    if {_DICHO.get(p) for p in t.split()} == {"empate"}:                            # «Empate (X)»
+        return "empate", True
+    palabras = [p for p in t.split() if p not in _RUIDO] or t.split()
+    lado = _lado(" ".join(palabras), nl, nv)
+    if lado is None:
+        return None, _son_de(palabras, nl | nv)
+    if len(palabras) == 1 and catalogo.es_abreviatura(palabras[0]):
+        return lado, True
+    ok = _son_de([p for p in palabras if p.isdigit() or _DICHO.get(p) != lado], nl if lado == "local" else nv)      # «Cruz Azul (Local)»
+    return (lado if ok else None), ok
+
+
+# ---- Un lector por familia: (código | None, ¿se conoce todo el texto?, motivo si falta algo)
+def _numeros(texto: str) -> tuple[set[float], str]:
+    """(números del texto, el resto sin espacios)."""
+    numero = r"\d+(?:\.\d+)?"
+    return {float(x) for x in re.findall(numero, texto)}, "".join(re.sub(numero, " ", texto).split())
+
+
+def _lados_goles(junto: str) -> set[str] | None:
+    """Lados («over»/«under») que nombra un texto escrito solo con palabras de total de goles; None si trae cualquier otra cosa."""
+    palabras = _PALABRA_GOLES.findall(junto)
+    return set().union(*(_LADO_GOLES.get(p, ()) for p in palabras)) if "".join(palabras) == junto else None
+
+
+def _leer_goles(m: str, s: str, ln: str) -> tuple[str | None, bool, str] | None:
+    """Total de goles. None si el mercado no es ese."""
+    (nums_m, resto_m), (nums_s, resto_s) = _numeros(m), _numeros(s)
+    lados_m = _lados_goles(resto_m)
+    if lados_m is None or not (lados_m or re.search(r"gol|goal|total", resto_m)):
+        return None
+    if resto_s in ("o", "u"):                                                     # «O 2.5» / «U 2.5»
+        lados_s = {"over" if resto_s == "o" else "under"}
+    else:                                                                         # «Más de 2.5 goles: Sí»
+        lados_s = set() if len(lados_m) == 1 and _SI_NO.get(resto_s) == "si" else _lados_goles(resto_s)
+    if lados_s is None:
+        return None, False, "No entendí la selección"
+    nums = nums_m | nums_s | ({float(ln)} if ln else set())
+    lineas = sorted((*LINEAS_OU, *LINEAS_EXTRA))
+    if fuera := nums - set(lineas):
+        return None, False, f"Línea {min(fuera):g} fuera del catálogo del modelo (solo {', '.join(f'{x:g}' for x in lineas)})"
+    if len(nums) > 1:
+        return None, False, "La fila trae más de una línea de goles"
+    dos = {"over", "under"}
+    lados = (lados_m or dos) & (lados_s or dos)
+    if len(lados) != 1:
+        return None, True, "No entendí si es más o menos goles."
+    return (f"OU:{nums.pop()}:{lados.pop()}", True, "") if nums else (None, True, "No entendí la línea de goles.")
+
+
+def _leer_ganador(s: str, nl: set[str], nv: set[str]) -> tuple[str | None, bool, str]:
+    r, conocido = _resultado(s, nl, nv)
+    return _1X2.get(r), conocido, "No pude saber a qué equipo corresponde el ganador."
+
+
+def _leer_doble(seleccion, nl: set[str], nv: set[str]) -> tuple[str | None, bool, str]:
+    codigos, lados, dichas, conocido = set(), set(), set(), True
+    for parte in _DC_PARTES.split("" if seleccion is None else str(seleccion)):     # «Cruz Azul o empate», «1X (Local o empate)», «1/X»
+        t = _sin_90(_texto(parte))
+        conocido &= not t or t not in dichas                                      # «1X/1X»: dos resultados
+        dichas.add(t)
+        if t.replace(" ", "") in _DC_CODIGO:
+            codigos.add(_DC_CODIGO[t.replace(" ", "")])
+        elif t and t not in _RUIDO:
+            r, ok = _resultado(t, nl, nv)
+            lados.add(r)
+            conocido &= ok
+    if lados:
+        codigos.add(_DC.get(frozenset(lados)))
+    return (next(iter(codigos)) if conocido and len(codigos) == 1 else None), conocido, "No entendí la doble oportunidad."
+
+
+def _leer_ambos(m: str, s: str) -> tuple[str | None, bool, str] | None:
+    """Ambos anotan. None si el mercado no es ese."""
+    en_m, en_s = _AMBOS_MERCADO.fullmatch(_junto(m)), _AMBOS_SELECCION.fullmatch("yes" if s == "y" else _junto(s))
+    if not en_m:
+        return None
+    dichos = {_SI_NO[x.group(1)] for x in (en_m, en_s) if x and x.group(1)}
+    return (f"BTTS:{dichos.pop()}" if en_s and len(dichos) == 1 else None), bool(en_s), "No entendí si es «ambos anotan: sí» o «no»."
+
+
+def _leer_anota(m: str, s: str, nl: set[str], nv: set[str]) -> tuple[str | None, bool, str] | None:
+    """Un equipo anota al menos un gol. None si el mercado no es ese."""
+    if not _ANOTA & set(m.split()):
+        return None
+    dichos = {_SI_NO[p] for p in s.split() if p in _SI_NO}
+    de_equipos = {p for n in nl | nv for p in _texto(n).split()}
+    lados = set()
+    for texto in (m, " ".join(p for p in s.split() if p not in _SI_NO)):           # el equipo puede venir en el mercado o en la selección
+        palabras = [p for p in re.sub(r"\b(?:al menos )?un gol\b", "gol", texto).split() if p not in _ANOTA | _ANOTA_RELLENO]
+        r, conocido = _resultado(" ".join(palabras), nl, nv)
+        if not conocido or r == "empate" or {"1", "2", "x"} & set(palabras) - de_equipos or _GANAR.search(" ".join(palabras)):      # «anota 2», «gana y anota»
+            return None, False, "No entendí qué equipo debe anotar."
+        if palabras:
+            lados.add(r)
+    lado = lados.pop() if len(lados) == 1 else None
+    return (f"ANOTA:{lado}:{dichos.pop() if dichos else 'si'}" if lado and len(dichos) < 2 else None), True, "No entendí qué equipo debe anotar."
+
+
+def _sin_contexto(mercado: str, nl: set[str], nv: set[str]) -> str:
+    """El mercado sin la liga ni el partido que la casa le puso al lado. Solo se quitan partes completas, separadas por un guion, dos puntos, paréntesis…"""
+    def es_equipo(texto: str, propios: set[str], lado: str) -> bool:
+        t = _texto(texto)
+        palabras = [p for p in t.split() if p not in _RUIDO]
+        return _junto(t) in {_junto(_texto(n)) for n in propios} or bool(palabras) and _lado(" ".join(palabras), nl, nv) == lado and _son_de(palabras, propios)
+
+    def sobra(parte: str) -> bool:
+        m = _CONTRA.fullmatch(parte)
+        return _junto(_texto(parte)) in _LIGA or bool(m) and es_equipo(m.group(1), nl, "local") and es_equipo(m.group(2), nv, "visitante")
+    partes = [x.strip() for x in _SEPARA.split(mercado) if x.strip()]
+    quedan = [x for x in partes if not sobra(x)]
+    return " - ".join(quedan) if quedan and len(quedan) < len(partes) else mercado
+
+
+def clasificar(mercado_texto, seleccion_texto, linea, local: str, visita: str, nl: set[str] | None = None, nv: set[str] | None = None) -> tuple[str | None, str, str]:
+    """(código del catálogo | None, estado, motivo) de una fila del boleto. La lista es de lo que se ACEPTA: los mercados de 90 minutos del catálogo.
+    · «ok»: el mercado es de la lista y se entendió TODO lo que dice la fila (mercado, selección y línea).
+    · «no_soportado»: el mercado no es de la lista, la línea no es del catálogo o sobra algo que no se conoce. No se puede elegir a mano.
+    · «no_reconocido»: el mercado es de la lista y no sobra nada, pero falta un dato (la línea, el equipo, el sí/no): lo elige la persona.
+    El motivo trae el texto leído. `nl`/`nv` (opcionales): nombres y alias de cada equipo, para entender abreviaturas («CHE») además del nombre."""
+    nl, nv = {x[:MAX_TEXTO] for x in (local, *(nl or ()))}, {x[:MAX_TEXTO] for x in (visita, *(nv or ()))}
+    crudos = ["" if t is None or str(t).strip().lower() in _SIN_LINEA and i == 2 else str(t) for i, t in enumerate((mercado_texto, seleccion_texto, linea))]
+    leido = " · ".join(x for x in (" ".join(t.split())[:MAX_TEXTO] for t in crudos) if x)
+    ln = crudos[2].strip().replace(",", ".")
+    lectura = None
+    if max(map(len, crudos)) <= MAX_TEXTO:
+        m90, s = _texto(_sin_contexto(crudos[0], nl, nv)), _sin_90(_texto(seleccion_texto))
+        m = _sin_90(m90)
+        if numero := re.fullmatch(r"(?:\d+(?:\.\d+)?)?", ln):
+            lectura = _leer_goles(m, s, ln)
+        if lectura is None and (not ln or numero and float(ln) in _LINEA_NEUTRA):      # otra línea en cualquier otro mercado es un hándicap u otra variante
+            if _junto(m) in _GANADOR or _junto(m90) in _SOLO_90:
+                lectura = _leer_ganador(s, nl, nv)
+            elif _junto(m) in _DOBLE:
+                lectura = _leer_doble(seleccion_texto, nl, nv)
+            else:
+                lectura = _leer_ambos(m, s) or _leer_anota(m, s, nl, nv)
+        if lectura is None:                                                       # solo para explicarlo
+            motivo = ("Mercado que el modelo no cubre (esquinas, tarjetas, tiros o jugadores)" if re.search(rf"\b(?:{_SIN_MODELO})\b", m) else
+                      "No es un mercado del partido completo (90 minutos)" if re.search(rf"\b(?:{_PERIODO})\b", m) else
+                      "«Primer gol» no se modela en la probabilidad conjunta (se muestra en el Diario)" if re.search(r"\b(?:primero?|first)\b", m) else
+                      "Es una promoción: no dice qué mercado es" if re.search(r"\b(?:cuota|momio|promo\w*|boost\w*)\b", m) else
+                      "Mercado o línea no reconocidos por el modelo" if ln else None)
+            lectura = (None, False, motivo) if motivo else None
+    codigo, conocido, motivo = lectura or (None, False, "Mercado no reconocido por el modelo" if leido else "No leí ninguna selección de este partido")
+    if codigo:
+        return codigo, "ok", ""
+    if conocido:
+        return None, "no_reconocido", f"{motivo} Se leyó: «{leido}»."
+    return None, "no_soportado", f"{motivo.rstrip('.')}: no entra al análisis. Se leyó: «{leido}»."
+
+
 def normalizar(mercado_texto, seleccion_texto, linea, local: str, visita: str, nl: set[str] | None = None, nv: set[str] | None = None) -> tuple[str | None, str]:
-    """(código del catálogo | None, motivo). Solo lo que el modelo del v2 cubre; lo demás se dice claro.
-    `nl`/`nv` (opcionales): nombres y alias de cada equipo, para entender abreviaturas («CHE») además del nombre."""
-    m, s = _n(mercado_texto), _n(seleccion_texto)
-    _lado_ = lambda t: _lado(t, local, visita, nl, nv)                           # noqa: E731
-    if any(x in m for x in ("esquina", "corner", "tarjeta", "card", "tiros", "faltas", "jugador", "puntos")):
-        return None, "Mercado que el modelo no cubre (esquinas, tarjetas, tiros o jugadores): no entra al análisis."
-    if "primer" in m and "gol" in m or "primero" in m or "first" in m:
-        return None, "«Primer gol» no entra a la probabilidad conjunta (se muestra en el Diario)."
-    if "ambos" in m or "btts" in m or "both" in m:
-        if s.startswith(("si", "yes")) or s == "y":
-            return "BTTS:si", ""
-        if s.startswith("no"):
-            return "BTTS:no", ""
-        return None, "No entendí si es «ambos anotan: sí» o «no»."
-    if "doble" in m or "double" in m:
-        c = {"local o empate": "DC:1X", "1x": "DC:1X", "empate o visita": "DC:X2", "x2": "DC:X2", "local o visita": "DC:12", "12": "DC:12"}.get(s)
-        if c:
-            return c, ""
-        a, b = (re.split(r"\s+o\s+|\s+/\s+|\s+or\s+", s) + [""])[:2]
-        la, lb = ("empate" in a or a == "x"), ("empate" in b or b == "x")
-        sa, sb = _lado_(a), _lado_(b)
-        if (sa == "local" and lb) or (la and sb == "local"):
-            return "DC:1X", ""
-        if (sa == "visitante" and lb) or (la and sb == "visitante"):
-            return "DC:X2", ""
-        if {sa, sb} == {"local", "visitante"}:
-            return "DC:12", ""
-        return None, "No entendí la doble oportunidad."
-    if ("total" in m or "goles" in m or "mas/menos" in m or "over" in m or "under" in m or "mas de" in m or "menos de" in m) and "equipo" not in m and "local" not in m and "visit" not in m:
-        lado = ("over" if s.startswith(("mas", "over", "+", "↑", "▲", "⬆")) else "under" if s.startswith(("menos", "under", "-", "↓", "▼", "⬇")) else None)   # ↑/↓ = Draftea
-        try:
-            ln = float(linea) if linea is not None else float(re.search(r"(\d+(?:[.,]\d)?)", s).group(1).replace(",", "."))
-        except (TypeError, ValueError, AttributeError):
-            ln = None
-        if lado and ln in LINEAS_OU:
-            return f"OU:{ln}:{lado}", ""
-        if lado and ln in (0.5, 4.5):                                              # el motor V3 no las cubre: se evalúan aparte (ver analizar)
-            return f"OU:{ln}:{lado}", ""
-        if lado and ln is not None:
-            return None, f"Línea {ln:g} fuera del catálogo del modelo (solo {', '.join(f'{x:g}' for x in (0.5, *LINEAS_OU, 4.5))})."
-        return None, "No entendí la línea de goles."
-    if re.search(r"\b(anota|marca|score)\b", m):                                  # palabra completa: «marcador exacto» no es «equipo anota»
-        lado = _lado_(m + " " + s)
-        if lado and (s.startswith(("si", "yes")) or "anota" in m):
-            return f"ANOTA:{lado}:{'no' if s.startswith('no') else 'si'}", ""
-        return None, "No entendí qué equipo debe anotar."
-    if any(x in m for x in ("gana", "ganador", "resultado", "1x2", "moneyline", "partido", "match winner")):
-        if "empate" in s or s in ("x", "draw"):
-            return "1X2:X", ""
-        lado = _lado_(seleccion_texto)
-        if lado:
-            return ("1X2:1" if lado == "local" else "1X2:2"), ""
-        return None, "No pude saber a qué equipo corresponde el ganador."
-    return None, "Mercado no reconocido por el modelo."
+    """(código del catálogo | None, motivo): `clasificar` sin el estado."""
+    codigo, _, motivo = clasificar(mercado_texto, seleccion_texto, linea, local, visita, nl, nv)
+    return codigo, motivo
+
+
+def _encabezado_ajeno(leidos: set[str], nombres: set[str]) -> bool:
+    """¿El encabezado de la fila («América - 1er tiempo», «Cruz Azul (Córners)», «AméricaHT») dice algo de otro mercado, además de los equipos?"""
+    conocidas = {p for n in nombres for p in _texto(n).split()}
+    largas = [x for x in conocidas if len(x) >= 4]
+
+    def trae_pegado(p: str) -> bool:
+        return any(p.startswith(x) and _PEGADO.fullmatch(p[len(x):]) or p.endswith(x) and _PEGADO.fullmatch(p[:-len(x)]) for x in largas)
+    otras = [[p for p in _texto(x).split() if p not in conocidas] for x in leidos]
+    return any(_AJENO.search(" ".join(ps)) or any(map(trae_pegado, ps)) for ps in otras)
 
 
 # ------------------------------------------------------------------ resolver partidos y selecciones
@@ -314,6 +571,24 @@ def _fecha(texto, hoy: date) -> date | None:
     return f
 
 
+MAX_FILA = 300                  # largo de `texto` que acepta la API en cada selección
+_FILA = re.compile(r"\[fila (\d{1,4}) de (\d{1,4})\]$")
+
+
+def _numerar(legs: list[dict]) -> None:
+    """Escribe al final del texto de cada fila cuál es y cuántas trae el boleto. La pantalla devuelve ese texto con las filas que se analizan:
+    así `analizar` sabe si la cuota total cubre más filas que las que recibió (ver `_filas_fuera`)."""
+    for i, g in enumerate(legs, 1):
+        marca = f" [fila {i} de {len(legs)}]"
+        g["texto"] = g["texto"][:MAX_FILA - len(marca)] + marca
+
+
+def _filas_fuera(legs: list[dict]) -> int:
+    """Cuántas filas del boleto leído NO vienen en `legs` (la app no las conoce, no se encontró su partido o la persona las quitó). 0 si no vienen numeradas: no se sabe."""
+    marcas = [m for g in legs if (m := _FILA.search(str(g.get("texto") or "")))]
+    return max(0, max((int(m.group(2)) for m in marcas), default=0) - len({m.group(1) for m in marcas}))
+
+
 TOLERANCIA_PRODUCTO = 0.02      # el momio de un parlay es el producto de sus cuotas (redondeos de la casa: ≤ 2 %)
 
 
@@ -349,8 +624,8 @@ def resolver(conn, ahora: datetime, zona: ZoneInfo, lectura: dict, *, dias: int 
     for bloque in lectura.get("partidos", []):
         if not isinstance(bloque, dict):
             continue
-        local, visita = str(bloque.get("local") or "").strip(), str(bloque.get("visita") or bloque.get("visitante") or "").strip()
-        lc, vc = str(bloque.get("local_completo") or "").strip(), str(bloque.get("visita_completo") or "").strip()
+        encabezado = [str(x or "").strip() for x in (bloque.get("local"), bloque.get("visita") or bloque.get("visitante"), bloque.get("local_completo"), bloque.get("visita_completo"))]
+        local, visita, lc, vc = (x[:MAX_TEXTO] for x in encabezado)
         fecha = _fecha(bloque.get("fecha"), hoy)
         p, err, opciones, via = _ubicar_partido(local, visita, lc, vc, partidos, nombres)
         # La FECHA de la fila (si se leyó) afina el resultado; nunca lo relaja. ±1 día de tolerancia por husos horarios.
@@ -372,25 +647,36 @@ def resolver(conn, ahora: datetime, zona: ZoneInfo, lectura: dict, *, dias: int 
                 err = (f"No encontré «{local} - {visita}» entre los partidos cargados del {fecha:%d/%m}. Puede que la app aún no haya cargado ese día para esa competición "
                        "(carga solo los próximos días) o que no la cubra. Vuelve a intentarlo después de «Actualizar datos», más cerca del partido."
                        + (" Si ya empezó, ya no se puede analizar." if fecha == hoy else ""))
-        for sel in bloque.get("selecciones") or []:
-            if not isinstance(sel, dict):
-                continue
+        # La fila se lee con los nombres de la base y los del propio boleto. Con varios partidos posibles, solo se sugiere lo que se lee igual en todos.
+        izq, der = {x for x in (local, lc) if x}, {x for x in (visita, vc) if x}
+        posibles = [p] if p else [por_id[o["partido_id"]] for o in opciones]
+        equipos = [(q["local"], q["visitante"], nombres[q["local_id"]] | izq, nombres[q["visitante_id"]] | der) for q in posibles] or [(local, visita, izq, der)]
+        ajeno = max(map(len, encabezado)) > MAX_TEXTO or _encabezado_ajeno(izq | der, {n for q in posibles for i in (q["local_id"], q["visitante_id"]) for n in nombres[i]})
+        for sel in [x for x in bloque.get("selecciones") or [] if isinstance(x, dict)] or [{}]:      # un partido del que no se leyó la selección también cuenta: la cuota total lo cubre
             texto = f"{f'{fecha:%d/%m} ' if fecha else ''}{local} - {visita}: {sel.get('mercado_texto') or ''} {sel.get('seleccion_texto') or ''} {sel.get('linea') or ''}".strip()
             cuota = _cuota_leida(sel.get("cuota"), sel.get("cuota_americana"))
             leg = {"texto": texto, "partido_id": None, "partido": f"{local} vs {visita}", "seleccion": None, "cuota": cuota, "estado": "ok", "motivo": ""}
-            codigo, motivo = normalizar(sel.get("mercado_texto"), sel.get("seleccion_texto"), sel.get("linea"), p["local"] if p else local, p["visitante"] if p else visita,
-                                        nombres.get(p["local_id"]) if p else None, nombres.get(p["visitante_id"]) if p else None)
-            if p is None:
-                leg.update(estado="sin_partido", motivo=err, opciones=opciones, seleccion_sugerida=codigo)
+            lecturas = {clasificar(sel.get("mercado_texto"), sel.get("seleccion_texto"), sel.get("linea"), *e) for e in equipos}
+            if ajeno:
+                lecturas = {(None, "no_soportado", f"El encabezado del partido no es solo de los equipos: no entra al análisis. Se leyó: «{texto[:2 * MAX_TEXTO]}».")}
+            codigo, estado, motivo = min(lecturas, key=lambda x: x[2])
+            if p is None and opciones and all(x[1] == "no_soportado" for x in lecturas):      # sea cual sea el partido, el mercado no entra: no hay nada que elegir
+                leg.update(estado=estado, motivo=motivo)
+            elif p is None:
+                leg.update(estado="sin_partido", motivo=err, opciones=opciones, seleccion_sugerida=codigo if len(lecturas) == 1 else None)
             elif codigo is None:
-                leg.update(partido_id=p["id"], partido=f"{p['local']} vs {p['visitante']}", estado="no_soportado" if "no cubre" in motivo or "no entra" in motivo else "no_reconocido", motivo=motivo)
+                leg.update(partido_id=p["id"], partido=f"{p['local']} vs {p['visitante']}", estado=estado, motivo=motivo)
             else:
                 leg.update(partido_id=p["id"], partido=f"{p['local']} vs {p['visitante']}", seleccion=codigo)
             if p is not None and via in ("abreviatura", "nombre_completo"):
                 leg["entendido_como"] = f"«{local} - {visita}» → {p['local']} vs {p['visitante']} (por {'abreviatura' if via == 'abreviatura' else 'nombre completo leído'}): confírmalo"
             legs.append(leg)
+    _numerar(legs)
     n_ok = sum(1 for g in legs if g["estado"] == "ok")
-    return {"legs": legs, "n_ok": n_ok, "n_total": len(legs), "verificacion": _verificar_lectura(legs, lectura.get("cuota_total")),
+    verificacion = _verificar_lectura(legs, lectura.get("cuota_total"))
+    if verificacion and n_ok < len(legs):
+        verificacion["mensaje"] += f" {len(legs) - n_ok} fila(s) todavía no entran al análisis: si se quedan fuera, el EV usa las cuotas de las demás, no el momio del boleto."
+    return {"legs": legs, "n_ok": n_ok, "n_total": len(legs), "verificacion": verificacion,
             "monto": lectura.get("monto"), "cobro": lectura.get("cobro"), "cuota_total": lectura.get("cuota_total"),
             "moneda": lectura.get("moneda"), "confianza_lectura": lectura.get("confianza_lectura")}
 
@@ -440,16 +726,18 @@ def _p_codigos(m, selecciones) -> float:
 
 
 def _cuota_para(filas: list[dict], cuota_total: float | None, *, es_todo: bool) -> tuple[float | None, bool]:
-    """(cuota que corresponde EXACTAMENTE a `filas`, ¿es parcial?). Si `filas` son todo el boleto, es la cuota total que dio la persona. Si son una parte,
-    es el producto de sus cuotas individuales (None si falta alguna): usar la cuota total con la probabilidad de una parte inflaría el EV."""
+    """(cuota que corresponde a `filas`, ¿es el producto de una parte?). Si `filas` son todo el boleto, es la cuota total que dio la persona. Si son una parte, es el
+    producto de sus cuotas individuales (la total, si es menor): usar la total con la probabilidad de una parte inflaría el EV. None si no se puede saber: falta
+    alguna cuota, o hay varias selecciones de un mismo partido (la casa paga por ellas menos que el producto)."""
     if not filas:
         return None, False
     if es_todo:
         return cuota_total, False
     cuotas = [f.get("cuota") for f in filas]
-    if not all(cuotas):
+    if not all(cuotas) or any(len(f["selecciones"]) > 1 for f in filas):
         return None, True
-    return float(np.prod(cuotas)), True
+    producto = float(np.prod(cuotas))
+    return (cuota_total, False) if cuota_total and cuota_total < producto else (producto, True)
 
 
 def _bloque_independiente(ind, resultado, cuota_total, cuota_parcial: bool = False):
@@ -524,7 +812,8 @@ def _exigir_posible(p: float, base: dict) -> None:
 
 def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *, cuota_total: float | None = None, monto: float | None = None,
              semilla: int | None = None) -> dict:
-    """`legs`: [{partido_id, seleccion, cuota?, texto?}]. Devuelve la tabla por pierna, la conjunta del boleto y lo que cambia al quitar cada partido."""
+    """`legs`: [{partido_id, seleccion, cuota?, texto?}]; `texto` es el que dio `resolver`, que dice cuántas filas trae el boleto.
+    Devuelve la tabla por pierna, la conjunta del boleto y lo que cambia al quitar cada partido."""
     from golmodel.integracion import benchmark as bm
     from golmodel.integracion import candidatas as cd
     from golmodel.motor import bankroll
@@ -534,6 +823,8 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     for g in legs:
         if g.get("seleccion") not in CONDICIONES and g.get("seleccion") not in EXTRA_OU:
             raise ErrorBoleto("Hay una selección fuera del catálogo.")
+        if g["seleccion"] in PUSH:                           # si queda justo en la línea la casa devuelve la apuesta: ni gana ni pierde, y la conjunta no lo cubre (igual que en los tickets)
+            raise ErrorBoleto("El hándicap de línea entera (±1.0) no entra al análisis: si el partido queda justo en la línea, la casa devuelve la apuesta. Quítalo del boleto.")
         lst = por_partido.setdefault(int(g["partido_id"]), [])
         if g["seleccion"] not in {x["seleccion"] for x in lst}:
             lst.append(g)
@@ -599,13 +890,15 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
         matrices[pid] = m
         piernas.append((fila, dep.Pierna(pid, p["liga"], float(pred["lambda_local"]), float(pred["lambda_visitante"]), float(pred["rho"]), tuple(base["selecciones"]),
                                          inc.tau_idiosincratico(version.c_global, pesos[p["local_id"]]), inc.tau_idiosincratico(version.c_global, pesos[p["visitante_id"]]))))
-    # El EV solo es correcto si la CUOTA corresponde a los MISMOS partidos que la probabilidad. La cuota total del boleto cubre todos sus partidos:
-    # si alguno quedó fuera del cálculo (o va por otro bloque), se usa el producto de las cuotas de los partidos incluidos; si falta alguna, no hay EV.
+    # El EV solo es correcto si la CUOTA corresponde a las MISMAS selecciones que la probabilidad. La cuota total del boleto cubre todas sus filas:
+    # si alguna quedó fuera del cálculo (o va por otro bloque), se usa el producto de las cuotas incluidas; si no se puede saber, no hay EV.
     faltan = [f for f in filas if f["estado"] != "ok"]
+    fuera = _filas_fuera(legs)
+    es_todo = not faltan and not fuera
     filas_v3 = [x[0] for x in piernas]
     filas_ok = filas_v3 + [x[0] for x in ind]
-    cuota_boleto, boleto_parcial = _cuota_para(filas_ok, cuota_total, es_todo=not faltan)            # V3 + bloque independiente
-    cuota_v3, v3_parcial = _cuota_para(filas_v3, cuota_total, es_todo=not faltan and not ind)        # solo los partidos del motor V3
+    cuota_boleto, boleto_parcial = _cuota_para(filas_ok, cuota_total, es_todo=es_todo)               # V3 + bloque independiente
+    cuota_v3, v3_parcial = _cuota_para(filas_v3, cuota_total, es_todo=es_todo and not ind)           # solo los partidos del motor V3
     resultado = None
     if piernas:
         r = dep.probabilidad_conjunta([x[1] for x in piernas], sampler, cfg_v3, semilla)
@@ -633,11 +926,21 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     independiente, completo = _bloque_independiente(ind, resultado, cuota_boleto, boleto_parcial)
     if faltan:
         avisos.append(f"{len(faltan)} partido(s) NO entran al cálculo (sin predicción o ya empezaron): el resultado es del resto, no del boleto completo.")
-    if cuota_total and filas_ok and (boleto_parcial or (piernas and v3_parcial)):
+    if fuera:
+        avisos.append(f"{fuera} selección(es) de tu boleto NO se incluyeron: el resultado es del resto, no del boleto completo.")
+        if completo:
+            completo["supuesto"] = f"No incluye {fuera} selección(es) de tu boleto. {completo['supuesto']}"
+    if cuota_total and (boleto_parcial and cuota_boleto or v3_parcial and cuota_v3):
         avisos.append("El EV se calcula con el producto de las cuotas de los partidos que SÍ entraron a cada cálculo, no con la cuota total del boleto "
                       "(esa cubre también partidos que quedaron fuera o que van por otro bloque).")
+    con_cuota = all(f["cuota"] for f in filas_ok)
     if cuota_total and filas_ok and (cuota_boleto is None or (piernas and cuota_v3 is None)):
-        avisos.append("Falta la cuota de algún partido: no se puede calcular el EV de esa parte sin mezclar partidos que no corresponden. Captura la cuota de cada selección.")
+        avisos.append("Una parte del boleto lleva varias selecciones de un mismo partido: la casa paga por ellas menos que el producto de sus cuotas, así que esa parte no tiene EV."
+                      if con_cuota else
+                      "Falta la cuota de algún partido: no se puede calcular el EV de esa parte sin mezclar partidos que no corresponden. Captura la cuota de cada selección.")
+    if cuota_total and filas_ok and es_todo and con_cuota and cuota_total > (producto := float(np.prod([f["cuota"] for f in filas_ok]))) * (1 + TOLERANCIA_PRODUCTO):
+        avisos.append(f"⚠ La cuota total ({cuota_total:.2f}) es más alta que el producto de las cuotas de tus selecciones ({producto:.2f}). Solo es correcta si tu casa agregó un bono: "
+                      "si falta una fila o el total está mal escrito, el EV sale inflado. Compáralo con tu boleto antes de decidir.")
     if independiente:
         avisos.append(f"{independiente['n_partidos']} partido(s) son de competiciones solo mercado o de líneas que el motor V3 no cubre: se calculan aparte y se multiplican "
                       "SUPONIENDO que son independientes entre sí y de los demás (sin modelo de dependencia ni calibración). Es una aproximación, menos confiable que la conjunta del motor V3.")
