@@ -9,6 +9,7 @@
 # La norma de arquitectura y lo que decide qué pruebas bloquean
 /docs/arquitectura/           @Richaleo17
 /tests/test_arquitectura.py   @Richaleo17
+/tests/arquitectura_linea_base.json  @Richaleo17
 /tests/test_proceso.py        @Richaleo17
 /tests/conftest.py            @Richaleo17
 /tests/partes.py              @Richaleo17

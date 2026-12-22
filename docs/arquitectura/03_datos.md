@@ -37,7 +37,7 @@ Reglas:
 
 ## R10 · Un dueño por tabla
 El **dueño** es el archivo, o la **lista cerrada de archivos**, que puede escribir la tabla (`INSERT`, `UPDATE`,
-`DELETE`). Los demás la leen o le piden al dueño que escriba llamando a una función suya. La lista exacta vivirá en la
+`DELETE`). Los demás la leen o le piden al dueño que escriba llamando a una función suya. La lista exacta está en la
 prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 
 | Grupo | Tabla | Dueño (escribe) | Otros escritores hoy (excepciones conocidas) |

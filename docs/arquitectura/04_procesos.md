@@ -82,7 +82,8 @@ Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
    intentos o repeticiones).
 2. No puede vivir en memoria el estado o el resultado de un trabajo, un modelo que no se pueda reconstruir igual ni la
    única cuenta de un gasto.
-3. Todo nombre de módulo que el código modifica está en una de estas dos listas.
+3. Todo nombre de módulo que el código modifica está en una de estas dos listas y en la prueba (`INVENTARIO_MEMORIA` o
+   `CONOCIDAS`).
 
 **Inventario permitido** (crece con una fila aquí, sin ADR):
 
@@ -116,8 +117,12 @@ Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
   `zona_horaria` de `config/config.yaml`.
 - Nada de `.date()` sobre una hora UTC, `date.today()` ni `datetime.combine(…, timezone.utc)` para decidir un día de
   negocio. **(objetivo)** Una sola función en `config.py`, `dia_negocio`, hace la conversión.
-- **Se cumple hoy: en parte.** La prueba detectará los patrones de arriba; una conversión escrita de otra forma se
-  revisa a mano. R27 no se declara cumplida solo porque la prueba pase.
+- **Se cumple hoy: en parte.** La prueba detecta los patrones de arriba, también sobre la hora de inicio de un partido, y
+  el día sacado con `strftime` o con `isoformat()[:10]`: 34 lugares en 14 archivos. Una conversión escrita de otra
+  forma se revisa a mano. R27 no se declara cumplida solo porque la prueba pase.
+- Los cuatro lugares de `servicios/prediccion.py` van en UTC a propósito: el calendario que usa el CRS se pide a los
+  proveedores y se guarda por día UTC (`calendario_cobertura.dia`). La prueba los cuenta porque no distingue el motivo; no
+  se corrigen.
 
 ### R31 · «Previo» se decide por hora
 Con `inicio <= ahora`, un partido ya no tiene cuota vigente, predicción nueva ni pick, sin importar lo que diga su

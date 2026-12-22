@@ -57,8 +57,8 @@ de abajo, «ADR» señala los casos que caen en ella.
 
 ## Antes de subir
 
-1. Pasan las pruebas del área y, cuando exista, `tests/test_arquitectura.py`, **sin agregar excepciones**. Si arreglaste
-   una excepción conocida, bórrala de la lista.
+1. Pasan las pruebas del área y `tests/test_arquitectura.py`, **sin agregar excepciones**. Si arreglaste una excepción
+   conocida, bórrala de `CONOCIDAS` y de `tests/arquitectura_linea_base.json`.
 2. Actualizaste el documento que corresponde (tabla de [09_proceso_de_cambio.md](09_proceso_de_cambio.md)).
 3. Repasaste la lista «Reglas que se revisan a mano» de ese mismo documento.
 4. Una decisión de producto o de modelo deja una entrada con fecha en `docs/decisiones.md`.
@@ -73,7 +73,7 @@ Un ADR lo acepta **el dueño del proyecto**, por escrito, en el propio ADR. Una 
 | 1 | `src/golmodel/motor_<x>/{datos,modelo,servicio}.py` | `Fuente<X>` y las cuatro funciones del contrato ([06](06_deportes.md)) |
 | 2 | `db/migraciones/NNN_<x>.sql` | Tablas `<x>_*`; si hay proveedor nuevo, ampliar el `CHECK` de `llamadas_api.proveedor` |
 | 3 | `config/config.yaml` | Bloque `<x>:` con `activo`; `parlays_usuario.incluir_<x>` |
-| 4 | `tests/test_arquitectura.py` (cuando exista) | Capa, deporte y prefijo de tablas |
+| 4 | `tests/test_arquitectura.py` | Capa, deporte y prefijo de tablas |
 | 5 | `api/rutas/` | Tres rutas: semana, dashboard y actualizar |
 | 6 | `jobs/` | Su trabajo, con candado propio anotado en [04](04_procesos.md) |
 | 7 | `servicios/parlays_usuario.py` | Prefijo, fuente y nota |

@@ -17,7 +17,7 @@
 ## Decisión
 1. Cada tabla tiene **un dueño**: el archivo, o la lista cerrada de archivos, que puede escribirla. Los demás le piden al
    dueño llamando a una función suya.
-2. La lista (`DUENO`) vive en `tests/test_arquitectura.py` (objetivo) y se explica en `03_datos.md`. Una tabla nueva sin
+2. La lista (`DUENO`) vive en `tests/test_arquitectura.py` y se explica en `03_datos.md`. Una tabla nueva sin
    dueño no se acepta.
 3. **Una sola función** del dueño de `partidos` decide el resultado confirmado y el cancelado, con una sola política: la
    de la invariante 8 (R10b). (objetivo)

@@ -1,6 +1,6 @@
 # 02 · Capas y dependencias
 
-Reglas: R0, R1, R2, R3, R6, R7, R18, R21. Las comprobará `tests/test_arquitectura.py` (objetivo).
+Reglas: R0, R1, R2, R3, R6, R7, R18, R21. Las comprueba `tests/test_arquitectura.py`.
 Decisión: [ADR 0002](adr/0002-monolito-por-capas-sin-reescribir.md).
 
 ## Las capas
@@ -32,7 +32,7 @@ Recibe la configuración y el entorno como parámetros. El catálogo de casas y 
 
 ## R1 · Quién puede importar a quién
 
-La tabla exacta vivirá en la prueba (`PUEDE_IMPORTAR`). En resumen:
+La tabla exacta está en la prueba (`PUEDE_IMPORTAR`). En resumen:
 
 | Unidad | Puede importar |
 |---|---|
@@ -48,6 +48,10 @@ La tabla exacta vivirá en la prueba (`PUEDE_IMPORTAR`). En resumen:
 | `jobs` | `servicios` y todo lo que `servicios` puede |
 | `api` | `jobs`, `usuarios`, `migraciones` y todo lo que `jobs` puede |
 | `diag` | `servicios`, `integracion`, `cerebro2`, datos, cálculo; base |
+
+**`jobs` no importa `migraciones`.** El esquema lo pone al día `scripts/iniciar_nube.py` antes que cualquier otro proceso, y
+la API lo comprueba al arrancar (R19, [03_datos.md](03_datos.md)). Lo que se mueva a `jobs/` recibe la base ya migrada; no
+la migra.
 
 **Se cumple hoy: en parte.** Excepciones conocidas: 15 dependencias en 8 archivos.
 
@@ -104,7 +108,9 @@ candado y llama a un servicio: tampoco lleva SQL.
 `api/main.py` tiene 49 rutas y ese es su tope; baja a 34. **Las rutas nuevas van en `api/rutas/<tema>.py`**: el archivo
 define `agregar(ruta, servicio, conexion)`, y `api/rutas/__init__.py::registrar_todas` registra los temas de su lista
 `TEMAS`. `ruta` es el router de la propia app, así que lo declarado queda en `app.routes` como cualquier otra ruta y lo
-recorren las mismas pruebas. **(objetivo)** `api/main.py` queda con el arranque, el middleware y el registro de rutas.
+recorren las pruebas del candado, del contrato con la PWA y de los límites. No se usa `include_router`: esas pruebas no
+verían la ruta, y `tests/test_api_rutas.py` falla. **(objetivo)** `api/main.py` queda con el arranque, el middleware y el
+registro de rutas.
 
 **Lo común de las dos apps vive en `limites.py`**, en la capa base, para que `api` y `diag` lo usen sin importarse: el tope
 de tamaño del cuerpo, las respuestas de error y `Ruta`, la clase de todas las rutas, que valida los textos y enteros
@@ -117,12 +123,35 @@ Un paquete o módulo nuevo en `src/golmodel/` sin capa declarada no se acepta. C
 
 ## Lo que la prueba no ve
 La prueba lee el código con `ast`. Estos casos los revisa una persona o una IA en cada cambio:
-- un nombre de tabla que llega en una variable, en una f-string o con `sql.Identifier`;
-- un atributo de clase usado como estado;
 - cualquier cosa escrita en JavaScript (`web/`);
-- un módulo cargado con `importlib.import_module` (objetivo: que la prueba lo cuente como import);
-- una ruta registrada con `app.add_api_route` (objetivo: que la prueba la cuente como ruta);
-- `now()` dentro del texto de una consulta SQL.
+- una función guardada en otra variable y llamada después (`ex = conn.execute`), o pedida con `getattr`: no todas las reglas
+  la siguen;
+- **nombres, en cualquier regla:** el que llega en una variable o se busca por texto (`getattr(x, nombre)`,
+  `globals()[nombre]`, `eval`); la función que se saca de una lista o un diccionario, que se recibe como parámetro o que
+  devuelve otra función (a lo sumo se ve dónde se nombró, no dónde se llama); una anotación de tipo que no dice la verdad; y,
+  cuando no se conoce el tipo del objeto, su método si solo se guarda o se devuelve sin llamarlo
+  (`{"a": x.metodo}`, `return x.metodo`) o si se llama como uno de los diccionarios, listas, conjuntos o textos
+  (`x.get(…)`);
+- un objeto usado con `x(…)`, `with x` o `x[…]`: se ve dónde se crea, no dónde se usa así;
+- el código de otra carpeta: casi todas las reglas miran `src/golmodel/`, y algunas también `scripts/` y `ui/`;
+- **red:** una descarga que hace otra librería, como `pandas.read_csv` con una dirección, o un submódulo usado sin
+  importarlo (`import urllib` y luego `urllib.request`);
+- **SQL:** un nombre de tabla que llega en una variable, en una f-string, con `format` o con `sql.Identifier`; una consulta
+  armada con `join`; `now()` dentro de su texto; lo que `scripts/` escribe en una tabla ajena;
+- **estado en memoria:** un atributo de clase o de función, un `ContextVar`, un nombre de módulo creado dentro de un `if` o
+  cambiado desde otro archivo;
+- **procesos y archivos:** `os.system`, `os.fork`, `numpy.save`, `zipfile` o un modo de `open` que llega en una variable;
+- **reloj y día de negocio:** `datetime.now` pasado como valor por defecto, sin llamarlo; un día sacado con
+  `str(hora)[:10]`, o de una hora que pasó por dos variables o que devolvió otra función;
+- **rutas:** las que se agregan con `app.mount` o directamente a `app.routes`;
+- **dinero, casa y rejilla:** una fórmula escrita con otra forma o con otros nombres (`1.04 / p`, `-1 + p * cuota`, un stake
+  que se va sumando), una casa que no está en la lista `CASAS` de la prueba, o un parámetro elegido con
+  `min(rejilla, key=…)` o con un optimizador.
+
+Los nombres importados sí se siguen hasta su origen, una sola vez y para todas las reglas: con alias
+(`from threading import Thread as T`), con `from x import *` o por medio de otro módulo del proyecto. Cuenta como import un
+módulo cargado con `importlib.import_module` (si su nombre llega en una variable, la prueba lo rechaza), y como ruta la que
+se registra con `add_api_route` o con `app.get(…)(funcion)`.
 
 ## Módulos sin uso (no construir sobre ellos)
 - `ingesta/conciliacion.py`: solo lo importan las pruebas. No se borra sin autorización expresa del dueño.

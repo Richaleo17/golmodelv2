@@ -90,3 +90,20 @@ def test_las_comprobaciones_exigen_la_base():
         assert job["env"]["GOLMODEL_REQUIRE_DB"] == "1"
     assert "services" not in pruebas["rapida"]                         # sin base: si un archivo de la lista la usa, sale rojo
     assert "exclusiones_ci" not in (RAIZ / ".github/workflows/nocturna.yml").read_text(encoding="utf-8").split("\njobs:")[1]
+
+
+def test_el_job_arquitectura_bloquea_y_las_citas_solo_avisan():
+    flujo = _flujo("pruebas.yml")
+    job = flujo["jobs"]["arquitectura"]
+    assert "services" not in job and job["env"]["GOLMODEL_REQUIRE_DB"] == "1"                      # sin base, y si algo la usa sale rojo
+    assert job.get("permissions", flujo["permissions"]) == {"contents": "read"}
+    assert "if" not in job and "continue-on-error" not in job
+    corre = {p["run"]: p.get("continue-on-error", False) for p in job["steps"] if "pytest" in p.get("run", "")}
+    assert corre == {"pytest -q tests/test_arquitectura.py": False, "pytest -q tests/test_citas_norma.py": True}
+    pytest_completo = next(p["run"] for p in flujo["jobs"]["partes"]["steps"] if p.get("name") == "pytest")
+    assert "--ignore=tests/test_citas_norma.py" in pytest_completo and "--ignore=tests/test_arquitectura.py" not in pytest_completo
+
+
+def test_lo_que_decide_la_arquitectura_lo_revisa_el_dueno():
+    con_dueno = {l.split()[0] for l in _entradas(".github/CODEOWNERS")}
+    assert {"/tests/test_arquitectura.py", "/tests/arquitectura_linea_base.json", "/docs/arquitectura/", "/.github/"} <= con_dueno

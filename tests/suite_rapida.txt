@@ -4,6 +4,8 @@
 tests/test_acceso.py
 tests/test_api_advertencia.py
 tests/test_api_errores.py
+tests/test_api_rutas.py
+tests/test_arquitectura.py
 tests/test_bankroll.py
 tests/test_cadena.py
 tests/test_calibracion_kpi.py

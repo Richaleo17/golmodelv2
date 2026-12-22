@@ -15,7 +15,7 @@ con el mercado y muestra el resultado en una app de celular. Decisión de forma:
 | Streamlit | `ui/app.py` | Pantalla local, congelada: no recibe funciones nuevas |
 | Configuración | `config/config.yaml`, `config/v3_umbrales.yaml`, `config/casas.yaml` y archivos de datos manuales | Reglas, umbrales y perfiles de impuestos |
 | Scripts manuales | `scripts/` | Cargas, backtests y arranque |
-| Pruebas | `tests/` y `db/tests/` | `tests/test_arquitectura.py` vigilará esta norma (objetivo) |
+| Pruebas | `tests/` y `db/tests/` | `tests/test_arquitectura.py` vigila esta norma |
 
 ## Dónde corre
 

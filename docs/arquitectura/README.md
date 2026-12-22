@@ -23,8 +23,11 @@ y puesto al día con cada cambio que se une después.
 - **Las citas nombran archivo y función** (`repositorio.py::upsert_partido`), no líneas, para que mover código no las
   rompa. Una ruta que no empieza con una carpeta de la raíz (`docs/`, `db/`, `config/`, `scripts/`, `tests/`, `web/`,
   `ui/`, `.github/`) es relativa a `src/golmodel/`.
-- **La prueba** es `tests/test_arquitectura.py`. **(objetivo)** Entra en el cambio siguiente a la publicación de esta
-  carpeta; hasta entonces R0–R21 se revisan a mano.
+- **La prueba** es `tests/test_arquitectura.py`: lee el código, sin base ni red, y corre en cada PR. Comprueba R0–R21, y
+  de R27, R29, R30 y R32 la parte que se ve leyendo el código. Sus excepciones conocidas están en `CONOCIDAS`, en ese
+  mismo archivo, y en su línea base, `tests/arquitectura_linea_base.json`; R4 y el entorno de R15 llevan solo el conteo. Lo
+  demás se revisa a mano ([09](09_proceso_de_cambio.md)). Que las citas de esta carpeta existan lo avisa
+  `tests/test_citas_norma.py`.
 
 ## Índice
 
@@ -100,7 +103,7 @@ y puesto al día con cada cambio que se une después.
 ### Proceso de cambio ([09](09_proceso_de_cambio.md))
 | # | Regla | Hoy |
 |---|---|---|
-| R25 | Nada llega a producción sin pasar las pruebas | en parte (`pruebas` y `rapida` corren en cada PR y Render las espera; falta la prueba de arquitectura) |
+| R25 | Nada llega a producción sin pasar las pruebas | sí (`pruebas`, `rapida` y `arquitectura` corren en cada PR y Render espera a las tres) |
 | R26 | Un cambio que toca una regla actualiza esta carpeta en el mismo commit | empieza con esta norma |
 
 **Propuesta sin firmar, todavía no es regla:** R33 · ningún `except Exception` sin registro o aviso en `servicios/`,
@@ -124,8 +127,6 @@ Esta es la **única** lista de cuándo hace falta un ADR. La guía, `CLAUDE.md` 
 - una **vista** o un dato nuevo dentro de una pantalla que ya existe;
 - una fila nueva en el **inventario** de memoria de [04_procesos.md](04_procesos.md), si es caché o freno;
 - arreglar una excepción conocida y borrarla de su lista;
-- anotar en una lista de excepciones algo que ya existía en el commit `99e049e` y faltó. Solo hasta que la prueba fije
-  su línea base; después, toda alta exige ADR;
 - renombrar o partir un archivo dueño, si la tabla conserva un solo dueño;
 - corregir una cita.
 
@@ -135,7 +136,8 @@ Esta es la **única** lista de cuándo hace falta un ADR. La guía, `CLAUDE.md` 
 3. Con el ADR aceptado van en el mismo commit el código, la regla en la prueba, el documento de esta carpeta y la fila
    del índice de abajo.
 4. Las listas de excepciones solo se encogen: la prueba falla con una violación nueva y también cuando una excepción
-   deja de existir y nadie la borró.
+   deja de existir y nadie la borró. La línea base se midió en `bb0110a` y solo pierde líneas. Una excepción aprobada
+   después va en `CONOCIDAS` y en `EXCEPCIONES_CON_ADR`, con el número de un ADR aceptado que nombre la regla y el archivo.
 
 ## Índice de ADR
 
@@ -144,7 +146,7 @@ que el código ya hace.
 
 | # | Decisión | Estado | En el código |
 |---|---|---|---|
-| [0001](adr/0001-la-documentacion-de-arquitectura-es-la-norma.md) | La documentación de arquitectura es la norma y se vigila con pruebas | **aceptado** 21-dic-2026 | empieza con esta carpeta |
+| [0001](adr/0001-la-documentacion-de-arquitectura-es-la-norma.md) | La documentación de arquitectura es la norma y se vigila con pruebas | **aceptado** 21-dic-2026 | sí |
 | [0002](adr/0002-monolito-por-capas-sin-reescribir.md) | Monolito por capas; no se reescribe | **aceptado** 21-dic-2026 | en parte |
 | [0003](adr/0003-postgresql-unico-estado-y-unica-coordinacion.md) | PostgreSQL es el único estado duradero y la única coordinación entre procesos | **aceptado** 22-dic-2026 | en parte |
 | [0004](adr/0004-inmutabilidad-por-triggers.md) | Lo registrado no se modifica: inmutabilidad por triggers | **aceptado** 22-dic-2026 | sí |
@@ -157,7 +159,7 @@ que el código ya hace.
 | [0011](adr/0011-la-pwa-es-la-pantalla-oficial.md) | La PWA es la única pantalla; Streamlit se congela | **aceptado** 22-dic-2026 | en parte |
 | [0012](adr/0012-configuracion-yaml-y-entorno.md) | Reglas en YAML dentro de la imagen; secretos e interruptores en variables de entorno | **aceptado** 22-dic-2026 | en parte |
 | [0013](adr/0013-migraciones-solo-hacia-adelante.md) | Esquema base más migraciones numeradas, solo hacia adelante | **aceptado** 22-dic-2026 | sí |
-| [0014](adr/0014-pruebas-antes-de-desplegar.md) | Pruebas antes de desplegar a producción | **aceptado** 21-dic-2026 | en parte |
+| [0014](adr/0014-pruebas-antes-de-desplegar.md) | Pruebas antes de desplegar a producción | **aceptado** 21-dic-2026 | sí |
 | [0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) | Nada que cambie una probabilidad mostrada o un stake se activa sin prueba prerregistrada | **aceptado** 22-dic-2026 | no |
 | [0016](adr/0016-perfil-de-impuestos-por-despliegue.md) | Perfil de impuestos por despliegue, sobre el pago bruto hasta verificar la base | **aceptado** 22-dic-2026 | en parte |
 | [0017](adr/0017-regla-de-dinero-real.md) | La regla de dinero real usa CLV neto, por casa, en hitos fijos y con estado «No» | **aceptado** 22-dic-2026 | no |
