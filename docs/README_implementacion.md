@@ -172,7 +172,7 @@ ampliaría el CHECK.** Si ese fuera el caso, revierte con `004_down.sql` (forzad
 | Parser real (`pglast`): `tests/test_migracion_004.py` valida sintaxis, `IF NOT EXISTS`, `ON DELETE` explícito, tablas/funciones referenciadas contra `schema.sql` (con casos negativos) | |
 
 ### Procedimiento de aplicación
-1. **Respaldo** de la BD (`pg_dump`). La 004 es aditiva, pero es una BD real.
+1. **Respaldo** de la BD (`scripts/respaldar.py`; pasos en `operacion.md` §18). La 004 es aditiva, pero es una BD real.
 2. **Camino normal:** desplegar y reiniciar la API; el runner (`src/golmodel/migraciones.py`) aplica las pendientes en
    orden con un candado consultivo y las registra en `migraciones`. **Camino manual:**
    `psql -v ON_ERROR_STOP=1 -f db/migraciones/004_cerebro2.sql` (idempotente: si luego arranca la API, el runner la
@@ -204,7 +204,7 @@ ahí, el runner la reaplica.
 El desarrollo de módulos de V3 está completo en el orden acordado (`calibracion_mercado` → `incertidumbre` → `dependencia`
 → `calibracion_tickets` → `tickets` → `cerebro2`). Lo que queda es **ejecución, no más módulos de modelo**:
 
-1. `pg_dump` de la BD real (respaldo).
+1. Respaldo de la BD real con `scripts/respaldar.py` (`operacion.md` §18).
 2. Desplegar y reiniciar la API: el runner aplica la 004 (§5). Verificación post-ejecución y pruebas SQL del §5.
 3. Backtest OOS real (walk-forward, ex-post, sin filtrar por aprobación) sobre el histórico.
 4. Validar con los protocolos pre-registrados: `q` (cobertura, U1), `σ_g` (U2), `c_seg`, y los umbrales U3-U11 y de §2.9.
