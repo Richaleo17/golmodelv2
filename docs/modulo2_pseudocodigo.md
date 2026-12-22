@@ -1,3 +1,5 @@
+> **HISTÓRICO:** no describe el código actual; la norma vigente es `docs/arquitectura/`.
+
 > **Histórico.** `motor/modulo2.py` se eliminó el 2026-11-24: los parlays entre partidos los arma el ticket V3
 > (`motor/dependencia.py` + `motor/tickets.py`, probabilidad conjunta real). Este documento queda como registro del diseño original.
 

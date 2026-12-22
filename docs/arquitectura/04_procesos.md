@@ -1,0 +1,127 @@
+# 04 · Procesos, trabajos de fondo, estado en memoria y tiempo
+
+Reglas: R12, R14, R20, R22, R23, R27, R31. Decisiones: [ADR 0003](adr/0003-postgresql-unico-estado-y-unica-coordinacion.md),
+[ADR 0007](adr/0007-un-contenedor-dos-procesos-hilos-en-jobs.md).
+
+## Qué corre hoy
+
+**Producción (Render), servicio principal** (`scripts/arranque_nube.sh`):
+
+| Orden | Proceso | Qué hace |
+|---|---|---|
+| 1 | `scripts/iniciar_nube.py` (termina) | Espera la base; si no existe el esquema, lo crea |
+| 2 | `golmodel.jobs.cierre` | Toma la cuota de cierre de los partidos programados |
+| 3 | uvicorn con `golmodel.api.main:app` | API y PWA en un solo proceso. Aloja los hilos |
+
+Aparte corre el servicio de diagnóstico (`golmodel.diag:app`), sobre la misma base.
+
+**Local (`docker-compose.yml`):** cuatro contenedores: `db`, `api`, `worker` (el mismo proceso de cierre) y `ui`
+(Streamlit). El hilo automático no corre en local salvo con `GOLMODEL_AUTO=1` (`jobs/automatico.py::arrancar`).
+
+**Trabajos de fondo:**
+
+| Trabajo | Lo dispara | Dónde corre hoy | Candado |
+|---|---|---|---|
+| Hilo `golmodel-auto` (`jobs/automatico.py::un_paso`) | Arranque de la API | Hilo en uvicorn | el del trabajo que lanza |
+| Pipeline de fútbol, 5 tipos (`ingesta/pipeline.py::ejecutar`) | El hilo automático o un botón | Hilo en uvicorn | 727100 |
+| NFL, NBA y tenis | El hilo automático o un botón | Hilo en uvicorn | uno por deporte (objetivo) |
+| Registro de parlays (`jobs/automatico.py::_registrar_parlays`) | El hilo automático | Hilo en uvicorn | propio (objetivo) |
+| Cuotas de cierre (`jobs/cierre.py::procesar_pendientes`) | Arranque del contenedor | Proceso aparte | propio (objetivo) |
+| Programar cierres (`servicios/prediccion.py::recalcular`) | Última etapa del pipeline | Hilo del pipeline | 727100 |
+| Migraciones (`migraciones.py::aplicar`) | Arranque | uvicorn | 727101 |
+
+Un cierre que falla o no encuentra cuota se reintenta en la vuelta siguiente, sin afectar a los demás. Al tercer fallo
+(`cierre.reintentos` en `config/config.yaml`) queda `fallido`.
+
+## Los candados
+Son candados consultivos de PostgreSQL. **Hay uno por tipo de trabajo**, con número fijo. Uno nuevo se anota aquí.
+
+| Número | Trabajo | Estado |
+|---|---|---|
+| 727100 | Pipeline de fútbol, todos sus tipos (`db.py::bloqueo`) | en uso |
+| 727101 | Migraciones (`migraciones.py::aplicar`) | en uso |
+| 727110 | NFL | (objetivo) |
+| 727111 | NBA | (objetivo) |
+| 727112 | Tenis, incluido su calendario | (objetivo) |
+| 727113 | Registro de parlays | (objetivo) |
+| 727120 | Cuotas de cierre | (objetivo) |
+
+## Las reglas
+
+### Principio · La base es la única coordinación ([ADR 0003](adr/0003-postgresql-unico-estado-y-unica-coordinacion.md))
+Dos procesos o dos hilos solo se coordinan a través de PostgreSQL: candados consultivos, índices únicos y filas de
+estado. Nunca con banderas en memoria, archivos ni variables globales. **Se cumple hoy: en parte** (el fútbol sí).
+
+### R12 · Los hilos solo nacen en `jobs/`
+Ningún módulo fuera de `jobs/` crea hilos, procesos, temporizadores ni tareas en segundo plano. La API le pide a `jobs/`
+que lance el trabajo. **Se cumple hoy: no.** Excepciones conocidas: 4 en `api/main.py`.
+
+### R22 · Todo trabajo de fondo deja fila en `ejecuciones` y corre bajo el candado de su tipo
+Un trabajo de fondo es cualquier cosa que tarda más que una petición o que corre sin que nadie la pida. Cada uno:
+1. toma el candado de su tipo antes de escribir y lo suelta al terminar;
+2. tiene su fila en `ejecuciones` (tipo, quién lo disparó, inicio, fin, estado, error);
+3. si su proceso muere, la fila se cierra como `error` **cuando el candado de su tipo está libre**. Nunca por el solo
+   hecho de que arranque otro contenedor: el que tiene el candado sigue vivo. Es lo que ya hace
+   `servicios/vistas.py::limpiar_huerfanas` con el candado del fútbol.
+
+**Se cumple hoy: en parte.** Lo cumplen los tipos de fútbol; los demás trabajos son (objetivo).
+
+### R23 · Una instancia declarada, y trabajos seguros con dos copias
+1. El servicio principal corre en una sola instancia, declarada en `render.yaml` (`numInstances: 1`). (objetivo)
+2. Declararla no basta: **en cada despliegue pueden convivir un rato el contenedor viejo y el nuevo**. Por eso todo
+   trabajo de fondo debe dar el mismo resultado aunque existan dos copias. Lo que protege es R22, no el número de
+   instancias. (objetivo)
+
+### R20 · Una app FastAPI por proceso servidor
+`FastAPI(` solo aparece en `api/main.py` y `diag.py`. **Se cumple hoy: sí.**
+
+### R14 · Estado en memoria: inventariado, y solo caché o freno
+Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
+1. En memoria solo puede vivir **caché recalculable** (si se borra, se vuelve a calcular igual) o un **freno** (limita
+   intentos o repeticiones).
+2. No puede vivir en memoria el estado o el resultado de un trabajo, un modelo que no se pueda reconstruir igual ni la
+   única cuenta de un gasto.
+3. Todo nombre de módulo que el código modifica está en una de estas dos listas.
+
+**Inventario permitido** (crece con una fila aquí, sin ADR):
+
+| Estado | Dónde | Clase |
+|---|---|---|
+| `_servicio` | `api/main.py` | arranque: configuración, cadenas y pipeline del proceso |
+| `_control` | `api/main.py`, `usuarios.py` | caché y freno |
+| `seguridad.limitador` | `api/seguridad.py` | freno |
+| `_INTENTOS` (tres) | `ingesta/estadisticas.py`, `ingesta/historico_api.py`, `servicios/alineaciones.py` | freno |
+| `_ULTIMA` | `servicios/calendario_espn.py` | freno |
+| `Interruptor` | `ingesta/proveedores/cadena.py` | freno |
+| `_CACHE_CORNERS`, `_CACHE_TARJETAS` | `integracion/mercados_extendidos.py` | caché |
+| `_CACHE` | `modelos/elo_clubes.py` | caché |
+| `_CACHE_ESTADO`, `_CACHE_SIM` | `motor_nfl/servicio.py` | caché |
+| `_CACHE` | `motor_tenis/servicio.py` | caché |
+| `config()`, `semillas()` | `config.py`, `ingesta/normalizacion.py` | caché del YAML |
+| Respuestas de proveedor | `ingesta/proveedores/thesportsdb.py`, `understat.py`, `clima.py` | caché |
+| `Presupuesto` | `ingesta/proveedores/presupuesto.py` | caché: la cuenta que vale es la de la base (R17) |
+
+**Deuda** (excepciones conocidas; solo se encoge, y agregar una línea exige ADR):
+
+| Estado | Dónde | A dónde va |
+|---|---|---|
+| `_NFL`, `_TENIS`, `_NBA` | `api/main.py` | filas en `ejecuciones` (R22) |
+| `_CACHE` | `servicios/pronostico_selecciones.py` | modelo guardado en la base; espera una decisión |
+
+## Tiempo
+
+### R27 · El día de negocio
+- La base trabaja en UTC. El **día de negocio** (jornada, horario del automático, «hoy») se calcula en la zona
+  `zona_horaria` de `config/config.yaml`.
+- Nada de `.date()` sobre una hora UTC, `date.today()` ni `datetime.combine(…, timezone.utc)` para decidir un día de
+  negocio. **(objetivo)** Una sola función en `config.py`, `dia_negocio`, hace la conversión.
+- **Se cumple hoy: en parte.** La prueba detectará los patrones de arriba; una conversión escrita de otra forma se
+  revisa a mano. R27 no se declara cumplida solo porque la prueba pase.
+
+### R31 · «Previo» se decide por hora
+Con `inicio <= ahora`, un partido ya no tiene cuota vigente, predicción nueva ni pick, sin importar lo que diga su
+columna `estado`. Un cierre nunca es posterior al inicio. **(objetivo)** Lo aplica el código y lo defiende la base.
+
+## Salud y supervisión **(objetivo)**
+Cada trabajo de fondo anota un latido en la base; el proceso de cierre lo relanza un supervisor si termina; el estado de
+los latidos está a la vista. Los umbrales son por proceso, para que una corrida larga no dé una alarma falsa.

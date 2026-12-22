@@ -1,3 +1,5 @@
+> **HISTÓRICO:** no describe el código actual; la norma vigente es `docs/arquitectura/`.
+
 # GolModel V3 · Guía de implementación
 
 > Referencia de implementación (absorbe el mapa de migración de la Fase 1). **No es un documento de
