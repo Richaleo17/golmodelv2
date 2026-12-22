@@ -1,4 +1,5 @@
 # Pruebas en cada pull request y en cada cambio a main (la rama que despliega Render).
+# La suite completa corre repartida en partes paralelas (job «partes», reparto en tests/partes.py) y el job «pruebas» las suma.
 # El nombre del job («pruebas») es el check obligatorio de la protección de main:
 # si lo renombras, hay que cambiarlo también en Settings → Branches (solo el dueño puede).
 name: pruebas
@@ -17,9 +18,22 @@ permissions:
   contents: read
 
 jobs:
-  pruebas:
+  # Cada parte, con su propio PostgreSQL. Para usar más partes, agrega el número a la matriz y su línea en `outputs`.
+  partes:
+    name: parte ${{ matrix.parte }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false              # si una falla, las demás terminan y se ven todas las fallas de una vez
+      matrix:
+        parte: [1, 2, 3, 4, 5, 6]
+    outputs:                        # el acta de cada parte: qué conjunto encontró y qué corrió
+      parte_1: ${{ steps.acta.outputs.parte_1 }}
+      parte_2: ${{ steps.acta.outputs.parte_2 }}
+      parte_3: ${{ steps.acta.outputs.parte_3 }}
+      parte_4: ${{ steps.acta.outputs.parte_4 }}
+      parte_5: ${{ steps.acta.outputs.parte_5 }}
+      parte_6: ${{ steps.acta.outputs.parte_6 }}
     services:
       postgres:
         image: postgres:18          # misma versión mayor que golmodel-db en Render
@@ -54,7 +68,28 @@ jobs:
           psql -h localhost -U postgres -d esquema_ci -q -v ON_ERROR_STOP=1 -f db/tests/test_schema.sql
 
       - name: pytest
-        run: pytest -q -rs $(grep -Ev '^[[:space:]]*(#|$)' tests/exclusiones_ci.txt | sed 's/^/--deselect=/')
+        run: >-
+          pytest -q -rs --durations=10
+          --parte=${{ matrix.parte }}/${{ strategy.job-total }} --acta="$RUNNER_TEMP/acta.json"
+          $(grep -Ev '^[[:space:]]*(#|$)' tests/exclusiones_ci.txt | sed 's/^/--deselect=/')
+
+      - name: Acta
+        id: acta
+        run: echo "parte_${{ matrix.parte }}=$(cat "$RUNNER_TEMP/acta.json")" >> "$GITHUB_OUTPUT"
+
+  # El check obligatorio: verde solo si todas las partes pasaron y entre todas corrieron el conjunto completo.
+  pruebas:
+    needs: partes
+    if: ${{ always() }}             # sin esto se saltaría cuando falla una parte, y GitHub da por bueno un check saltado
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Suma de las partes
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 .github/suma_partes.py
 
   # Aviso temprano (un par de minutos): los archivos de tests/suite_rapida.txt, sin PostgreSQL a propósito.
   rapida:

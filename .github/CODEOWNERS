@@ -11,5 +11,7 @@
 /tests/test_arquitectura.py   @Richaleo17
 /tests/test_proceso.py        @Richaleo17
 /tests/conftest.py            @Richaleo17
+/tests/partes.py              @Richaleo17
+/tests/test_partes.py         @Richaleo17
 /tests/suite_rapida.txt       @Richaleo17
 /tests/exclusiones_ci.txt     @Richaleo17
