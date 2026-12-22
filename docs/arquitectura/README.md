@@ -67,7 +67,7 @@ y puesto al día con cada cambio que se une después.
 | R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (6 escrituras ajenas en 5 tablas) |
 | R10b | Una sola función del dueño de `partidos` decide el resultado confirmado y el cancelado, con una sola política | en parte (una función; la política depende de quién escribe) |
 | R11 | `src/` no escribe archivos: todo estado duradero vive en PostgreSQL | sí |
-| R16 | Solo las entradas y el orquestador confirman o deshacen transacciones (`commit` y `rollback`) | en parte (5 archivos) |
+| R16 | Solo las entradas y el orquestador confirman o deshacen transacciones (`commit` y `rollback`) | sí |
 | R19 | Migraciones numeradas, sin repetir número, solo hacia adelante; una que falla detiene el arranque | en parte (dos `004` ya aplicadas) |
 
 ### Procesos y tiempo ([04](04_procesos.md))

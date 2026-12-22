@@ -115,7 +115,8 @@ Notas:
 |---|---|---|
 | Petición de la API | una por petición (`api/main.py::conexion`) | la entrada, al terminar bien |
 | Pipeline | una de trabajo y una dedicada al candado (`db.py::bloqueo`) | el orquestador, tras cada etapa; deshace la etapa que falla y sigue. En el recálculo, cada partido va en su propio punto de guardado |
-| Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NFL y tenis todavía confirman por etapas (excepción conocida) |
+| Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NBA y el registro de parlays quedan completos o no quedan. En NFL y tenis, que bajan datos durante minutos, `jobs/deportes.py` confirma además cada etapa (regla 1) |
+| Registro de accesos (`usuarios.py::Control`) | una por fila, que abre y cierra ahí mismo | su propio `with conn.transaction():` |
 | Proceso de cierre | una por ciclo | la entrada, al terminar el ciclo. Cada partido va en su propio punto de guardado: si uno falla, se deshace solo ese |
 | Registrador de llamadas | una por proceso, en `autocommit` | cada inserción sola |
 | Diagnóstico | una por petición | reservado (regla 4) |
@@ -124,9 +125,10 @@ Reglas:
 1. **Confirma o deshace quien abre.** Solo las entradas (`api/`, `jobs/`, `diag.py`), el orquestador
    (`ingesta/pipeline.py`), `db.py` y `migraciones.py` llaman `commit()` o `rollback()`. Las funciones de `servicios`,
    `integracion`, `cerebro2`, `repositorio` y los deportes reciben `conn`, escriben y **no** cierran la transacción de
-   quien las llamó; para aislar un paso usan `with conn.transaction():`. **Se cumple hoy: en parte.** Excepciones
-   conocidas: `motor_nfl/servicio.py`, `motor_tenis/servicio.py`, `usuarios.py`, `integracion/backtest_oos.py` y
-   `servicios/vistas.py`.
+   quien las llamó; para aislar un paso usan `with conn.transaction():`. Un `except` que sigue adelante después de un
+   error de la base envuelve así lo que intentó. Si un trabajo largo debe quedar guardado por etapas, el servicio recibe
+   `al_terminar_etapa` y lo llama con la etapa ya escrita y antes de la siguiente descarga; la entrada le pasa su
+   `conn.commit`. Solo una entrada lo pasa: eso la prueba no lo ve. **Se cumple hoy: sí.**
 2. **En `src/`, toda conexión nace en `db.py::conectar`**, que fija el esquema y la zona UTC. La única otra es la de
    `diag.py::conexion`, que fija lo mismo y lleva sus propias opciones de sesión. Fuera de `src/`, solo
    `scripts/demo_simulado.py` abre la suya, porque crea la base de la demostración.

@@ -36,7 +36,7 @@ def test_el_panel_no_trae_los_bloques_de_v2_y_si_la_clave_v3(con, cfg):  # noqa:
 
 def test_sin_decision_v3_el_panel_lo_dice_con_none(con, cfg):  # noqa: F811
     con.execute("DROP TABLE auditoria_decisiones CASCADE")      # sin la 004 (DDL transaccional: el fixture hace rollback)
-    pan = _panel(con, cfg)           # (una sola vez: decision_v3 hace rollback al ver la tabla ausente, lo que también deshace el DROP)
+    pan = _panel(con, cfg)
     assert pan["v3"] is None
     assert "todavía no hay decisión V3" in sugerencias.texto_panel(pan)
 

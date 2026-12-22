@@ -6,6 +6,7 @@ import gc
 import re
 import sys
 import logging
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -26,9 +27,12 @@ _INSERTA = """INSERT INTO tenis_partidos (id, tour, fecha, torneo, superficie, r
                 ON CONFLICT (id) DO UPDATE SET cuota_g = EXCLUDED.cuota_g, cuota_p = EXCLUDED.cuota_p, comentario = EXCLUDED.comentario"""
 
 
-def actualizar(conn, fuente: FuenteTenis, cfg: dict, ahora: datetime, momios: bool = True) -> dict:
+def actualizar(conn, fuente: FuenteTenis, cfg: dict, ahora: datetime, momios: bool = True, *,
+               al_terminar_etapa: Callable[[], None] = lambda: None) -> dict:
     """Histórico + resultados recientes + partidos próximos. `momios=False` no gasta créditos de The Odds API (solo ESPN y
-    LiveScore, gratis): así se puede correr con cada actualización de cuotas para que el calendario esté al día."""
+    LiveScore, gratis): así se puede correr con cada actualización de cuotas para que el calendario esté al día.
+    No confirma. Llama a `al_terminar_etapa` con cada temporada, cada torneo y lo de ESPN ya escritos, y antes de la siguiente descarga; lo último lo
+    confirma quien llama al volver."""
     t = cfg["tenis"]
     res = {"partidos": {}, "eventos": 0, "torneos": 0, "avisos": []}
     anios = list(range(ahora.year - int(t["temporadas_historico"]), ahora.year + 1))
@@ -49,7 +53,7 @@ def actualizar(conn, fuente: FuenteTenis, cfg: dict, ahora: datetime, momios: bo
             for f in filas:
                 conn.execute(_INSERTA, f)
             res["partidos"][f"challenger{a}"] = len(filas)
-            conn.commit()
+            al_terminar_etapa()
             del filas
             gc.collect()
     for tour in t["circuitos"]:
@@ -64,7 +68,7 @@ def actualizar(conn, fuente: FuenteTenis, cfg: dict, ahora: datetime, momios: bo
             for f in filas:
                 conn.execute(_INSERTA, f)
             res["partidos"][f"{tour}{a}"] = len(filas)
-            conn.commit()
+            al_terminar_etapa()
             del filas
             gc.collect()
     try:
@@ -87,14 +91,15 @@ def actualizar(conn, fuente: FuenteTenis, cfg: dict, ahora: datetime, momios: bo
                             ON CONFLICT (odds_api_id) DO UPDATE SET inicio = EXCLUDED.inicio, cuota1 = EXCLUDED.cuota1,
                                 cuota2 = EXCLUDED.cuota2, casa = EXCLUDED.casa, capturada_en = EXCLUDED.capturada_en""", ev)
             res["eventos"] += 1
+        al_terminar_etapa()
     if t.get("espn", True):
         try:
-            _espn(conn, fuente, cfg, ahora, res)
+            with conn.transaction():
+                _espn(conn, fuente, cfg, ahora, res)
         except Exception as e:                                     # noqa: BLE001 — ESPN es complemento: nunca tumba la carga
-            conn.rollback()
             res["avisos"].append(f"ESPN tenis: no disponible ({type(e).__name__}).")
+        al_terminar_etapa()
     conn.execute("DELETE FROM tenis_eventos WHERE inicio < %s", (ahora - timedelta(days=3),))
-    conn.commit()
     return res
 
 
@@ -247,7 +252,6 @@ def _espn(conn, fuente, cfg: dict, ahora: datetime, res: dict) -> None:
     if terminados:
         conn.execute("DELETE FROM tenis_eventos WHERE odds_api_id = ANY(%s)", (terminados,))
     res["espn_proximos"] = n
-    conn.commit()
 
 
 def _estado(conn, cfg: dict):

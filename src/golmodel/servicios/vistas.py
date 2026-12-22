@@ -309,11 +309,11 @@ def decision_v3(conn, d: date) -> dict | None:
     """Última decisión V3 del día (tickets.py + Cerebro 2) tal como quedó en `auditoria_decisiones`, o None si no hay.
     Sin la migración 004 devuelve None (la tabla no existe): no se inventa nada."""
     try:
-        fila = conn.execute("""SELECT * FROM auditoria_decisiones WHERE componente = 'tickets'
-                               AND origen IN ('produccion','paper') AND payload ->> 'dia' = %s
-                               ORDER BY id DESC LIMIT 1""", (d.isoformat(),)).fetchone()
+        with conn.transaction():
+            fila = conn.execute("""SELECT * FROM auditoria_decisiones WHERE componente = 'tickets'
+                                   AND origen IN ('produccion','paper') AND payload ->> 'dia' = %s
+                                   ORDER BY id DESC LIMIT 1""", (d.isoformat(),)).fetchone()
     except psycopg.errors.UndefinedTable:
-        conn.rollback()
         return None
     if fila is None:
         return None

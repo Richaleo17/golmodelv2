@@ -323,15 +323,13 @@ def ejecutar_con_cestas(res: ResultadoCestas, cfg_v3: dict, *, desde: datetime, 
 
 def ejecutar(conn, cfg_v2: dict, cfg_v3: dict, *, desde: datetime, hasta: datetime, casa: str | None = None, semilla: int = 0,
              datos_reales: bool = False, n_draws: int | None = None, guardar: bool = True, progreso=lambda s: None) -> tuple[ResultadoBacktest, int | None]:
-    """Lee la BD, ejecuta el backtest y (si `guardar`) escribe la versión en `versiones_calibrador_tickets`. Devuelve (resultado, id)."""
+    """Lee la BD, ejecuta el backtest y (si `guardar`) escribe la versión en `versiones_calibrador_tickets`; la confirma quien llama. Devuelve (resultado, id)."""
     casa = casa or cfg_v3["backtest_oos"]["casa"]
     progreso(f"construyendo cestas ex-post {desde.date()} → {hasta.date()} (casa {casa})")
     cestas = construir_cestas_historicas(conn, desde, hasta, cfg_v2, cfg_v3, casa=casa, semilla=semilla)
     r = ejecutar_con_cestas(cestas, cfg_v3, desde=desde, hasta=hasta, semilla=semilla, datos_reales=datos_reales, n_draws=n_draws,
                             progreso=progreso)
     vid = almacen.guardar_version(conn, r.version, gates_ok=r.gates_ok, resultado=r.resultado_json) if guardar else None
-    if guardar:
-        conn.commit()
     return r, vid
 
 

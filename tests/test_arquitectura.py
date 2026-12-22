@@ -203,14 +203,7 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
         "modelos/factores_partido.py",
         "servicios/pronostico_selecciones.py",
     },
-    "R16": {
-        "integracion/backtest_oos.py: commit()": 1,
-        "motor_nfl/servicio.py: commit()": 3,
-        "motor_tenis/servicio.py: commit()": 4,
-        "motor_tenis/servicio.py: rollback()": 1,
-        "servicios/vistas.py: rollback()": 1,
-        "usuarios.py: commit()": 1,
-    },
+    "R16": set(),
     "R18": {
         "api/main.py: rutas": 49,
     },

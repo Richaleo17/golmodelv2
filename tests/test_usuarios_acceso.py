@@ -1,6 +1,7 @@
 """Acceso por persona: tokens con identidad, códigos, bloqueo inmediato, registro de accesos y rutas de administrador."""
 from __future__ import annotations
 
+import contextlib
 import uuid
 from pathlib import Path
 
@@ -185,8 +186,8 @@ def test_si_la_base_falla_el_acceso_se_vuelve_a_intentar_registrar(monkeypatch):
     guardadas = []
 
     class Conexion:
-        def commit(self):
-            pass
+        def transaction(self):
+            return contextlib.nullcontext()
 
         def close(self):
             pass
