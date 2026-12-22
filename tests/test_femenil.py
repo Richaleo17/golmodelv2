@@ -229,12 +229,13 @@ def _tsdb_mxf(dia_ev, *, falla_dia=None, otra_liga=False):
     prox = {"idEvent": "1", "strTimestamp": "2026-11-12T01:00:00", "strHomeTeam": "Club America W",
             "strAwayTeam": "Toluca W", "strStatus": "Not Started", "idLeague": "5206"}
     lejos = {**prox, "idEvent": "2", "strTimestamp": f"{datetime.now(timezone.utc) + timedelta(days=60):%Y-%m-%dT%H:%M:%S}"}
+    borde = {**prox, "idEvent": "3", "strTimestamp": f"{datetime.now(timezone.utc) + timedelta(days=8):%Y-%m-%dT%H:%M:%S}"}
 
     def h(req):
         ruta = req.url.path.rsplit("/", 1)[-1]
         visto.append((ruta, req.url.params.get("d")))
         if ruta == "eventsnextleague.php":
-            return httpx.Response(200, json={"events": [prox, lejos]})
+            return httpx.Response(200, json={"events": [prox, lejos, borde]})
         if ruta == "eventsday.php":
             d = req.url.params["d"]
             if d == falla_dia:
@@ -266,6 +267,7 @@ def test_thesportsdb_femenil_trae_los_partidos_de_cada_dia():
     if PACHUCA["strTimestamp"][:10] in dias:
         assert "7" in ids
     assert "2" not in ids                                                  # fuera de la ventana
+    assert "3" not in ids                                                  # hoy + 8 días: el primero que ya no entra
     assert mod.IDS_LIGA["MXF"] == "5206"
 
 
