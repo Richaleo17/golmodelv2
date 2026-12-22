@@ -496,6 +496,18 @@ with pie_acciones:
 
 dia: date = opciones_dia[sel_dia]
 
+
+def clave_dia(nombre_: str, *opciones: str) -> str:
+    """Clave de un control que solo vale para el día elegido (y para sus opciones, si las tiene): al cambiar, abre con su valor inicial."""
+    return ":".join([nombre_, dia.isoformat(), *opciones])
+
+
+# Cada día se ve como en una sesión nueva: lo que se elige, se escribe o se genera en uno no pasa a otro.
+if st.session_state.get("dia_visto") != dia:
+    st.session_state["dia_visto"] = dia
+    st.session_state["son_usar"] = False
+    st.session_state.pop("resumen", None)
+
 # ------------------------------------------------------------------ progreso de la actualización
 if not st.session_state.get("ejecucion") and estado["ejecucion_en_curso"]:
     st.session_state["ejecucion"] = estado["ejecucion_en_curso"]["id"]
@@ -513,17 +525,21 @@ if eid := st.session_state.get("ejecucion"):
                                  + (f" — {texto_etapa(et)}" if et["estado"] in ("ok", "error") else ""))
         if e["estado"] != "en_curso":
             st.session_state.pop("ejecucion")
+            st.session_state.pop("resumen", None)          # se generó con los datos anteriores
             break
         time.sleep(1.5)
     st.rerun()
 
 # ------------------------------------------------------------------ datos del día
-partidos, _ = api("GET", f"/dia/{dia.isoformat()}")
-partidos = partidos or []
+del_dia, _ = api("GET", f"/dia/{dia.isoformat()}")
+del_dia = del_dia or []
+partidos = [p for p in del_dia if not p["fuera_del_conteo"]]       # los mismos que el Diario
+fuera = [p for p in del_dia if p["fuera_del_conteo"]]              # pospuestos, cancelados…: solo los que tienen picks
 con_pred = [p for p in partidos if p["prediccion"]]
 oportunidades = [(p, m) for p in con_pred for m in p["mercados"] if m.get("clasificacion") in ("valor", "marginal")]
-picks_hoy = [k for p in partidos for k in p["picks"]]
-exposicion = sum(float(k["stake_u"]) for k in picks_hoy if k["estado"] not in ("valor_perdido", "descartado_usuario"))
+picks_hoy = [k for p in del_dia for k in p["picks"]]
+en_tope = [k for k in picks_hoy if k["en_tope"]]                   # los que ocupan el tope diario, liquidados o no
+exposicion = del_dia[0]["exposicion_dia_u"] if del_dia else 0.0    # la cuenta del motor
 
 SECCIONES = ["01\nDIARIO", "02\nQUÉ METER", "03\nANÁLISIS", "04\nCUOTAS", "05\nMÁS"]
 SEC = SECCIONES.index(st.radio("Sección", SECCIONES, horizontal=True, key="nav", label_visibility="collapsed"))
@@ -622,16 +638,28 @@ def tarjeta_diario(p: dict) -> str:
         h += f'<div class="rompe">💥 {esc("; ".join(p["rompe"]["razones"]))}</div>'
     if p["jugadas"]:
         j = p["jugadas"][0]
-        h += (f'<div class="jug">🎯 {esc(j["jugada"])} · {j["p"]:.0%} · mete si paga ≥ <b>{j["cuota_min"]:.2f}</b></div>')
+        h += (f'<div class="jug">🎯 {esc(j["jugada"])} · {j["p"]:.0%} · {texto_cuota_min(j)}</div>')
     return h + "</div>"
+
+
+def texto_cuota_min(x: dict) -> str:
+    """Cuota mínima tal como la manda la API. La estimada no se presenta como una orden de compra: el servicio nunca le da valor."""
+    if x["cuota_min_estimada"]:
+        return f'cuota mínima <b>{x["cuota_min_mostrar"]:.2f}</b> (estimada)'
+    return f'mete si paga ≥ <b>{x["cuota_min_mostrar"]:.2f}</b>'
 
 
 def fila_jugada(x: dict, con_partido: bool = True) -> str:
     ver = ""
-    if x.get("cuota_casa"):
-        vale = x["cuota_casa"] >= x["cuota_min"]
-        ver = (f'<div class="ok">✅ {esc(x["casa"])} paga {x["cuota_casa"]:.2f}: vale la pena (EV {x["ev"]:+.1%})</div>' if vale else
-               f'<div class="no">❌ {esc(x["casa"])} paga {x["cuota_casa"]:.2f}: NO vale (necesita ≥ {x["cuota_min"]:.2f})</div>')
+    if x.get("cuota_casa"):                       # si vale la pena lo decide el servicio (`valor`), no la pantalla
+        paga = f'{esc(x["casa"])} paga {x["cuota_casa"]:.2f}'
+        if x["valor"]:
+            ver = f'<div class="ok">✅ {paga}: vale la pena (EV {x["ev"]:+.1%})</div>'
+        elif x["cuota_min_estimada"]:
+            ver = f'<div class="no">❌ {paga}: no cuenta como valor (sin precio de mercado propio, su cuota mínima es estimada)</div>'
+        else:
+            ver = (f'<div class="no">❌ {paga}: NO vale (necesita ≥ {x["cuota_min_mostrar"]:.2f} y la probabilidad mínima '
+                   'para tener valor)</div>')
     sosp = ('<div class="no">⚠ EV muy alto: desconfía. Casi siempre es error del modelo o una cuota mal capturada; '
             'verifícala antes de apostar.</div>') if x.get("ev_sospechoso") else ""
     liga = nl(x["liga"])
@@ -639,7 +667,7 @@ def fila_jugada(x: dict, con_partido: bool = True) -> str:
             f'<div class="meta">{x["hora"]} · {esc(liga)} · {esc(x["partido"])}</div>'
             f'<div class="jug-nom">{esc(x["jugada"])}<small>{esc(x["detalle"])}</small></div>'
             f'<div class="jug-num"><b style="color:{color_p(x["p"])}">{x["p"]:.0%}</b> de acertar · cuota justa {x["cuota_justa"]:.2f} · '
-            f'<b>mete si paga ≥ {x["cuota_min"]:.2f}</b> · {{ETIQ}} · confianza {x["confianza"]}/10</div>{ver}{sosp}</div>'
+            f'{texto_cuota_min(x)} · {{ETIQ}} · confianza {x["confianza"]}/10</div>{ver}{sosp}</div>'
             ).replace("{ETIQ}", {"segura": "🛡️ Segura", "equilibrada": "⚖️ Equilibrada", "arriesgada": "🎲 Arriesgada"}[x["categoria"]])
 
 
@@ -699,9 +727,9 @@ if VISTA == 0:
             ligas_d = sorted({p["liga"] for p in part})
             f1, f2 = st.columns([3, 2])
             sel_d = f1.multiselect("Ligas", ligas_d, default=ligas_d, format_func=lambda x: NOMBRE_LIGA.get(x) or pan["resumen"]["nombres_liga"].get(x) or x,
-                                   key="ligas_diario")
-            orden_d = f2.radio("Ordenar por", ["Hora", "Confianza", "Ventaja"], horizontal=True, key="orden_diario")
-            busca = st.text_input("🔎 Buscar equipo", key="buscar_equipo_diario",
+                                   key=clave_dia("ligas_diario", *ligas_d))
+            orden_d = f2.radio("Ordenar por", ["Hora", "Confianza", "Ventaja"], horizontal=True, key=clave_dia("orden_diario"))
+            busca = st.text_input("🔎 Buscar equipo", key=clave_dia("buscar_equipo_diario"),
                                   placeholder="Ej.: Barcelona, Schalke, América…").strip()
             lista = [p for p in part if p["liga"] in sel_d]
             if busca:
@@ -753,7 +781,7 @@ if VISTA == 1:
             st.caption("Hoy ningún partido muestra señales de riesgo claras.")
         for r in pan["rompe"]:
             alt_html = (f'<div class="ok">Mejor úsalo así: {esc(r["alternativa"]["jugada"])} · {r["alternativa"]["p"]:.0%} · '
-                   f'mete si paga ≥ {r["alternativa"]["cuota_min"]:.2f}</div>') if r["alternativa"] else ""
+                   f'{texto_cuota_min(r["alternativa"])}</div>') if r["alternativa"] else ""
             st.markdown(f'<div class="jug-fila arriesgada"><div class="meta">{r["hora"]} · '
                         f'{esc(nl(r["liga"]))} · {esc(r["partido"])}</div>'
                         f'<div class="jug-num">{esc("; ".join(r["razones"]))}</div>{alt_html}</div>', unsafe_allow_html=True)
@@ -808,9 +836,20 @@ if VISTA == 2:
     k2.metric("Con valor", sum(1 for _, m in oportunidades if m["clasificacion"] == "valor"),
               help="Selecciones con EV mayor o igual al umbral (verde).")
     k3.metric("Picks registrados", len(picks_hoy), help="Apuestas de práctica registradas hoy (paper trading).")
-    k4.metric("Exposición", f"{exposicion:.1f} u", help="Unidades comprometidas hoy. Máximo diario: 5 u.")
+    k4.metric("Exposición", f"{exposicion:.1f} u", help=f"Unidades comprometidas en el día ({len(en_tope)} picks), también las ya liquidadas. "
+              "Un pick descartado o anulado no cuenta. Máximo diario: 5 u.")
     k5.metric("CRS alto", sum(1 for p in con_pred if p["prediccion"]["crs"]["alerta"] == "ALTA"),
               help="Partidos donde el favorito tiene riesgo alto de tropezar: sus selecciones se filtran.")
+
+    def tabla_picks(p: dict) -> None:
+        st.dataframe(pd.DataFrame([{
+            "Selección": nombre(k["seleccion"]), "Casa": k.get("casa_nombre"),
+            "Cuota": num(k["cuota_sugerida"], 3),
+            "EV": pct(float(k["ev"])), "Stake (u)": k["stake_u"],
+            "Estado": k["decision"] or k["estado"] or ("liquidado" if k["resultado"] else "activo"),
+            "Resultado": k["resultado"], "Ganancia (u)": k["ganancia_u"],
+            "CLV": pct(k["clv_ev"]) if k["clv_ev"] is not None else ("sin CLV" if k["sin_clv"] else "")}
+            for k in p["picks"]]), hide_index=True, width="stretch")
 
     cov = estado.get("cobertura_ligas") or []
     if cov:
@@ -835,28 +874,29 @@ if VISTA == 2:
     else:
         f1, f2, f3 = st.columns([3, 2, 2])
         ligas = sorted({p["liga"] for p in partidos})
-        sel_ligas = f1.multiselect("Ligas", ligas, default=ligas, format_func=lambda x: NOMBRE_LIGA.get(x, x))
-        solo_valor = f2.toggle("Solo partidos con valor", value=False)
-        orden = f3.selectbox("Ordenar por", ["Hora", "Mejor EV"])
+        sel_ligas = f1.multiselect("Ligas", ligas, default=ligas, format_func=lambda x: NOMBRE_LIGA.get(x, x),
+                                   key=clave_dia("ligas_analisis", *ligas))
+        solo_valor = f2.toggle("Solo partidos con valor", value=False, key=clave_dia("solo_valor"))
+        orden = f3.selectbox("Ordenar por", ["Hora", "Mejor EV"], key=clave_dia("orden_analisis"))
 
-        if oportunidades:
+        a_la_vista = [(p, m) for p, m in oportunidades if p["liga"] in sel_ligas]
+        if a_la_vista:                                             # las ligas elegidas pueden dejar fuera todas las del día
             st.markdown("#### 💡 Oportunidades del día")
             df_op = pd.DataFrame([{
                 "etiqueta": f"{p['local']} vs {p['visitante']} · {nombre(m['seleccion'])} ({m.get('casa_nombre', '')})",
                 "EV": m["ev"], "umbral": m["umbral"], "Estado": "Con valor" if m["clasificacion"] == "valor" else "Marginal",
                 "Cuota": m.get("cuota_casa"), "Cuota justa": m["cuota_justa"], "Probabilidad": m["p_adj"]}
-                for p, m in oportunidades if p["liga"] in sel_ligas]).sort_values("EV", ascending=False).head(10)
-            if not df_op.empty:
-                barras = alt.Chart(df_op).mark_bar(cornerRadiusEnd=4).encode(
-                    y=alt.Y("etiqueta:N", sort="-x", title=None, axis=alt.Axis(labelColor=CAL, labelLimit=380)),
-                    x=alt.X("EV:Q", title="Valor esperado (EV)", axis=alt.Axis(format="%", labelColor=CAL, titleColor=CAL)),
-                    color=alt.Color("Estado:N", scale=alt.Scale(domain=["Con valor", "Marginal"], range=[VERDE, GRIS]),
-                                    legend=alt.Legend(orient="top", title=None, labelColor=CAL)),
-                    tooltip=["etiqueta:N", alt.Tooltip("EV:Q", format=".1%"), alt.Tooltip("Probabilidad:Q", format=".1%"),
-                             alt.Tooltip("Cuota:Q", format=".2f"), alt.Tooltip("Cuota justa:Q", format=".2f")])
-                regla = alt.Chart(df_op).mark_rule(color=AMBAR, strokeDash=[4, 4]).encode(x="max(umbral):Q")
-                st.altair_chart((barras + regla).properties(height=max(120, 34 * len(df_op))), width="stretch")
-                st.caption("La línea ámbar es el umbral mínimo. Solo lo que la cruza (verde) se considera apuesta.")
+                for p, m in a_la_vista]).sort_values("EV", ascending=False).head(10)
+            barras = alt.Chart(df_op).mark_bar(cornerRadiusEnd=4).encode(
+                y=alt.Y("etiqueta:N", sort="-x", title=None, axis=alt.Axis(labelColor=CAL, labelLimit=380)),
+                x=alt.X("EV:Q", title="Valor esperado (EV)", axis=alt.Axis(format="%", labelColor=CAL, titleColor=CAL)),
+                color=alt.Color("Estado:N", scale=alt.Scale(domain=["Con valor", "Marginal"], range=[VERDE, GRIS]),
+                                legend=alt.Legend(orient="top", title=None, labelColor=CAL)),
+                tooltip=["etiqueta:N", alt.Tooltip("EV:Q", format=".1%"), alt.Tooltip("Probabilidad:Q", format=".1%"),
+                         alt.Tooltip("Cuota:Q", format=".2f"), alt.Tooltip("Cuota justa:Q", format=".2f")])
+            regla = alt.Chart(df_op).mark_rule(color=AMBAR, strokeDash=[4, 4]).encode(x="max(umbral):Q")
+            st.altair_chart((barras + regla).properties(height=max(120, 34 * len(df_op))), width="stretch")
+            st.caption("La línea ámbar es el umbral mínimo. Solo lo que la cruza (verde) se considera apuesta.")
 
         lista = [p for p in partidos if p["liga"] in sel_ligas and (not solo_valor or p.get("mejor"))]
         if orden == "Mejor EV":
@@ -941,16 +981,19 @@ if VISTA == 2:
                                     st.write(f"• {nombre(k)} — cuota justa **{v['cuota_justa']}**")
                     with t4:
                         if p["picks"]:
-                            st.dataframe(pd.DataFrame([{
-                                "Selección": nombre(k["seleccion"]), "Casa": k.get("casa_nombre"),
-                                "Cuota": num(k["cuota_sugerida"], 3),
-                                "EV": pct(float(k["ev"])), "Stake (u)": k["stake_u"],
-                                "Estado": k["estado"] or ("liquidado" if k["resultado"] else "activo"),
-                                "Resultado": k["resultado"], "Ganancia (u)": k["ganancia_u"],
-                                "CLV": pct(k["clv_ev"]) if k["clv_ev"] is not None else ("sin CLV" if k["sin_clv"] else "")}
-                                for k in p["picks"]]), hide_index=True, width="stretch")
+                            tabla_picks(p)
                         else:
                             st.caption("Sin picks registrados para este partido.")
+
+    if fuera:
+        st.markdown("#### 🚫 Picks de partidos fuera del conteo")
+        st.caption("Estos partidos no se cuentan arriba. Sus picks sí suman a la exposición del día, salvo los descartados o anulados.")
+        for p in fuera:
+            with st.container(border=True):
+                st.markdown(f'<div class="meta">{p["inicio_local"]} · {esc(NOMBRE_LIGA.get(p["liga"], p["liga"]))}</div>'
+                            f'<b>{esc(p["local"])} vs {esc(p["visitante"])}</b> <span class="chip viejo">{esc(p["fuera_del_conteo"].upper())}</span>',
+                            unsafe_allow_html=True)
+                tabla_picks(p)
 
     st.markdown("#### 📋 Resumen del día")
     st.caption("Texto con probabilidades, picks, calibración y CLV. Cópialo (botón de la esquina del recuadro) "
@@ -1040,7 +1083,7 @@ if VISTA == 4:
                        "7 = + ambos anotan. Acepta coma o punto y la «x» de la app. "
                        "Tip: mándale la captura de tu casa a Claude y te devuelve la lista lista para pegar.")
             st.code("Napoli - Lazio 2.26 3.64 2.92\nIpswich Town vs Bournemouth 3.77 3.71 1.90 1.85 1.95", language=None)
-            texto = st.text_area("Pega aquí tus cuotas", height=170, key="texto_cuotas")
+            texto = st.text_area("Pega aquí tus cuotas", height=170, key=clave_dia("texto_cuotas"))
             b1, b2 = st.columns(2)
             revisar = b1.button("🔍 Revisar sin guardar", key="rev_cuotas", width="stretch")
             guardar = b2.button("💾 Guardar y recalcular", key="gua_cuotas", type="primary", width="stretch")

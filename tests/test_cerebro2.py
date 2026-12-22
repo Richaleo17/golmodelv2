@@ -204,6 +204,19 @@ def test_fallback_datos_incompletos():
     assert v.estado == "ABSTENCION" and any("datos_incompletos:cuota_combinada" == (g.razon or "") for g in v.gates)
 
 
+def test_sin_favorito_no_es_dato_incompleto():
+    """Sin favorito el CRS no aplica: el gate es neutro y deja su razón. Un CRS que falta sigue siendo dato incompleto."""
+    s, m = _ideal()
+    v = _eval(_con_pierna(s, 0, crs_total=None, crs_aplica=False), m)
+    g = _gate(v, "crs", 0)
+    assert (g.severidad, g.razon) == ("NO_APLICABLE", "sin_favorito_claro") and v.estado == _eval(s, m).estado == "APROBADO"
+    for aplica in (True, None):
+        v = _eval(_con_pierna(s, 0, crs_total=None, crs_aplica=aplica), m)
+        assert _gate(v, "crs", 0).razon == "datos_incompletos:crs_total" and v.estado == "ABSTENCION"
+    v = _eval(_con_pierna(s, 0, crs_total=45, crs_aplica=False), m)                # si hay número, manda el número
+    assert _gate(v, "crs", 0).severidad == "FALLA"
+
+
 def test_fallback_error_de_calculo(monkeypatch):
     s, m = _ideal()
     monkeypatch.setattr(riesgo, "_g_crs", lambda p, u: 1 / 0)

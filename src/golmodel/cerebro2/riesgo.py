@@ -210,6 +210,8 @@ def _g_frescura(p, ahora, u) -> GateEval:
 
 
 def _g_crs(p, u) -> GateEval:
+    if p.crs_total is None and p.crs_aplica is False:       # sin favorito no hay tropiezo que medir: no falta ningún dato
+        return GateEval("crs", "seleccion", "NO_APLICABLE", razon="sin_favorito_claro")
     if p.crs_total is None:
         raise DatosIncompletos("crs_total")
     crs = _num(p.crs_total, "crs_total")

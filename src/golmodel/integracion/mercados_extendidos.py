@@ -15,9 +15,10 @@ from golmodel.modelos import props as mp
 from golmodel.modelos.incertidumbre import FactorSamplerJerarquico
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
+from golmodel.momios import cuota_min_mostrada
 from golmodel.motor import dependencia_mercados as dm
 from golmodel.motor import sonadoras_analiticas as sa
-from golmodel.motor.valor import cuota_minima
+from golmodel.motor.valor import cuota_minima, umbral_sin_mercado
 from golmodel.repositorio import cuotas_vigentes
 
 _CACHE_CORNERS: dict = {}
@@ -86,12 +87,14 @@ def _linea_mosaico(pmf_total, lineas: list[float], objetivo: float, p_min: float
 
 def mosaicos_extra(conn, cfg: dict, liga: str, liga_id: int, local_id: int, visitante_id: int, arbitro: str | None,
                    ahora: datetime) -> list[dict]:
-    """Mosaicos de córners y tarjetas para el Diario (y por lo tanto Ranking y Boletos de 7). Vacío si no hay modelo."""
-    u = float(cfg["valor"]["umbral_edge"])
+    """Mosaicos de córners y tarjetas para el Diario (y por lo tanto Ranking y Boletos de 7). Vacío si no hay modelo. Salen solo del
+    modelo, así que su cuota mínima lleva todos los recargos."""
+    u = umbral_sin_mercado(cfg).valor
     out = []
 
     def mos(clave, titulo, pick, p):
-        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "cuota_min": cuota_minima(p, u), "aprox": False,
+        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "umbral": u, **cuota_min_mostrada(cuota_minima(p, u)),
+                "cuota_min_estimada": True, "aprox": False,
                 "nivel": "ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA"}
     if liga in cfg["corners"]["ligas"]:
         r = modelo_corners(conn, liga_id, cfg, ahora)

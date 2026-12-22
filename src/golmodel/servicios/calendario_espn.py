@@ -10,7 +10,7 @@ Qué hace, por liga, con los días de ESPN (su scoreboard agrupa por día de Nue
 1. Empareja cada evento de ESPN con NUESTRO partido del mismo local y visitante a ≤ `ventana_dias` días: primero el que ya tiene ese
    espn_id; si no, el más cercano en hora. Es uno a uno: dos eventos reales del mismo cruce (series de MLS) se quedan con dos partidos.
 2. Al emparejado le pone el espn_id, la hora y el estado de ESPN, y si ESPN lo da por terminado, el marcador (fuente 'espn'). Nunca pisa un
-   resultado distinto: lo registra como conflicto.
+   resultado distinto: lo registra como conflicto. Mientras no tenga resultado también le pone la fase (regular, liguilla o playoff).
 3. Duplicado = partido NO emparejado, sin resultado, del mismo cruce que un evento de ESPN a ≤ `ventana_dias` días, en un día que ESPN
    cubre sin ese cruce a ±6 h → 'cancelado' (no existe). Lo que ESPN no lista ni de cerca no se toca.
 
@@ -50,7 +50,7 @@ def conciliar(conn, fuente, cfg: dict, ahora: datetime, *, forzar: bool = False)
     t1 = datetime.combine(dias[-1] + timedelta(days=1), datetime.min.time(), ET)
     filas = [dict(f) for f in conn.execute("""
         SELECT p.id, p.liga_id, p.inicio, p.estado, p.local_id, p.visitante_id, p.espn_id, p.goles_local, p.goles_visitante,
-               p.resultado_confirmado, l.codigo, l.odds_api_sport_key, l.solo_mercado
+               p.resultado_confirmado, p.fase, l.codigo, l.odds_api_sport_key, l.solo_mercado
         FROM partidos p JOIN ligas l ON l.id = p.liga_id
         WHERE l.activa AND p.inicio >= %s AND p.inicio < %s""", (t0 - ventana, t1 + ventana)).fetchall()]
     por_liga: dict[int, list[dict]] = defaultdict(list)
@@ -128,6 +128,8 @@ def _actualizar(conn, p: dict, ev: E.EventoESPN, res: dict) -> None:
     res["emparejados"] += 1
     if p["espn_id"] != ev.id:
         conn.execute("UPDATE partidos SET espn_id = %s WHERE id = %s", (ev.id, p["id"]))
+    if ev.fase and ev.fase != p["fase"] and p["goles_local"] is None:
+        repo.fijar_fase(conn, p["id"], ev.fase)
     fin = ev.estado == "finalizado" and ev.goles_local is not None and ev.goles_visitante is not None
     if p["estado"] == "finalizado" or p["goles_local"] is not None:
         if fin and (p["goles_local"], p["goles_visitante"]) != (ev.goles_local, ev.goles_visitante):

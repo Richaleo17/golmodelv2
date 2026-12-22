@@ -10,6 +10,8 @@ import os
 import psycopg
 import pytest
 
+from tests import partes
+
 DSN_POR_DEFECTO = "postgresql://postgres@/postgres?host=/var/tmp&port=54329"
 
 
@@ -29,7 +31,12 @@ def admin_dsn() -> str:
     return dsn
 
 
+def pytest_addoption(parser):
+    partes.opciones(parser)
+
+
 def pytest_configure(config):
+    partes.configurar(config)
     config.addinivalue_line("markers", "base: usa PostgreSQL (se pone sola a lo que depende de `admin_dsn`)")
 
 

@@ -4,6 +4,7 @@ que usa la probabilidad conjunta REAL de dependencia.py, que nunca es APROBADA y
 from __future__ import annotations
 
 import copy
+import dataclasses
 import inspect
 import json
 from datetime import timedelta
@@ -127,6 +128,12 @@ def test_con_p_conservadora_mayor_a_075_la_cuota_justa_de_15_piernas_no_llega_a_
 def test_las_selecciones_no_elegibles_se_descartan_con_su_razon(etiqueta, kw, razon):
     r = _gen(_pool(14, edge=1.30, **kw))
     assert r.estado == "NO_DISPONIBLE" and r.diagnostico["n_selecciones_elegibles"] == 0 and r.diagnostico["descartes"][razon] == 14, etiqueta
+
+
+def test_sin_favorito_se_descarta_con_su_propia_razon():
+    pool = [dataclasses.replace(c, crs_aplica=False) for c in _pool(14, edge=1.30, crs=None)]
+    r = _gen(pool)
+    assert r.estado == "NO_DISPONIBLE" and r.diagnostico["descartes"] == {"crs_no_aplica": 14}
 
 
 def test_crs_39_es_elegible_y_crs_40_no_la_frontera_es_estricta():

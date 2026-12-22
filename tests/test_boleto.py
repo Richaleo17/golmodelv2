@@ -3,6 +3,7 @@ con el motor de dependencia del V3. Datos SINTÉTICOS; PostgreSQL real. Nunca se
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 from zoneinfo import ZoneInfo
 
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 from golmodel import db
 from golmodel.api import main
 from golmodel.modelos import incertidumbre as inc
+from golmodel.modelos.mercados import PUSH
 from golmodel.motor import dependencia as dep
 from golmodel.servicios import boleto as bo
 from tests.test_integracion import AHORA as AHORA_BD, JORNADA, cadenas, cargado, cfg, dsn, mundo  # noqa: F401
@@ -195,6 +197,14 @@ def test_analizar_sin_cada_partido_y_stake_de_referencia(con, cfg):  # noqa: F81
     assert "sin_cada_partido" not in uno["conjunta"] and "ev_media" not in uno["conjunta"]                    # sin cuota total no hay EV; con un partido no hay «sin cada partido»
 
 
+@pytest.mark.parametrize("cota", [0.0, 1.0])
+def test_analizar_con_la_cota_en_un_extremo_responde_sin_stake_de_referencia(con, cfg, monkeypatch, cota):  # noqa: F811
+    real = dep.probabilidad_conjunta
+    monkeypatch.setattr(dep, "probabilidad_conjunta", lambda *a, **k: dataclasses.replace(real(*a, **k), p_conservadora=cota))
+    c = bo.analizar(con, cfg, _cfg(), _momento(), _legs(_partidos(con, _dia(con)), 2, cuota=1.6), cuota_total=2.5)["conjunta"]
+    assert c["p_conservadora"] == cota and c["stake_referencia_u"] == 0.0
+
+
 def test_analizar_agrupa_dos_selecciones_del_mismo_partido_como_una_pierna(con, cfg):  # noqa: F811
     p = _partidos(con, _dia(con))[0]
     r = bo.analizar(con, cfg, _cfg(), _momento(), [{"partido_id": p["id"], "seleccion": "OU:1.5:over"}, {"partido_id": p["id"], "seleccion": "BTTS:si"}], cuota_total=3.0)
@@ -230,6 +240,125 @@ def test_analizar_explica_que_dos_selecciones_no_pueden_cumplirse_a_la_vez(con, 
     with pytest.raises(bo.ErrorBoleto, match="no pueden cumplirse a la vez") as e:
         bo.analizar(con, cfg, _cfg(), _momento(), legs, cuota_total=3.0)
     assert e.value.codigo == 422 and ps[0]["local"] in str(e.value)                                            # dice cuál partido corregir
+
+
+def test_handicap_entero_se_rechaza_con_aviso(con, cfg):  # noqa: F811
+    """Con línea entera (±1.0) la casa puede devolver la apuesta: la conjunta no lo cubre. Con ±1.5 no hay devolución y se analiza."""
+    ps = _partidos(con, _dia(con))
+    for sel in PUSH:
+        for legs in ([{"partido_id": ps[0]["id"], "seleccion": sel, "cuota": 2.4}], [*_legs(ps, 2), {"partido_id": ps[2]["id"], "seleccion": sel}]):
+            with pytest.raises(bo.ErrorBoleto, match="devuelve la apuesta") as e:
+                bo.analizar(con, cfg, _cfg(), _momento(), legs, cuota_total=2.4)
+            assert e.value.codigo == 422
+    for sel in ("AH:local:-1.5", "AH:visitante:+1.5"):
+        r = bo.analizar(con, cfg, _cfg(), _momento(), [{"partido_id": ps[0]["id"], "seleccion": sel, "cuota": 2.4}], cuota_total=2.4)
+        assert 0 < r["conjunta"]["p_media"] < 1 and r["conjunta"]["ev_media"] == pytest.approx(r["conjunta"]["p_media"] * 2.4 - 1)
+
+
+# ------------------------------------------------------------------ de la lectura al análisis: el EV usa la cuota de lo que se analiza
+def _pantalla(r, *, quitar=(), elegir=None):
+    """Lo que la PWA manda a `analizar` (web/app.js, `montarBoleto`): las filas con partido y selección que la persona no quitó, con el texto que dio `resolver`."""
+    filas = [{**g, **((elegir or {}).get(i) or {})} for i, g in enumerate(r["legs"]) if i not in quitar]
+    return [{"partido_id": g["partido_id"], "seleccion": g["seleccion"], "cuota": g["cuota"], "texto": g["texto"]} for g in filas if g["partido_id"] is not None and g["seleccion"]]
+
+
+def _sel(mercado, seleccion, cuota, linea=None):
+    return {"mercado_texto": mercado, "seleccion_texto": seleccion, "linea": linea, "cuota": cuota}
+
+
+def _leido(con, cfg, bloques, total, **mas):
+    return bo.resolver(con, _momento(), ZoneInfo(cfg["zona_horaria"]), {"partidos": [{"local": p["local"], "visita": p["visitante"], "selecciones": sels} for p, sels in bloques], "cuota_total": total, **mas})
+
+
+def _ev_con(c, cuota, parcial):
+    assert c["cuota_total"] == pytest.approx(cuota) and c["cuota_parcial"] is parcial
+    assert c["ev_media"] == pytest.approx(c["p_media"] * cuota - 1) and c["ev_conservador"] == pytest.approx(c["p_conservadora"] * cuota - 1)
+
+
+@pytest.mark.parametrize("mercado,seleccion", [("Total de córners", "Más 7.5"), ("Cuota mejorada", None), ("Ganador - Pago anticipado", None), ("Ganador 1er tiempo", None)])
+@pytest.mark.parametrize("total", [{"cuota_total": 3.25}, {"cuota_total": None, "cuota_total_americana": 225}])
+def test_con_filas_fuera_el_ev_usa_las_cuotas_incluidas_y_avisa(con, cfg, mercado, seleccion, total):  # noqa: F811
+    a, b = _partidos(con, _dia(con))[:2]
+    r = _leido(con, cfg, [(a, [_sel(mercado, seleccion or a["local"], 2.5)]), (b, [_sel("Total de goles", "Más 1.5", 1.3)])], None, **total)
+    assert [g["estado"] for g in r["legs"]] == ["no_soportado", "ok"] and r["cuota_total"] == pytest.approx(3.25)
+    assert r["verificacion"]["coincide"] and "1 fila(s) todavía no entran" in r["verificacion"]["mensaje"]
+    d = bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(r), cuota_total=r["cuota_total"])
+    _ev_con(d["conjunta"], 1.3, True)
+    assert d["conjunta"]["stake_referencia_u"] == 0
+    assert any("1 selección(es) de tu boleto NO se incluyeron" in x for x in d["avisos"]) and any("no con la cuota total del boleto" in x for x in d["avisos"])
+
+
+def test_partido_no_encontrado_fila_quitada_y_total_escrito_a_mano(con, cfg):  # noqa: F811
+    a, b, c = _partidos(con, _dia(con))[:3]
+    fantasma = {"local": "Equipo Fantasma", "visitante": "Otro Inventado"}
+    goles = _sel("Total de goles", "Más 1.5", 1.3)
+    r = _leido(con, cfg, [(a, [goles]), (fantasma, [_sel("Total de goles", "Más 1.5", 2.0)]), (b, [goles])], 3.38)
+    for total in (3.38, 50.0):                                                                                # el leído o el que escriba la persona
+        d = bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(r), cuota_total=total)
+        _ev_con(d["conjunta"], 1.69, True)
+    r = _leido(con, cfg, [(a, [goles]), (b, [goles]), (c, [_sel("Total de goles", "Más 2.5", 1.9)])], 3.21)
+    assert r["n_ok"] == r["n_total"] == 3 and r["verificacion"]["mensaje"].startswith("✓") and "todavía no entran" not in r["verificacion"]["mensaje"]
+    _ev_con(bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(r), cuota_total=3.21)["conjunta"], 3.21, False)                   # todas las filas: la total, tal cual
+    quitada = bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(r, quitar={2}), cuota_total=3.21)
+    _ev_con(quitada["conjunta"], 1.69, True)
+    assert any("NO se incluyeron" in x for x in quitada["avisos"])
+    _ev_con(bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(r, quitar={2}), cuota_total=1.5)["conjunta"], 1.5, False)         # si la persona da una cuota menor, no se sube
+    sin_cuota = [{**g, "cuota": None} for g in _pantalla(r, quitar={2})]
+    d = bo.analizar(con, cfg, _cfg(), _momento(), sin_cuota, cuota_total=3.21)
+    assert "ev_media" not in d["conjunta"] and any("Falta la cuota" in x for x in d["avisos"]) and not any("El EV se calcula" in x for x in d["avisos"])
+
+
+def test_la_pantalla_devuelve_el_texto_de_cada_fila():
+    """`analizar` cuenta las filas del boleto por ese texto: si la PWA deja de mandarlo, no sabe si falta alguna."""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "web" / "app.js").read_text(encoding="utf-8")
+    assert "legs: usar.map((g) => ({ partido_id: g.partido_id, seleccion: g.seleccion, cuota: g.cuota || null, texto: g.texto }))" in js
+
+
+def test_varias_selecciones_de_un_partido_con_una_fila_fuera(con, cfg):  # noqa: F811
+    a, b = _partidos(con, _dia(con))[:2]
+    goles, ambos, corners = _sel("Total de goles", "Más 1.5", 1.3), _sel("Ambos anotan", "Sí", 1.8), _sel("Total de córners", "Más 7.5", 1.6)
+    parte = _leido(con, cfg, [(a, [goles, corners]), (b, [goles])], 2.4)                                      # queda una selección de cada partido: su cuota es la suya
+    _ev_con(bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(parte), cuota_total=2.4)["conjunta"], 1.69, True)
+    juntas = _leido(con, cfg, [(a, [goles, ambos]), (b, [corners])], 3.1)                                     # quedan dos del mismo partido: la casa paga menos que el producto
+    d = bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(juntas), cuota_total=3.1)
+    assert d["conjunta"]["n_partidos"] == 1 and "ev_media" not in d["conjunta"] and "stake_referencia_u" not in d["conjunta"]
+    assert any("varias selecciones de un mismo partido" in x for x in d["avisos"]) and not any("Falta la cuota" in x for x in d["avisos"])
+    mixto = _leido(con, cfg, [(a, [goles, ambos]), (b, [_sel("Total de goles", "Más 0.5", 1.05)])], 2.2)       # todas las filas, en dos bloques
+    d = bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(mixto), cuota_total=2.2)
+    assert "ev_media" not in d["conjunta"] and d["completo"]["cuota_total"] == 2.2 and d["completo"]["cuota_parcial"] is False
+    completo = _leido(con, cfg, [(a, [goles, ambos]), (b, [goles])], 2.7)
+    _ev_con(bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(completo), cuota_total=2.7)["conjunta"], 2.7, False)
+
+
+def test_con_filas_fuera_el_resumen_aproximado_tampoco_usa_la_total(con, cfg):  # noqa: F811
+    a, b, c = _partidos(con, _dia(con))[:3]
+    r = _leido(con, cfg, [(a, [_sel("Total de goles", "Más 1.5", 1.3)]), (b, [_sel("Total de goles", "Más 0.5", 1.05)]), (c, [_sel("Total de córners", "Más 7.5", 2.0)])], 2.73)
+    d = bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(r), cuota_total=2.73)
+    _ev_con(d["conjunta"], 1.3, True)
+    _ev_con(d["completo"], 1.3 * 1.05, True)
+    assert d["completo"]["supuesto"].startswith("No incluye 1 selección(es)")
+
+
+def test_un_partido_elegido_a_mano_completa_el_boleto(con, cfg):  # noqa: F811
+    """La fila que la persona completa cuenta como incluida: si ya están todas, vale la cuota total."""
+    a, b = _partidos(con, _dia(con))[:2]
+    r = _leido(con, cfg, [(a, [_sel("Total de goles", "Más 1.5", 1.3)]), ({"local": "Equipo Fantasma", "visitante": "Otro Inventado"}, [_sel("Total de goles", "Más 1.5", 1.4)])], 1.82)
+    legs = _pantalla(r, elegir={1: {"partido_id": b["id"], "seleccion": "OU:1.5:over"}})
+    d = bo.analizar(con, cfg, _cfg(), _momento(), legs, cuota_total=1.82)
+    _ev_con(d["conjunta"], 1.82, False)
+    assert not any("NO se incluyeron" in x for x in d["avisos"])
+
+
+def test_si_la_cuota_total_no_cuadra_con_un_boleto_completo_se_avisa_junto_al_ev(con, cfg):  # noqa: F811
+    a, b = _partidos(con, _dia(con))[:2]
+    r = _leido(con, cfg, [(p, [_sel("Total de goles", "Más 1.5", 1.3)]) for p in (a, b)], 3.25)
+    assert r["verificacion"]["coincide"] is False
+    d = bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(r), cuota_total=3.25)
+    _ev_con(d["conjunta"], 3.25, False)                                                                       # todas las filas entraron: puede ser un bono de la casa
+    assert any("3.25" in x and "1.69" in x and "EV sale inflado" in x for x in d["avisos"])
+    for total in (1.69, 1.70, 1.5, None):
+        assert not any("EV sale inflado" in x for x in bo.analizar(con, cfg, _cfg(), _momento(), _pantalla(r), cuota_total=total)["avisos"])
 
 
 # ------------------------------------------------------------------ API
@@ -290,6 +419,24 @@ def test_api_un_boleto_con_momio_total_de_miles_llega_hasta_el_ev(api, monkeypat
     a = cli.post("/boleto/analizar", json={"legs": legs, "cuota_total": r["cuota_total"]})
     assert a.status_code == 200 and a.json()["conjunta"]["cuota_total"] == total
     assert a.json()["conjunta"]["ev_media"] == pytest.approx(a.json()["conjunta"]["p_media"] * total - 1)
+
+
+def test_api_una_fila_que_no_entra_no_infla_el_ev_de_las_demas(api, monkeypatch):
+    """Con textos larguísimos: la marca de cada fila llega completa y la API acepta lo que `leer` devolvió."""
+    cli, bd_ = api
+    with db.conectar(bd_) as c:
+        a, b = _partidos(c, _dia(c))[:2]
+    relleno = "Total de goles" + " " * 500 + "90'"
+    texto = json.dumps({"partidos": [{"local": a["local"], "visita": a["visitante"], "selecciones": [_sel("Total de córners " + "x" * 500, "Más", 2.5, 7.5)]},
+                                     {"local": b["local"], "visita": b["visitante"], "selecciones": [_sel("Total de goles" + " " * 140, " " * 150 + "Más 1.5", 1.3), _sel(relleno, "Más 2.5", 1.9)]}], "cuota_total": 6.18})
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-x")
+    monkeypatch.setattr(bo, "_enviar_anthropic", lambda payload, llave: _respuesta(texto))
+    r = cli.post("/boleto/leer", json={"imagen_base64": _b64(), "media_type": "image/png"}).json()
+    assert [g["estado"] for g in r["legs"]] == ["no_soportado", "ok", "no_soportado"] and [g["texto"][-13:] for g in r["legs"]] == [f"[fila {i} de 3]" for i in (1, 2, 3)]
+    d = cli.post("/boleto/analizar", json={"legs": _pantalla(r), "cuota_total": r["cuota_total"], "monto": 100})
+    assert d.status_code == 200
+    _ev_con(d.json()["conjunta"], 1.3, True)
+    assert any("2 selección(es) de tu boleto NO se incluyeron" in x for x in d.json()["avisos"])
 
 
 def test_api_errores_de_anthropic_se_muestran_como_502(api, monkeypatch):

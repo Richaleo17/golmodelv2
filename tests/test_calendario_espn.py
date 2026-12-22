@@ -53,8 +53,8 @@ def bd(admin_dsn):
 
 
 class FuenteFalsa:
-    def __init__(self, caidos=()):
-        self.dias, self.caidos = [], set(caidos)
+    def __init__(self, caidos=(), fase=None):
+        self.dias, self.caidos, self.fase = [], set(caidos), fase
 
     def eventos(self, liga, fecha):
         assert liga == "mex.1"
@@ -62,7 +62,10 @@ class FuenteFalsa:
         self.dias.append(d)
         if d in self.caidos:
             raise RuntimeError("ESPN caído")
-        return E.parse_scoreboard(FX.get(d, {"events": []}))
+        cuerpo = FX.get(d, {"events": []})
+        if self.fase:                                                    # `season` de cada evento, como lo publica ESPN
+            cuerpo = {"events": [ev | {"season": {"year": 2026, "type": 14273, "slug": self.fase}} for ev in cuerpo["events"]]}
+        return E.parse_scoreboard(cuerpo)
 
 
 def _montar(bd):
@@ -120,6 +123,35 @@ def test_la_liguilla_queda_como_dice_espn(bd):
     assert r2 == {"omitida": "reciente"}                                                         # el job de cada 10 min no repite
     r3 = C.conciliar(bd, FuenteFalsa(), CFG, AHORA + timedelta(hours=1), forzar=True)
     assert (r3["resultados"], r3["duplicados"], r3["reprogramados"], r3["conflictos"]) == (0, 0, 0, 0)   # idempotente
+
+
+def test_espn_marca_la_fase_de_lo_que_no_ha_terminado(bd):
+    ids = _montar(bd)
+    ya = ids["pachuca_chivas"]                                                                   # ya tenía resultado: conserva su fase
+    bd.execute("UPDATE partidos SET estado = 'finalizado', goles_local = 2, goles_visitante = 1, resultado_fuente = 'odds_api' WHERE id = %s", (ya,))
+    C.conciliar(bd, FuenteFalsa(fase="apertura---quarterfinals"), CFG, AHORA)
+    for k in ("toluca_atlas", "monterrey_america", "leon_cruz_azul", "chivas_pachuca_mal_fechado", "atlas_toluca", "america_monterrey",
+              "cruz_azul_leon"):
+        assert _p(bd, ids[k])["fase"] == "liguilla", k
+    assert _p(bd, ya)["fase"] == "regular" and _p(bd, ya)["espn_id"]
+    assert _p(bd, ids["ida_leon_fantasma"])["fase"] == "regular"                                 # el que ESPN no tiene no se toca
+    C.conciliar(bd, FuenteFalsa(), CFG, AHORA + timedelta(hours=1), forzar=True)                 # sin dato de fase, se queda como estaba
+    assert _p(bd, ids["atlas_toluca"])["fase"] == "liguilla"
+
+
+@pytest.mark.parametrize("slug,fase", [
+    # Los que publicó ESPN en 2025 y 2026 para las ligas con modelo
+    ("torneo-apertura", "regular"), ("torneo-clausura", "regular"), ("regular-season", "regular"), ("sprint-season", "regular"),
+    ("2026-27-english-premier-league", "regular"), ("2026-brasileiro-serie-a", "regular"), ("2026-27-ligue-1", "regular"),
+    ("league-phase", "regular"),
+    ("apertura---quarterfinals", "liguilla"), ("clausura-2025---semifinals", "liguilla"), ("apertura---finals", "liguilla"),
+    ("apertura---7th-place-vs-8th-place", "liguilla"), ("clausura-2026---7th-seed-game", "liguilla"),
+    ("eastern-conference-playoffs---wild-card", "playoff"), ("western-conference-playoffs---round-one", "playoff"), ("mls-cup", "playoff"),
+    ("conference-league-playoffs---final", "playoff"), ("relegation-playoff", "playoff"), ("playoff-round", "playoff"),
+    ("all-star-game", None), ("combined", None), ("", None), (None, None)])
+def test_fase_que_publica_espn(slug, fase):
+    ev = FX["20261125"]["events"][0] | ({} if slug is None else {"season": {"year": 2026, "slug": slug}})
+    assert [e.fase for e in E.parse_scoreboard({"events": [ev]})] == [fase]
 
 
 def test_no_pisa_un_resultado_distinto_y_un_dia_caido_no_se_juzga(bd):

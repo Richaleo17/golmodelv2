@@ -150,7 +150,7 @@ def construir_candidatas(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3:
                 "lambda_local": float(pred["lambda_local"]), "lambda_visitante": float(pred["lambda_visitante"]),
                 "rho": float(pred["rho"]), "peso_local": pl, "peso_visitante": pv,
                 "crs_total": None if pred["crs_total"] is None else int(pred["crs_total"]),
-                "crs_veto": bool(vetadas & set(sels)),
+                "crs_veto": bool(vetadas & set(sels)), "crs_aplica": pred["crs_favorito"] is not None,
                 "info_hasta": min(pred["info_hasta"], capt)})
 
     cal = aplicar_por_segmento(np.array([c["p_cruda"] for c in crudas]), [c["segmento"] for c in crudas], registro) \
@@ -159,6 +159,7 @@ def construir_candidatas(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3:
         Candidata(partido_id=c["partido_id"], liga=c["liga"], selecciones=c["selecciones"],
                   lambda_local=c["lambda_local"], lambda_visitante=c["lambda_visitante"], rho=c["rho"],
                   peso_efectivo_local=c["peso_local"], peso_efectivo_visitante=c["peso_visitante"], cuota=c["cuota"],
-                  calibrada=k, crs_total=c["crs_total"], crs_veto=c["crs_veto"], info_hasta=c["info_hasta"])
+                  calibrada=k, crs_total=c["crs_total"], crs_veto=c["crs_veto"], info_hasta=c["info_hasta"],
+                  crs_aplica=c["crs_aplica"])
         for c, k in zip(crudas, cal))
     return ResultadoCandidatas(dia, ahora, candidatas, tuple(omisiones))

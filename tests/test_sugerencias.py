@@ -99,7 +99,7 @@ def test_alpha_con_respaldo_agrupado_para_ligas_chicas():
 
 
 def test_porque_dice_lo_que_los_datos_realmente_dicen():
-    r = s._porque("Gana A", 0.62, 0.50, 0.68, False, 7.0, [], "ALTA", 75.0, 0.88, {"local": "GGPEG"}, {"local": "A"}, "local")
+    r = s._porque("Gana A", 0.62, 0.50, 0.68, False, 7.0, [], "ALTA", 75.0, {"local": "GGPEG"}, {"local": "A"}, "local")
     txt = " | ".join(r)
     assert "Modelo 50%" in txt and "mercado sin margen 68%" in txt and "α por defecto" in txt
     assert "menos que el mercado" in txt and "CRS 75.0" in txt and "GGPEG" in txt

@@ -9,6 +9,9 @@ const pct = (x, d = 0) => (x == null ? "—" : (100 * Number(x)).toFixed(d) + "%
 const num = (x, d = 2) => (x == null ? "—" : Number(x).toFixed(d));
 /* Momio americano (como lo muestra Caliente): 4.50 → «+350», 1.1667 → «−600». */
 const amer = (d) => { const x = Number(d); if (!(x > 1)) return ""; return x >= 2 ? `+${Math.round((x - 1) * 100)}` : `−${Math.round(100 / (x - 1))}`; };
+/* Cuota mínima: llega redondeada hacia arriba en decimal y en americano (momios.py::momio_minimo). Aquí solo se pinta. */
+const momioMin = (x) => (x.momio_min == null ? "—" : `${x.momio_min > 0 ? "+" : "−"}${Math.abs(x.momio_min)}`);
+const cuotaMin = (x) => (x.cuota_min_mostrar == null ? "—" : `${num(x.cuota_min_mostrar)} <small class="meta">(${momioMin(x)})</small>`);
 const cuotaAm = (d) => (d == null ? "—" : `${num(d)} <small class="meta">(${amer(d)})</small>`);
 const hoyMX = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
 /* Escudos (ESPN). La URL se arma aquí con un patrón fijo y solo un número o una abreviatura validados: nunca HTML ni URLs del
@@ -205,7 +208,7 @@ function mosaico(m) {
   const col = colorP(m.p);
   return `<div class="tile${m.clave === "primer_gol" ? " ancho" : ""}"><div class="tt">${esc(m.titulo)}${m.aprox ? " <small>(aprox.)</small>" : ""}${m.calibrado ? `<span class="cal" title="ajustado por la subrama de su KPI (antes ${pct(m.p_original)})">🧪 ${esc(m.calibrado)}</span>` : ""}</div><div class="tp">${esc(m.pick)}</div>` +
     `<div class="tv"><b style="color:${col}">${pct(m.p)}</b><span class="nv ${esc(m.nivel)}">${esc(m.nivel)}</span></div>` +
-    `<div class="barra"><i style="width:${Math.max(2, Math.min(100, 100 * m.p)).toFixed(0)}%;background:${col}"></i></div><div class="tm">CUOTA MÍN. ${num(m.cuota_min)}× · ${amer(m.cuota_min)}</div></div>`;
+    `<div class="barra"><i style="width:${Math.max(2, Math.min(100, 100 * m.p)).toFixed(0)}%;background:${col}"></i></div><div class="tm">CUOTA MÍN. ${num(m.cuota_min_mostrar)}× · ${momioMin(m)}</div></div>`;
 }
 
 function tarjetaDiario(p, nombres) {
@@ -251,7 +254,7 @@ function tarjetaDiario(p, nombres) {
   }
   if (p.jugadas && p.jugadas.length) {
     const j = p.jugadas[0];
-    h += `<div class="jug">🎯 ${esc(j.jugada)} · ${pct(j.p)} · mete si paga ≥ <b>${cuotaAm(j.cuota_min)}</b></div>`;
+    h += `<div class="jug">🎯 ${esc(j.jugada)} · ${pct(j.p)} · mete si paga ≥ <b>${cuotaMin(j)}</b></div>`;
   }
   if (!p.solo_mercado && p.estado === "programado") {
     h += `<details class="mx" data-pid="${esc(p.partido_id)}"><summary>🚩 Córners, tarjetas y jugadores</summary><div class="mx-cuerpo meta">Abre para calcular…</div></details>`;
@@ -514,7 +517,7 @@ function htmlPiernaDraftea(p) {
     `<div class="dtk-mer"><span class="dtk-m">${esc(m)}</span>${chips.map((c) => `<span class="dtk-chip">${esc(c)}</span>`).join("")}` +
     `<b class="dtk-sel">${esc(sel)}</b><span class="dtk-x">${num(p.cuota_justa)}x</span></div>` +
     (vis ? eq(loc, "local") + eq(vis, "visitante") : eq(p.partido, "local")) +
-    `<div class="meta">${pct(p.p)} · mete si paga ≥ ${cuotaAm(p.cuota_min)}</div>` + c2Pierna(p) + alts + `</div>`;
+    `<div class="meta">${pct(p.p)} · mete si paga ≥ ${cuotaMin(p)}</div>` + c2Pierna(p) + alts + `</div>`;
 }
 
 function htmlParlay(x) {

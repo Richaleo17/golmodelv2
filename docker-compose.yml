@@ -15,7 +15,17 @@ services:
       interval: 5s
       retries: 10
 
-  # api, ui y worker comparten UNA imagen (`golmodelv2-app`): `docker compose build` (o `build api`) actualiza las tres a la vez.
+  # Una sola corrida, antes que api y worker: crea lo que falte en la base y aplica las migraciones. Si falla, ellos no arrancan;
+  # el motivo se ve con `docker compose logs migrar`.
+  migrar:
+    build: .
+    image: golmodelv2-app
+    command: python scripts/iniciar_nube.py
+    environment:
+      DATABASE_URL: postgresql://golmodel:${POSTGRES_PASSWORD:-golmodel_local}@db:5432/golmodel
+    depends_on: { db: { condition: service_healthy } }
+
+  # migrar, api, ui y worker comparten UNA imagen (`golmodelv2-app`): `docker compose build` (o `build api`) actualiza las cuatro a la vez.
   # Antes cada servicio tenía su propia imagen y reconstruir solo `api` dejaba la pantalla (`ui`) con código viejo.
   api:
     build: .
@@ -33,7 +43,7 @@ services:
     ports: ["${UI_BIND:-0.0.0.0}:8000:8000"]
     volumes:
       - ./reports:/app/reports        # scripts/backtest_oos.py escribe aquí su reporte (visible en tu carpeta del proyecto)
-    depends_on: { db: { condition: service_healthy } }
+    depends_on: { db: { condition: service_healthy }, migrar: { condition: service_completed_successfully } }
 
   worker:   # único job automático: snapshots de cierre
     build: .
@@ -42,7 +52,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://golmodel:${POSTGRES_PASSWORD:-golmodel_local}@db:5432/golmodel
-    depends_on: { db: { condition: service_healthy } }
+    depends_on: { db: { condition: service_healthy }, migrar: { condition: service_completed_successfully } }
     restart: unless-stopped
 
   ui:

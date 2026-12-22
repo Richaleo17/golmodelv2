@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from golmodel.ingesta.proveedores.http import ClienteHTTP
+from golmodel.ingesta.tipos import fase_de
 
 BASE = "https://site.api.espn.com"
 ET = ZoneInfo("America/New_York")          # `dates=AAAAMMDD` del scoreboard es día de Nueva York (medido 2026-11-27 con la Liga MX)
@@ -49,6 +50,7 @@ class EventoESPN:
     visitante: str
     goles_local: int | None = None
     goles_visitante: int | None = None
+    fase: str | None = None                    # partidos.fase; None = ESPN no la dice
 
 
 @dataclass
@@ -113,7 +115,8 @@ def parse_scoreboard(cuerpo: dict) -> list[EventoESPN]:
             fin_o_vivo = estado in ("en_juego", "finalizado")
             out.append(EventoESPN(str(e["id"]), _fecha(e["date"]), estado, str(loc["team"]["id"]), loc["team"]["displayName"],
                                   str(vis["team"]["id"]), vis["team"]["displayName"],
-                                  _entero(loc.get("score")) if fin_o_vivo else None, _entero(vis.get("score")) if fin_o_vivo else None))
+                                  _entero(loc.get("score")) if fin_o_vivo else None, _entero(vis.get("score")) if fin_o_vivo else None,
+                                  fase_de((e.get("season") or {}).get("slug"))))
         except (KeyError, IndexError, TypeError, ValueError):
             continue                                                  # un evento raro no tumba el resto
     return out

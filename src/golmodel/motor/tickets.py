@@ -68,6 +68,7 @@ class Candidata:
     crs_total: int | None
     crs_veto: bool
     info_hasta: datetime               # instante de la información usada (cuota/λ/calibración)
+    crs_aplica: bool = True            # False = partido sin favorito: `crs_total` es None porque no hay nada que medir
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ class PiernaTicket:
     calibrado: bool
     segmento: tuple
     info_hasta: str                    # ISO: instante de la información de la pierna (frescura en Cerebro 2)
+    crs_aplica: bool = True
 
 
 @dataclass(frozen=True)
@@ -270,6 +272,8 @@ def _crecimiento(p: float, cuota: float, cfg: dict) -> tuple[float, float, float
     el tope dentro del ranking, G ≈ f_tope·EV_cons: degeneraría en EV bruto y el tamaño del ticket dejaría de ser
     un resultado para ser un sesgo (medido: diseño dec. 14)."""
     b = cfg["bankroll"]
+    if p <= 0:                                  # la cota conservadora puede llegar a 0: sin valor, no un dato inválido
+        return 0.0, 0.0, 0.0
     f_full = kelly(p, cuota)
     if f_full <= 0:
         return 0.0, 0.0, 0.0
@@ -307,7 +311,7 @@ def _evaluar_pierna(c: Candidata, cons: dict, ctx: dict) -> tuple[_PiernaEval | 
     if c.crs_veto:
         rech.append(Rechazo("crs_veto", True, False))
     if c.crs_total is None:
-        rech.append(Rechazo("crs_no_disponible", None, "requerido"))
+        rech.append(Rechazo("crs_no_disponible" if c.crs_aplica else "crs_no_aplica", None, "requerido"))
     elif c.crs_total >= cons["crs_max_pierna"]:
         rech.append(Rechazo("crs_alto", int(c.crs_total), int(cons["crs_max_pierna"])))
     if rech:                                               # filtros baratos fallaron: no se gasta MC
@@ -328,7 +332,7 @@ def _evaluar_pierna(c: Candidata, cons: dict, ctx: dict) -> tuple[_PiernaEval | 
     g, _, _ = _crecimiento(p_cons, c.cuota, ctx["cfg"])
     pt = PiernaTicket(c.partido_id, c.liga, tuple(c.selecciones), float(c.cuota), float(c.calibrada.p_calibrada),
                       p_cons, float(p_ind), float(ev), c.crs_total, c.calibrada.calibrador_version,
-                      bool(c.calibrada.calibrado), tuple(c.calibrada.segmento), c.info_hasta.isoformat())
+                      bool(c.calibrada.calibrado), tuple(c.calibrada.segmento), c.info_hasta.isoformat(), c.crs_aplica)
     return _PiernaEval(c, pt, arr, float(p_ind), g), []
 
 

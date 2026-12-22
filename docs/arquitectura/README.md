@@ -64,7 +64,7 @@ Describe la rama `main`, que es la que despliega Render. Estado medido en el com
 | R10b | Una sola función del dueño de `partidos` decide el resultado confirmado y el cancelado, con una sola política | no (3 archivos) |
 | R11 | `src/` no escribe archivos: todo estado duradero vive en PostgreSQL | sí |
 | R16 | Solo las entradas y el orquestador confirman o deshacen transacciones (`commit` y `rollback`) | en parte (5 archivos) |
-| R19 | Migraciones numeradas, sin repetir número, solo hacia adelante; una que falla detiene el arranque | en parte (dos `004` ya aplicadas; detener el arranque es objetivo) |
+| R19 | Migraciones numeradas, sin repetir número, solo hacia adelante; una que falla detiene el arranque | en parte (dos `004` ya aplicadas) |
 
 ### Procesos y tiempo ([04](04_procesos.md))
 | # | Regla | Hoy |
@@ -155,7 +155,7 @@ que el código ya hace.
 | [0010](adr/0010-dos-auditores-cerebro-2.md) | Dos auditores distintos llamados «Cerebro 2» | propuesto | sí |
 | [0011](adr/0011-la-pwa-es-la-pantalla-oficial.md) | La PWA es la única pantalla; Streamlit se congela | propuesto (el dueño ya contestó la pregunta; falta su firma) | en parte |
 | [0012](adr/0012-configuracion-yaml-y-entorno.md) | Reglas en YAML dentro de la imagen; secretos e interruptores en variables de entorno | propuesto | en parte |
-| [0013](adr/0013-migraciones-solo-hacia-adelante.md) | Esquema base más migraciones numeradas, solo hacia adelante | propuesto | en parte |
+| [0013](adr/0013-migraciones-solo-hacia-adelante.md) | Esquema base más migraciones numeradas, solo hacia adelante | propuesto | sí |
 | [0014](adr/0014-pruebas-antes-de-desplegar.md) | Pruebas antes de desplegar a producción | **aceptado** 21-dic-2026 | en parte |
 | [0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) | Nada que cambie una probabilidad mostrada o un stake se activa sin prueba prerregistrada | propuesto | no |
 | [0016](adr/0016-perfil-de-impuestos-por-despliegue.md) | Perfil de impuestos por despliegue, sobre el pago bruto hasta verificar la base | propuesto | no |
