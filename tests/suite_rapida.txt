@@ -23,6 +23,7 @@ tests/test_football_data_casas.py
 tests/test_incertidumbre.py
 tests/test_liquidar_flujo.py
 tests/test_modelo.py
+tests/test_modelo_a_mano.py
 tests/test_momios.py
 tests/test_momios_americanos.py
 tests/test_muestreo_estratificado.py

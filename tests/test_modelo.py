@@ -87,7 +87,8 @@ def test_mercados_contra_formula_cerrada():
     assert p["OU:2.5:under"] == pytest.approx(poisson.cdf(2, lh + la), rel=1e-9)
 
 
-# ---------------- SGP ----------------
+# ---------------- SGP: `sgp.evaluar` es un ejemplo ----------------
+# La conjunta que usa la aplicación (invariante 3) se prueba en tests/test_modelo_a_mano.py.
 
 def test_sgp_local_mas_over25_suma_celdas():
     m = matriz_marcadores(1.6, 1.1, -0.08)
