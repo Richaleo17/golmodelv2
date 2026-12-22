@@ -145,3 +145,56 @@ def test_registro_de_accesos_y_fallidos(api_bd):
     lista = cli.get("/admin/usuarios", headers=_h(adm)).json()["usuarios"]
     m = next(u for u in lista if u["nombre"] == "Marta")
     assert m["ultimo_acceso"] is not None and m["accesos_7d"] >= 1 and m["bloqueado"] is False and m["nota"] == "prima"
+
+
+def test_el_registro_de_accesos_tiene_tope_por_hora(api_bd):
+    _, c = api_bd
+    t = [1000.0]
+    ctl = usuarios.Control(main._dsn(), reloj=lambda: t[0])
+
+    def filas(evento):
+        c.rollback()
+        return c.execute("SELECT count(*) AS n FROM accesos_app WHERE evento = %s", (evento,)).fetchone()["n"]
+    for k in range(10_000):
+        t[0] += 0.3
+        ctl.anotar("?", "login_fallido", None, "/auth/login", f"198.51.100.{k % 250}", f"dispositivo {k}")
+    assert filas("login_fallido") == ctl.max_hora <= 60
+    ctl.anotar("admin", "login", None, "/auth/login", "203.0.113.5", "iPhone Safari")                       # cada persona y evento lleva su tope
+    assert filas("login") == 1
+    for k in range(300):
+        ctl.latido("lector (compartido)", None, "/estado", f"192.0.2.{k}", "?")
+    assert filas("sesion") == ctl.max_hora
+    t[0] += 3601
+    ctl.anotar("?", "login_fallido", None, "/auth/login", "198.51.100.1", "?")                              # pasada la hora se vuelve a registrar
+    assert filas("login_fallido") == ctl.max_hora + 1
+    assert len(ctl._ultimo) == 1                                                                           # lo vencido no se queda en memoria
+
+
+def test_una_persona_bloqueada_que_insiste_no_llena_el_registro(api_bd):
+    cli, c = api_bd
+    p = usuarios.crear(c, "Luis")
+    usuarios.bloquear(c, p["id"], True)
+    c.commit()
+    assert {cli.post("/auth/login", json={"clave": p["codigo"]}).status_code for _ in range(80)} == {403}
+    assert c.execute("SELECT count(*) AS n FROM accesos_app WHERE evento = 'bloqueado'").fetchone()["n"] <= 60
+    assert cli.post("/auth/login", json={"clave": ADMIN}).status_code == 200
+
+
+def test_si_la_base_falla_el_acceso_se_vuelve_a_intentar_registrar(monkeypatch):
+    ctl = usuarios.Control(None, reloj=lambda: 1000.0, max_hora=2)
+    guardadas = []
+
+    class Conexion:
+        def commit(self):
+            pass
+
+        def close(self):
+            pass
+    ctl._conectar = lambda: (_ for _ in ()).throw(RuntimeError("sin base"))
+    for _ in range(5):
+        ctl.latido("Luis", 7, "/estado", "203.0.113.5", "?")
+    ctl._conectar = Conexion
+    monkeypatch.setattr(usuarios, "registrar", lambda conn, *a: guardadas.append(a))
+    for _ in range(3):
+        ctl.latido("Luis", 7, "/estado", "203.0.113.5", "?")
+    assert len(guardadas) == 1

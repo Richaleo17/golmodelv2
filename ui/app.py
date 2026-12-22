@@ -375,17 +375,17 @@ def autenticar() -> str:
         recordar = st.checkbox("Recordarme en este dispositivo (30 días)")
         enviar = st.form_submit_button("Entrar", type="primary")
     if enviar:
-        espera = lim.bloqueado()
-        if espera > 0:
-            st.error(f"Demasiados intentos fallidos. Espera {int(espera // 60) + 1} min e intenta de nuevo.")
+        intento = lim.reservar()
+        if intento.espera > 0:
+            st.error(f"Demasiados intentos fallidos. Espera {int(intento.espera // 60) + 1} min e intenta de nuevo.")
         elif (rol := acceso.verificar(clave_, admin, lector)):
-            lim.exito()
+            lim.exito(intento)
             st.session_state["rol"] = rol
             if recordar:   # el enlace con este código es tu llave: no lo compartas
                 st.query_params["s"] = acceso.crear_token(rol, sec)
             st.rerun()
         else:
-            lim.fallo()
+            lim.fallo(intento)
             st.error("Contraseña incorrecta.")
     st.caption("¿Sin contraseña? Pídesela a quien te compartió la app.")
     st.stop()

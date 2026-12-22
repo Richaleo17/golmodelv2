@@ -392,6 +392,11 @@ operacion:
   picks_min_paper: 300
   criterio_go: cota_inferior_95_clv_ev_mayor_a_0
 
+# Freno de intentos de entrar (acceso.py): 5 fallos en 10 min bloquean 5 min. `proxies_confiables` = cuántas direcciones agrega Render a cada
+# petición (solo aplica allá); con ese dato el freno cuenta por conexión. null = aún sin medir. Cómo se mide: docs/operacion.md, sección 14.
+acceso:
+  proxies_confiables: null
+
 # ---------------------------------------------------------------------------------------------------------------------------------
 # SELECCIONES NACIONALES con modelo PROPIO (2026-11-13). Antes eran «solo mercado» (α = 0) y no aprendían de sus resultados.
 # Histórico: martj42/international_results (incluye AMISTOSOS). Los resultados que el CSV aún no trae se agregan desde

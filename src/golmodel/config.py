@@ -15,7 +15,7 @@ SECCIONES_V3 = ("modo_experimental", "cerebro2", "umbrales_provisionales", "tick
                 "calibracion_mercado")      # (ligas_femeniles/backtest_oos/sonadoras: documentadas y probadas, pero opcionales para cargar)
 
 SECCIONES = ("zona_horaria", "ligas_activas", "fuentes", "cadenas", "frescura", "cierre", "modelo",
-             "contexto", "mercado", "crs", "sugerencias", "valor", "parlays", "bankroll", "operacion")
+             "contexto", "mercado", "crs", "sugerencias", "valor", "parlays", "bankroll", "operacion", "acceso")
 
 
 def cargar(ruta: Path | str = RUTA_DEFECTO) -> dict[str, Any]:
@@ -36,6 +36,9 @@ def cargar(ruta: Path | str = RUTA_DEFECTO) -> dict[str, Any]:
         raise ValueError("crs.pesos: deben ser los 5 parámetros y sumar 100")
     if c["ajuste_favorito"]["modo"] not in ("sombra", "activo"):
         raise ValueError("crs.ajuste_favorito.modo debe ser 'sombra' o 'activo'")
+    n = cfg["acceso"]["proxies_confiables"]
+    if n is not None and (type(n) is not int or not 0 <= n <= 10):
+        raise ValueError("acceso.proxies_confiables debe ser un entero de 0 a 10, o null si aún no se mide")
     return cfg
 
 

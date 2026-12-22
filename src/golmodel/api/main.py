@@ -162,9 +162,9 @@ def control() -> usuarios.Control:
 
 
 def _ip(request: Request) -> str:
-    """IP real de quien entra (Render va detrás de un proxy: la primera de X-Forwarded-For)."""
-    xff = request.headers.get("x-forwarded-for", "")
-    return xff.split(",")[0].strip() or (request.client.host if request.client else "")
+    """Dirección de quien entra, según los proxies que hay delante de la app (ver `usuarios.ip_cliente`)."""
+    return usuarios.ip_cliente(",".join(request.headers.getlist("x-forwarded-for")), request.client.host if request.client else "",
+                               seguridad.proxies_confiables(os.environ))
 
 
 class Login(BaseModel):
@@ -183,33 +183,40 @@ def post_login(l: Login, request: Request):
         return {"modo": m, "rol": acceso.ADMIN, "token": None}
     if m != "login":
         raise HTTPException(503, seguridad.MENSAJE_MODO[m])
-    espera = seguridad.limitador.bloqueado()
-    if espera > 0:
-        raise HTTPException(429, f"Demasiados intentos. Espera {int(espera) + 1} s.", headers={"Retry-After": str(int(espera) + 1)})
-    admin, lector = acceso.claves_desde_env(os.environ)
     ip, disp = _ip(request), usuarios.dispositivo_corto(request.headers.get("user-agent"))
-    rol = acceso.verificar(l.clave, admin, lector)
-    uid = nombre = None
-    if rol is None and l.clave.strip():                       # ¿es el código personal de alguien?
-        try:
-            conn = db.conectar(_dsn())
+    intento = seguridad.limitador.reservar(acceso.sujeto_freno(ip, seguridad.proxies_confiables(os.environ)))
+    if intento.espera > 0:
+        s = int(intento.espera) + 1
+        raise HTTPException(429, f"Demasiados intentos. Espera {s} s.", headers={"Retry-After": str(s)})
+    admin, lector = acceso.claves_desde_env(os.environ)
+    try:
+        rol = acceso.verificar(l.clave, admin, lector)
+        uid = nombre = None
+        if rol is None and l.clave.strip():                   # ¿es el código personal de alguien?
             try:
-                persona = usuarios.entrar(conn, l.clave)
-            finally:
-                conn.close()
-        except Exception:                                      # noqa: BLE001
-            logging.getLogger(__name__).warning("acceso: no se pudo revisar el código", exc_info=True)
-            persona = None
-        if persona and persona["bloqueado"]:
-            control().anotar(persona["nombre"], "bloqueado", persona["id"], "/auth/login", ip, disp)
-            raise HTTPException(403, "Tu acceso fue bloqueado por el administrador.")
-        if persona:
-            rol, uid, nombre = acceso.LECTOR, persona["id"], persona["nombre"]
+                conn = db.conectar(_dsn())
+                try:
+                    persona = usuarios.entrar(conn, l.clave)
+                finally:
+                    conn.close()
+            except Exception:                                  # noqa: BLE001
+                logging.getLogger(__name__).warning("acceso: no se pudo revisar el código", exc_info=True)
+                persona = None
+            if persona and persona["bloqueado"]:
+                seguridad.limitador.exito(intento)             # el código es suyo: no cuenta como fallo
+                control().anotar(persona["nombre"], "bloqueado", persona["id"], "/auth/login", ip, disp)
+                raise HTTPException(403, "Tu acceso fue bloqueado por el administrador.")
+            if persona:
+                rol, uid, nombre = acceso.LECTOR, persona["id"], persona["nombre"]
+        if rol is not None:
+            seguridad.limitador.exito(intento)
+    finally:
+        seguridad.limitador.fallo(intento)                     # todo lo que no terminó en acceso válido cuenta como fallo
     if rol is None:
-        seguridad.limitador.fallo()
         control().anotar("?", "login_fallido", None, "/auth/login", ip, disp)
         raise HTTPException(401, "Contraseña o código incorrecto.")
-    seguridad.limitador.exito()
+    if rol == acceso.ADMIN:
+        seguridad.avisar_proxies(request.headers.getlist("x-forwarded-for"), os.environ)
     control().anotar(nombre or ("admin" if rol == acceso.ADMIN else "lector (compartido)"), "login", uid, "/auth/login", ip, disp)
     return {"modo": m, "rol": rol, "nombre": nombre, "dias": acceso.DIAS_TOKEN,
             "token": acceso.crear_token(rol, acceso.secreto(admin, lector, os.environ), uid=uid)}
