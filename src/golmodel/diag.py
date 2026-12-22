@@ -109,6 +109,14 @@ def partido(q: str = Query(min_length=3, max_length=60), conn=Depends(conexion))
     return {"coincidencias": salida}
 
 
+def _estado_kpi(conn) -> dict[str, str | None]:
+    """Estado de la calibración de cada KPI, el mismo que muestra /dashboard (None: todavía sin versión guardada)."""
+    from golmodel.servicios import calibracion_kpi
+
+    vigentes = calibracion_kpi.vigentes(conn)
+    return {k: (vigentes.get(k) or {}).get("estado") for k in calibracion_kpi.KPIS}
+
+
 @app.get("/diag/calibracion", dependencies=[Depends(autorizar)])
 def calibracion(conn=Depends(conexion)):
     """¿Las probabilidades de decisión acertaron lo que prometían? (partidos terminados; cuenta una vez cada partido, con la
@@ -121,7 +129,8 @@ def calibracion(conn=Depends(conexion)):
                       AND x.creada_en <= p.inicio ORDER BY x.creada_en DESC, x.id DESC LIMIT 1) pr ON true
         JOIN predicciones_seleccion ps ON ps.prediccion_id = pr.id
         WHERE ps.seleccion = '1X2:1' AND p.estado = 'finalizado' AND ps.p_adj IS NOT NULL
-        GROUP BY 1 ORDER BY 1""")]}
+        GROUP BY 1 ORDER BY 1""")],
+        "kpi": _estado_kpi(conn)}
 
 
 @app.get("/diag/alpha", dependencies=[Depends(autorizar)])

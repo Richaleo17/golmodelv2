@@ -569,3 +569,17 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Datos ya guardados:** no se tocan. Los `cierres_programados` que siguen `pendiente` con el partido ya iniciado (46 al 28-nov) no se
   pueden recuperar: esos partidos quedan sin cuota de cierre propia y, si el CSV tampoco la trae, sin CLV de forma definitiva. La
   limpieza de esas filas es una tarea aparte.
+
+### 2026-12-21 (b) · Calibración por KPI en modo sombra
+
+* **Motivo:** el Diario debe mostrar una sola probabilidad por selección, la de decisión, con su cuota mínima. Una recalibración solo
+  puede cambiarla si demuestra que mejora fuera de muestra. Sustituye la regla de activación del 2026-11-14 (c).
+* **Cambio 1 · `calibracion_kpi.modo`:** `sombra` por defecto. Las subramas se ajustan y se guardan igual que antes, pero no se aplican. Solo el
+  texto exacto `activo` las aplica.
+* **Cambio 2 · prueba:** además de `min_n` y `mejora_min`, la mejora del Brier por partido debe pasar una prueba unilateral con `z` ≥ 2.33 en
+  los días recientes.
+* **Cambio 3 · «solo mercado»:** esas competiciones no se recalibran ni entran al ajuste. Los parlays usan siempre la p de decisión.
+* **Qué se guarda:** la columna `estado` no admite `sombra`; el Dashboard lo deriva de la configuración. En sombra nunca se guarda `activa`:
+  si una subrama pasa la prueba, lo dice su `lectura`. Las filas `activa` anteriores quedan como historial.
+* **Antes de usar `activo`:** la recalibración cambia el mosaico, no el pie de la tarjeta («Empate», «Ventaja»), ni las jugadas, ni la
+  tarjeta de Streamlit. Hay que unificarlos primero.

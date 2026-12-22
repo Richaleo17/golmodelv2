@@ -589,15 +589,15 @@ function tarjetaKpi(k) {
     curva(k.serie || [], k.linea_base) + `<div class="kpi-chips">${vsMk}${vsBase}</div>` + tablaRangos(k.rangos || []) + cajaLaboratorio(k.laboratorio) + `</div>`;
 }
 
-/* Subrama de calibración del KPI: con el histórico guardado se ajusta p' = σ(a + b·logit p); solo se aplica si mejora en los días recientes. */
+/* Subrama de calibración del KPI: con el histórico guardado se ajusta p' = σ(a + b·logit p); en modo sombra solo se mide y no cambia lo que se muestra. */
 function cajaLaboratorio(l) {
-  if (!l) return `<div class="lab meta">🧪 Subrama de calibración: se activa con la primera actualización después de tener partidos guardados.</div>`;
-  const est = { activa: ["ok", "ACTIVA en el Diario"], sin_mejora: ["viejo", "probada, sin mejora"], insuficiente: ["", "juntando datos"] }[l.estado] || ["", l.estado];
+  if (!l) return `<div class="lab meta">🧪 Subrama de calibración: se calcula con la primera actualización después de tener partidos guardados.</div>`;
+  const est = { activa: ["ok", "ACTIVA en el Diario"], sombra: ["viejo", "en sombra: no cambia el Diario"], sin_mejora: ["viejo", "probada, sin mejora"], insuficiente: ["", "juntando datos"] }[l.estado] || ["", l.estado];
   const conf = l.b > 1.02 ? "la app es tímida: sus % deberían ser más extremos" : l.b < 0.98 ? "la app es demasiado segura: sus % deberían acercarse al 50%" : "confianza bien calibrada";
   const brier = l.brier_antes == null ? "" : ` · Brier ${l.brier_antes.toFixed(3)} → ${l.brier_despues.toFixed(3)}`;
   return `<div class="lab"><div class="lab-top"><b>🧪 Subrama v${esc(l.version)}</b><span class="chip ${est[0]}">${esc(est[1])}</span></div>` +
     `<div class="meta">${esc(l.lectura)}</div>` +
-    (l.estado === "insuficiente" ? "" : `<div class="meta">Parámetros: a = ${num(l.a, 2)} · b = ${num(l.b, 2)} (${esc(conf)})${brier} · ajuste ${esc(l.n_ajuste)} / prueba ${esc(l.n_prueba)}</div>`) +
+    (l.estado === "insuficiente" || l.brier_antes == null ? "" : `<div class="meta">Parámetros: a = ${num(l.a, 2)} · b = ${num(l.b, 2)} (${esc(conf)})${brier} · ajuste ${esc(l.n_ajuste)} / prueba ${esc(l.n_prueba)}</div>`) +
     `</div>`;
 }
 

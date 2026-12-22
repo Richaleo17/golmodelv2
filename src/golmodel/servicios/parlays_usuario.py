@@ -61,9 +61,9 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict) -> lis
         g, pg = p["gana"], p["primer_gol"]
         lado = g.get("lado") or "local"
         ops = []
-        for m in p.get("mercados") or []:
+        for m in p.get("mercados") or []:                         # p de decisión: la recalibración por KPI no entra a los parlays
             texto = {"ganador": f"Gana {m['pick']}", "primer_gol": f"PA(1) {m['pick']}"}.get(m["clave"], f"{m['titulo']}: {m['pick']}")
-            ops.append((m["clave"], texto, DETALLE.get(m["clave"], m["titulo"]), float(m["p"]), _sel(m["clave"], m["pick"], lado)))
+            ops.append((m["clave"], texto, DETALLE.get(m["clave"], m["titulo"]), float(m.get("p_original", m["p"])), _sel(m["clave"], m["pick"], lado)))
         if not ops:
             ops = [("ganador", f"Gana {g['favorito']}", DETALLE["ganador"], g["p"], _sel("ganador", "", lado)),
                    ("primer_gol", f"PA(1) {pg['equipo']}", DETALLE["primer_gol"], pg["p"], _sel("primer_gol", "", lado))]

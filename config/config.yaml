@@ -492,10 +492,12 @@ dashboard:
 
 # Laboratorio por KPI (servicios/calibracion_kpi.py): recalibración logística por KPI con corte temporal.
 calibracion_kpi:
+  modo: sombra                     # sombra = se calcula y se guarda, no cambia lo que se muestra; activo = aplica las que pasan la prueba
   min_n: 80                        # partidos mínimos por KPI para intentar un ajuste
   frac_prueba: 0.3                 # último 30% de los días = prueba (nunca se usa para ajustar)
   l2: 5.0                          # tirón hacia «sin ajuste» (a=0, b=1): con pocos datos casi no se mueve
-  mejora_min: 0.002                # mejora mínima del Brier en prueba para activarlo
+  mejora_min: 0.002                # mejora mínima del Brier en la parte de prueba
+  z: 2.33                          # y además significativa: prueba unilateral por partido (≈ 1% de falsas mejoras)
 
 # Calendario y resultados con ESPN (servicios/calendario_espn.py, sin llave ni costo). Se agregó el 2026-11-27 por la Liguilla: partidos
 # duplicados con fechas tentativas de The Odds API y sin resultados (football-data no la trae). Corre en la actualización completa y, a lo

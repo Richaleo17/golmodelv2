@@ -162,3 +162,10 @@ def test_auditar_marca_cada_pierna_y_deja_fuera_el_calendario_dudoso(monkeypatch
     cfg = {**CFG, "parlays_usuario": {**CFG["parlays_usuario"], "p_min": 0.60}}                 # «Gana A» (64%) dentro del rango
     elegidas = {x["partido_id"]: x for x in pu.elegir_por_partido(cands, cfg)}
     assert set(elegidas) == {1, "nba:9"} and elegidas[1]["jugada"] == "Gana A"               # el partido dudoso no entra
+
+
+def test_las_piernas_usan_la_probabilidad_de_decision_no_la_recalibrada():
+    recalibrado = {**_m("ganador", "L1", 0.66), "p_original": 0.58, "calibrado": "v3"}
+    c = {x["tipo"]: x for x in pu.candidatos_de_panel({"partidos": [_pm(1, [recalibrado], gana=0.58)]}, DIA, AHORA, CFG)}
+    assert c["ganador"]["p"] == 0.58 and c["ganador"]["cuota_justa"] == pytest.approx(1 / 0.58)
+    assert c["dc"]["p"] == pytest.approx(0.58 + 0.25)

@@ -12,7 +12,7 @@ import pytest
 
 from golmodel.config import cargar
 from golmodel.modelos.matriz import matriz_marcadores
-from golmodel.servicios.sugerencias import _puntaje, analizar_partido
+from golmodel.servicios.sugerencias import _calibrar_tarjetas, _puntaje, analizar_partido
 
 CFG = cargar()
 ZONA = ZoneInfo("America/Mexico_City")
@@ -124,3 +124,14 @@ def test_puntaje_crece_con_la_confianza_y_con_la_probabilidad():
     por_p = [_puntaje(p, 5.0) for p in (0.1, 0.3, 0.5, 0.7, 0.9)]
     for xs in (por_confianza, por_p):
         assert all(a < b for a, b in zip(xs, xs[1:]))
+
+
+# ------------------------------------------------------------------ calibración por KPI
+
+def test_solo_mercado_nunca_se_recalibra():
+    """En «solo mercado» la p es la del mercado sin margen: ninguna subrama la cambia."""
+    subramas = {k: {"version": 1, "a": 0.35, "b": 1.02, "estado": "activa"} for k in ("Ganador", "PA(1) primer gol", "Más de 2.5")}
+    info = _analizar({OVER: 0.56}, solo_mercado=True)["_info"]
+    antes = copy.deepcopy(info["mercados"])
+    _calibrar_tarjetas(info, subramas, CFG)
+    assert info["mercados"] == antes and antes[0]["p"] == pytest.approx(0.50)

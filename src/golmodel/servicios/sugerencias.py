@@ -432,8 +432,9 @@ TARJETA_KPI = {"ganador": "Ganador", "primer_gol": "PA(1) primer gol", "ambos": 
 
 
 def _calibrar_tarjetas(info: dict, cal_kpi: dict[str, dict], cfg: dict) -> None:
-    """Aplica a las tarjetas del Diario la subrama de calibración ACTIVA de su KPI (laboratorio por KPI)."""
-    if not cal_kpi:
+    """Aplica a las tarjetas del Diario la subrama ACTIVA de su KPI (laboratorio por KPI). En modo sombra `cal_kpi` llega vacío
+    (`calibracion_kpi.aplicables`). «Solo mercado» nunca se recalibra: su p es la del mercado sin margen."""
+    if not cal_kpi or info.get("solo_mercado"):
         return
     from golmodel.servicios.calibracion_kpi import aplicar
     u = float(cfg["valor"]["umbral_edge"])
@@ -500,7 +501,7 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
                                                        AND p.estado = 'finalizado')""")}
     casa_ej = cfg["mercado"]["casa_ejecucion"]
     from golmodel.servicios import calibracion_kpi
-    cal_kpi = {k: v for k, v in calibracion_kpi.vigentes(conn).items() if v.get("estado") == "activa"}
+    cal_kpi = calibracion_kpi.aplicables(conn, cfg)
 
     con_estadisticas = repo.tiene_tabla(conn, "estadisticas_partido")
     con_alineaciones = repo.tiene_tabla(conn, "plantilla_jugadores")          # base sin la migración 014
