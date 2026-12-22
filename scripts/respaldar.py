@@ -7,7 +7,8 @@
 
 * Solo LEE la base. Los conteos del .json salen de la misma foto que el archivo, aunque la app siga escribiendo.
 * La copia completa trae nombres, IP y dispositivos: guárdala en un disco privado. Por eso no acepta una carpeta del repo.
-* Antes de decir ✓ vuelve a leer el archivo completo y compara las filas de cada tabla con las que contó en la base.
+* Antes de decir ✓ comprueba que en el disco quedó, byte por byte, lo que entregó pg_dump; después relee el archivo completo y compara
+  las filas de cada tabla con las que contó en la base.
 * Conserva los últimos `--conservar` de cada base y tipo; solo borra los viejos cuando el nuevo ya quedó bien.
 * La URL se lee como la lee la app. Ningún error la muestra, ni al usuario o la clave: el registro del cron se puede enseñar.
 * Usa pg_dump si está instalado con la versión del servidor; si no, el de la imagen de Docker `postgres:<versión>`.
@@ -338,11 +339,10 @@ def _apartar(carpeta: Path, tipo: str, ahora: datetime) -> Path:
 
 
 @contextlib.contextmanager
-def leer_archivo(cliente: Cliente, archivo: Path, *args: str) -> Iterator[IO[bytes]]:
-    """Lo que trae un respaldo, en SQL, conforme pg_restore lo lee. Si pg_restore no llega al final, es un error."""
-    orden, entorno = cliente.orden("pg_restore", None, "--file=-", *args)
-    with archivo.open("rb") as f, tempfile.TemporaryFile() as avisos:
-        p = subprocess.Popen(orden, env=entorno, stdin=f, stdout=subprocess.PIPE, stderr=avisos)
+def _lo_que_escribe(orden: tuple[list[str], dict[str, str]], entrada: int | IO[bytes], falla: str, url: str | None = None) -> Iterator[IO[bytes]]:
+    """Lo que escribe una herramienta, conforme sale. Si no termina bien, es un error que empieza con `falla`."""
+    with tempfile.TemporaryFile() as avisos:
+        p = subprocess.Popen(orden[0], env=orden[1], stdin=entrada, stdout=subprocess.PIPE, stderr=avisos)
         try:
             yield p.stdout
         except BaseException:
@@ -353,7 +353,16 @@ def leer_archivo(cliente: Cliente, archivo: Path, *args: str) -> Iterator[IO[byt
             p.wait()
         if p.returncode != 0:
             avisos.seek(0)
-            raise Error("pg_restore no pudo leer el archivo:\n  " + avisos.read().decode("utf-8", "replace").strip())
+            motivo = avisos.read().decode("utf-8", "replace").strip()
+            raise Error(f"{falla}:\n  " + (sin_credenciales(motivo, url) if url else motivo))
+
+
+@contextlib.contextmanager
+def leer_archivo(cliente: Cliente, archivo: Path, *args: str) -> Iterator[IO[bytes]]:
+    """Lo que trae un respaldo, en SQL, conforme pg_restore lo lee. Si pg_restore no llega al final, es un error."""
+    orden = cliente.orden("pg_restore", None, "--file=-", *args)
+    with archivo.open("rb") as f, _lo_que_escribe(orden, f, "pg_restore no pudo leer el archivo") as sql:
+        yield sql
 
 
 def filas_del_archivo(cliente: Cliente, archivo: Path) -> dict[str, int]:
@@ -373,14 +382,19 @@ def filas_del_archivo(cliente: Cliente, archivo: Path) -> dict[str, int]:
     return filas
 
 
-def _volcar(cliente: Cliente, url: str, destino: Path, foto: str, sin_datos: list[str]) -> None:
-    orden, entorno = cliente.orden("pg_dump", url, "--format=custom", "--no-owner", "--no-acl", f"--snapshot={foto}",
-                                   *(f"--exclude-table-data={t}" for t in sin_datos))
+def _volcar(cliente: Cliente, url: str, destino: Path, foto: str, sin_datos: list[str], entregado: hashlib._Hash) -> None:
+    """Guarda en `destino` lo que entrega pg_dump y lleva su huella en `entregado`. Llega por un tubo: así pg_dump escribe todo de corrido,
+    igual en cualquier sistema, y el archivo acaba con los datos de la última tabla. Si escribiera él en el archivo, regresaría a completar
+    el índice, y donde eso queda al final sobra una cola en la que pg_restore no nota un corte."""
+    orden = cliente.orden("pg_dump", url, "--format=custom", "--no-owner", "--no-acl", f"--snapshot={foto}",
+                          *(f"--exclude-table-data={t}" for t in sin_datos))
     with destino.open("r+b") as salida:                   # ya apartado: si no existe, algo anda mal y no se crea otro
-        r = subprocess.run(orden, env=entorno, stdin=subprocess.DEVNULL, stdout=salida, stderr=subprocess.PIPE)
+        with _lo_que_escribe(orden, subprocess.DEVNULL, "pg_dump falló", url) as entrega:
+            while bloque := entrega.read(1 << 20):
+                entregado.update(bloque)
+                salida.write(bloque)
+        salida.flush()
         os.fsync(salida.fileno())                         # en el disco de verdad: después se borran copias viejas
-    if r.returncode != 0:
-        raise Error("pg_dump falló:\n  " + sin_credenciales(r.stderr.decode("utf-8", "replace").strip(), url))
 
 
 def _carpeta_privada(carpeta: Path) -> None:
@@ -467,7 +481,7 @@ def _respaldar(url: str, destino: Path, compartible: bool, conservar: int, ahora
     cliente = elegir_cliente(url)
     tipo = "compartible" if compartible else "completo"
     parcial = _apartar(destino, tipo, ahora)
-    archivo = parcial.with_suffix(".dump")
+    archivo, entregado = parcial.with_suffix(".dump"), hashlib.sha256()
     try:
         with Sesion(cliente, url) as s:
             s.filas("SET statement_timeout = 0; SET idle_in_transaction_session_timeout = 0;\n"
@@ -478,14 +492,16 @@ def _respaldar(url: str, destino: Path, compartible: bool, conservar: int, ahora
             if not conteos:
                 raise Error("Esa base no tiene tablas: revisa que la URL sea la de golmodel.")
             privadas = tablas_privadas(s) if compartible else {}
-            _volcar(cliente, url, parcial, foto, list(privadas.values()))
+            _volcar(cliente, url, parcial, foto, list(privadas.values()), entregado)
         conteos.update(dict.fromkeys(privadas, 0))
+        if huella(parcial) != entregado.hexdigest():      # antes de releerlo: con un byte cambiado, pg_restore puede no terminar nunca
+            raise Error("Lo que quedó en el disco no es lo que entregó pg_dump; no se guardó. Revisa el disco y repite el respaldo.")
         trae = filas_del_archivo(cliente, parcial)
         malas = [f"{t}: se contaron {n} y trae {trae.get(t, 0)}" for t, n in conteos.items() if trae.get(t, 0) != n]
         if malas:
             raise Error("El archivo no trae lo que se contó en la base; no se guardó. Repite el respaldo:\n  " + "\n  ".join(malas))
         manifiesto = {
-            "creado_en": ahora.isoformat(), "tipo": tipo, "origen": _origen(url), "sha256": huella(parcial), "bytes": parcial.stat().st_size,
+            "creado_en": ahora.isoformat(), "tipo": tipo, "origen": _origen(url), "sha256": entregado.hexdigest(), "bytes": parcial.stat().st_size,
             "postgres_minimo": max(servidor, cliente.mayor),      # un servidor más viejo no entiende el archivo
             "sin_datos": list(privadas), "triggers": triggers, "conteos": conteos,
         }

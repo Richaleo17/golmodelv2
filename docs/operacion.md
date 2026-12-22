@@ -240,7 +240,7 @@ La base guarda cosas que no se pueden volver a bajar: cuotas capturadas, cierres
 ```bash
 python3 scripts/respaldar.py --pedir-url
 ```
-3. Debe terminar con `✓`, el nombre del archivo, su tamaño y cuántas filas lleva. Antes de decirlo, el script relee el archivo completo y compara las filas de cada tabla con las que contó en la base. Si sale `✗`, no quedó copia nueva y las anteriores siguen ahí, salvo que el mensaje diga que la nueva sí quedó.
+3. Debe terminar con `✓`, el nombre del archivo, su tamaño y cuántas filas lleva. Antes de decirlo, el script comprueba que en el disco quedó, byte por byte, lo que entregó `pg_dump`; después relee el archivo completo y compara las filas de cada tabla con las que contó en la base. Si dice que lo del disco no es lo que entregó `pg_dump`, revisa el espacio y el estado del disco antes de repetir. Si sale `✗`, no quedó copia nueva y las anteriores siguen ahí, salvo que el mensaje diga que la nueva sí quedó.
 
 **Base local**, en su propia carpeta para no mezclarla con las de Render. Cambia `TU_CLAVE` por la `POSTGRES_PASSWORD` de tu `.env` (si no la pusiste, es `golmodel_local`); si lleva `@`, `/`, `%`, espacio o comilla simple, codifícala como dice arriba:
 ```bash
@@ -275,7 +275,7 @@ docker stop golmodel-simulacro
 El PostgreSQL de destino debe ser igual o más nuevo que el del respaldo. Por eso no sirve la base de `docker compose` (16) para una copia de Render (18): el script lo detecta y se detiene antes de crear nada.
 
 ### Restaurar de verdad
-`restaurar.py` nunca escribe sobre una base con datos, y guarda todo o nada: si algo falla o lo interrumpes, la base vacía sigue vacía y la que creó con `--base` se borra. Si no pudo borrarla, dice cuál quedó y cómo reconocerla. Solo un corte de golpe (apagón, `kill -9`) puede dejar sin aviso una base creada y vacía: con `--base` tiene el nombre que diste y con `--simulacro` se llama `golmodel_simulacro_…`. Se restaura en una base **nueva** y después se cambia la app a esa; la dañada se conserva hasta comprobar que todo está bien.
+`restaurar.py` nunca escribe sobre una base con datos, y guarda todo o nada. Antes de conectarse compara el archivo con la huella de su `.json`: si está cortado, alterado o le sobra algo, lo rechaza y hay que usar otra copia. Después, si algo falla o lo interrumpes, la base vacía sigue vacía y la que creó con `--base` se borra. Si no pudo borrarla, dice cuál quedó y cómo reconocerla. Solo un corte de golpe (apagón, `kill -9`) puede dejar sin aviso una base creada y vacía: con `--base` tiene el nombre que diste y con `--simulacro` se llama `golmodel_simulacro_…`. Se restaura en una base **nueva** y después se cambia la app a esa; la dañada se conserva hasta comprobar que todo está bien.
 1. Si la base todavía responde, saca una copia de cómo está ahora. No borres nada.
 2. En Render, crea una base PostgreSQL nueva, de la misma versión o más nueva, y copia su External Database URL. Tiene costo mientras existan las dos.
 3. Restaura; te pide la URL de la base **nueva**:
