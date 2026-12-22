@@ -831,3 +831,14 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Alias a mano:** se rechaza si otro equipo ya se llama así o ya lo tiene en cualquier fuente.
 * **Datos ya guardados:** no se tocan ni los equipos ya fundidos ni los alias existentes hacia un club de liga. Los nombres que antes se unían por
   parecido y todavía no tienen alias (por ejemplo, los de un ascendido) pasan a la lista la primera vez que se ven.
+
+### 2026-12-22 (g) · Un partido que ya empezó no es previa
+
+* **Problema:** las fuentes tardan en cambiar el estado de un partido. Mientras seguía `programado`, sus precios en vivo se guardaban como cuota
+  vigente y el Diario lo recomendaba.
+* **Regla única (`repositorio.py::ya_empezo`):** decide la hora que hoy tiene el partido. Uno que se retrasó vuelve a ser previa en cuanto se guarda su
+  nueva hora.
+* **Qué cambia:** el Diario lo muestra «EN JUEGO» y lo saca de «Mejores», «Con valor», «Rompen parlays» y los parlays; el detalle no le da cuota vigente.
+* **La hora del recálculo** es la de cuando empieza, no la del arranque de la corrida. Por eso el Ticket V3 ya usa las cuotas bajadas en esa misma corrida.
+* **Créditos:** los mismos. Las consultas no cambian; los precios que no se guardan se cuentan en `en_vivo`.
+* **Datos ya guardados:** no se tocan. La lectura ignora las cuotas capturadas después del inicio.

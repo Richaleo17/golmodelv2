@@ -79,7 +79,7 @@ y puesto al día con cada cambio que se une después.
 | R22 | Todo trabajo de fondo deja fila en `ejecuciones` y corre bajo el candado de su tipo | en parte (falta el proceso de cuotas de cierre) |
 | R23 | Una instancia declarada, y todo trabajo es seguro si dos contenedores conviven durante un despliegue | no |
 | R27 | La fecha de negocio se calcula en la zona horaria de la app, nunca en UTC | en parte |
-| R31 | «Previo» se decide por hora: con `inicio <= ahora` no hay cuota vigente, predicción ni pick, y un cierre nunca es posterior al inicio | (objetivo) |
+| R31 | «Previo» se decide por hora: con `inicio <= ahora` no hay cuota vigente, predicción ni pick, y un cierre nunca es posterior al inicio | en parte (lo aplica el código; falta que lo defienda la base) |
 
 ### Proveedores y configuración ([05](05_proveedores_y_configuracion.md))
 | # | Regla | Hoy |

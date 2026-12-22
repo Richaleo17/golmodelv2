@@ -2,6 +2,7 @@
 del mercado sin margen, sin picks, y visibles en el panel con la etiqueta «solo mercado»."""
 import math
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import pytest
 
 from golmodel import db
 from golmodel.config import cargar
-from golmodel.ingesta.pipeline import Pipeline, cargar_historico
+from golmodel.ingesta.pipeline import Estado, Pipeline, cargar_historico
 from golmodel.ingesta.tipos import CuotaExterna, PartidoExterno
 from golmodel.servicios import sugerencias
 from tests.mundo_multiliga import LIGAS, Mundo, cadenas, configuracion
@@ -140,3 +141,23 @@ def test_el_tope_de_creditos_se_respeta(corrida):
     res = pipe._competiciones_mercado(St())
     assert res["competiciones"] == 0 and res["creditos"] == 0 and any("Tope" in a for a in res["avisos"])
     assert [x for x in odds2.llamadas_mercado if x[0] == "cuotas"] == []
+
+
+def test_los_precios_en_vivo_se_consultan_pero_no_se_guardan(corrida):
+    """La competición ya empezó: mismos créditos, ninguna cuota nueva. Si el proveedor retrasa el partido, su precio vuelve a ser previa."""
+    mundo, cfg, conn, _, _ = corrida
+    pipe = Pipeline(cfg, cadenas(mundo), dsn=None, reloj=lambda: mundo.ahora)
+    odds = next(e.proveedor for e in pipe.cadenas[next(iter(pipe.cadenas))].eslabones if e.proveedor.nombre == "odds_api")
+    inicio = mundo.jornada.to_pydatetime() + timedelta(hours=2)
+    en_juego, retrasado = inicio + timedelta(minutes=20), timedelta(minutes=45)
+    _instalar_mercado(odds, mundo)
+    originales = odds.cuotas_deporte
+    odds.cuotas_deporte = lambda clave, hasta: [
+        replace(q, capturada_en=en_juego, inicio=q.inicio + (retrasado if q.local == "Real Madrid" else timedelta())) for q in originales(clave, hasta)]
+    st = Estado(conn, cfg, en_juego, None, {})
+    res = pipe._competiciones_mercado(st)
+    guardadas = conn.execute("""SELECT e.nombre, count(*) AS n FROM cuotas q JOIN partidos p ON p.id = q.partido_id JOIN equipos e ON e.id = p.local_id
+                                WHERE q.capturada_en = %s GROUP BY 1""", (en_juego,)).fetchall()
+    conn.rollback()
+    assert (res["creditos"], res["partidos"], res["cuotas"], res["en_vivo"]) == (2, 2, 5, 5)
+    assert [(g["nombre"], g["n"]) for g in guardadas] == [("Real Madrid", 5)]

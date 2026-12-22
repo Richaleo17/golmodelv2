@@ -32,7 +32,7 @@ def entorno(bd, cfg, mundo, monkeypatch):  # noqa: F811
     import httpx
     from fastapi.testclient import TestClient
     from golmodel.api import main
-    momento = pd.Timestamp(JORNADA).to_pydatetime() + timedelta(hours=5)
+    momento = pd.Timestamp(JORNADA).to_pydatetime() - timedelta(hours=3)      # con los partidos por jugar
     main._servicio = main.Servicio(cfg, cadenas(mundo, cfg), dsn=bd, reloj=lambda: momento)
     cli = TestClient(main.app)
     monkeypatch.setattr(httpx, "request", lambda metodo, url, **kw: cli.request(metodo, url.replace("http://localhost:8000", ""),

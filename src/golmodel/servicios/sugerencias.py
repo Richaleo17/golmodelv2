@@ -480,6 +480,9 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
     zona = ZoneInfo(cfg["zona_horaria"])
     cs = cfg["sugerencias"]
     filas = _cargar(conn, d)
+    for f in filas:
+        if f["estado"] == "programado" and repo.ya_empezo(f["inicio"], ahora):
+            f["estado"] = "en_juego"                             # la fuente aún no lo dice; así no se recomienda ni entra a los parlays
     ids_pred = [f["prediccion_id"] for f in filas if f["prediccion_id"]]
     sels: dict[int, dict[str, dict]] = {}
     for r in conn.execute("""SELECT prediccion_id, seleccion, p_modelo, p_mercado, p_adj, alpha, alpha_calibrado,

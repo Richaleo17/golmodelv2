@@ -67,6 +67,8 @@ def _j(o):
 
 
 def vigente(capturada: datetime, inicio: datetime, ahora: datetime, cfg: dict) -> bool:
+    if repo.ya_empezo(inicio, ahora):
+        return False
     f = cfg["frescura"]
     limite = f["cuotas_max_min_cerca"] if (inicio - ahora) < timedelta(hours=f["horas_cerca_inicio"]) \
         else f["cuotas_max_min"]
@@ -655,7 +657,7 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
         partidos = repo.partidos_de_dias(conn, [dia])
         inicios = {p["id"]: p["inicio"] for p in partidos}
         for p in partidos:
-            if p["inicio"] <= ahora:
+            if repo.ya_empezo(p["inicio"], ahora, p["estado"]):
                 continue
             solo_mercado = p.get("solo_mercado")         # competición sin modelo propio: solo probabilidades del mercado
             try:

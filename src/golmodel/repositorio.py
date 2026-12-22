@@ -89,6 +89,12 @@ def buscar_partido(conn, liga_id: int, local_id: int, visitante_id: int, inicio:
           inicio)).fetchone()
 
 
+def ya_empezo(inicio: datetime, cuando: datetime, estado: str = "programado") -> bool:
+    """R31: ¿el partido ya no es previa en `cuando`? Decide la hora que hoy tiene; el `estado` solo puede adelantarlo, porque la fuente tarda en
+    cambiarlo. Uno que se retrasó vuelve a ser previa en cuanto se guarda su nueva hora."""
+    return estado in ("en_juego", "finalizado") or inicio <= cuando
+
+
 def fijar_fase(conn, partido_id: int, fase: str) -> None:
     conn.execute("UPDATE partidos SET fase = %s WHERE id = %s", (fase, partido_id))
 
@@ -450,10 +456,14 @@ def insertar_cuotas(conn, partido_id: int, casa: int, filas: list[tuple[str, flo
 
 
 def cuotas_vigentes(conn, partido_id: int) -> pd.DataFrame:
-    """Última cuota por casa y selección (tipos apertura/actual), con la clave de la casa."""
+    """Última cuota de antes del inicio por casa y selección (tipos apertura/actual), con la clave de la casa. `v_cuota_vigente` no sirve
+    aquí: no mira la hora del partido, y hay cuotas guardadas con el partido empezado."""
     filas = conn.execute("""
-        SELECT v.*, c.clave AS casa FROM v_cuota_vigente v JOIN casas_apuestas c ON c.id = v.casa_id
-        WHERE v.partido_id = %s
+        SELECT DISTINCT ON (q.casa_id, q.seleccion) q.id, q.partido_id, q.casa_id, q.seleccion, q.cuota, q.tipo, q.fuente, q.capturada_en,
+               q.lote, c.clave AS casa
+        FROM cuotas q JOIN partidos p ON p.id = q.partido_id JOIN casas_apuestas c ON c.id = q.casa_id
+        WHERE q.partido_id = %s AND q.tipo IN ('apertura','actual') AND q.capturada_en < p.inicio
+        ORDER BY q.casa_id, q.seleccion, q.capturada_en DESC
     """, (partido_id,)).fetchall()
     df = pd.DataFrame(filas)
     if not df.empty:
