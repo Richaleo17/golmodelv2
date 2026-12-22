@@ -1,7 +1,6 @@
 # 08 · Pantallas
 
-Regla: R8. Decisión: [ADR 0011](adr/0011-la-pwa-es-la-pantalla-oficial.md), propuesto: el dueño ya contestó que sí
-(21-dic-2026) y falta su firma en el ADR.
+Regla: R8. Decisión: [ADR 0011](adr/0011-la-pwa-es-la-pantalla-oficial.md).
 
 ## Las dos pantallas
 

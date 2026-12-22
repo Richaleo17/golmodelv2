@@ -94,8 +94,8 @@ y puesto al día con cada cambio que se une después.
 | R8 | Las pantallas solo hablan con la API por HTTP; no calculan probabilidades ni dinero | en parte (imports: sí; `web/app.js` todavía calcula) |
 | R13 | Cada deporte es un paquete aislado `motor_<x>/` con el contrato de cuatro funciones y tablas `<x>_*` | sí |
 | R29 | EV, cuota mínima, stake y ganancia salen solo de `motor/valor.py` y `motor/bankroll.py`, con cuota neta de impuestos | (objetivo); la parte «neta», en el [ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md) |
-| R30 | Toda cuota manual, pick, boleto registrado y liquidación lleva el `casa_id` de una casa real; la casa de referencia nunca es la de ejecución | (objetivo); depende del [ADR 0009](adr/0009-tres-probabilidades-y-casas.md), sin firmar |
-| R32 | Nada que cambie una probabilidad mostrada o un stake se activa por ser el mínimo de una rejilla: exige prueba prerregistrada, histéresis y modo sombra | (objetivo); depende del [ADR 0015](adr/0015-activar-solo-con-prueba-prerregistrada.md), sin firmar |
+| R30 | Toda cuota manual, pick, boleto registrado y liquidación lleva el `casa_id` de una casa real; la casa de referencia nunca es la de ejecución | (objetivo); [ADR 0009](adr/0009-tres-probabilidades-y-casas.md) |
+| R32 | Nada que cambie una probabilidad mostrada o un stake se activa por ser el mínimo de una rejilla: exige prueba prerregistrada, histéresis y modo sombra | (objetivo); [ADR 0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) |
 
 ### Proceso de cambio ([09](09_proceso_de_cambio.md))
 | # | Regla | Hoy |
@@ -147,18 +147,18 @@ que el código ya hace.
 | [0001](adr/0001-la-documentacion-de-arquitectura-es-la-norma.md) | La documentación de arquitectura es la norma y se vigila con pruebas | **aceptado** 21-dic-2026 | empieza con esta carpeta |
 | [0002](adr/0002-monolito-por-capas-sin-reescribir.md) | Monolito por capas; no se reescribe | **aceptado** 21-dic-2026 | en parte |
 | [0003](adr/0003-postgresql-unico-estado-y-unica-coordinacion.md) | PostgreSQL es el único estado duradero y la única coordinación entre procesos | **aceptado** 22-dic-2026 | en parte |
-| [0004](adr/0004-inmutabilidad-por-triggers.md) | Lo registrado no se modifica: inmutabilidad por triggers | propuesto | sí |
+| [0004](adr/0004-inmutabilidad-por-triggers.md) | Lo registrado no se modifica: inmutabilidad por triggers | **aceptado** 22-dic-2026 | sí |
 | [0005](adr/0005-un-dueno-por-tabla.md) | Un dueño por tabla | **aceptado** 21-dic-2026 | en parte |
 | [0006](adr/0006-una-puerta-de-red-cadenas-y-presupuesto.md) | Una puerta de red, cadenas de respaldo y presupuesto | **aceptado** 22-dic-2026 | en parte |
 | [0007](adr/0007-un-contenedor-dos-procesos-hilos-en-jobs.md) | Un contenedor, dos procesos, una instancia; los hilos nacen en `jobs/` | **aceptado** 22-dic-2026 | en parte |
 | [0008](adr/0008-un-paquete-por-deporte.md) | Un paquete aislado por deporte con contrato de cuatro funciones | **aceptado** 22-dic-2026 | en parte |
-| [0009](adr/0009-tres-probabilidades-y-casas.md) | Tres probabilidades por partido; la casa de referencia no es la de ejecución | propuesto | en parte |
+| [0009](adr/0009-tres-probabilidades-y-casas.md) | Tres probabilidades por partido; la casa de referencia no es la de ejecución | **aceptado** 22-dic-2026 | en parte |
 | [0010](adr/0010-dos-auditores-cerebro-2.md) | Dos auditores distintos llamados «Cerebro 2» | **aceptado** 22-dic-2026 | sí |
-| [0011](adr/0011-la-pwa-es-la-pantalla-oficial.md) | La PWA es la única pantalla; Streamlit se congela | propuesto (el dueño ya contestó la pregunta; falta su firma) | en parte |
+| [0011](adr/0011-la-pwa-es-la-pantalla-oficial.md) | La PWA es la única pantalla; Streamlit se congela | **aceptado** 22-dic-2026 | en parte |
 | [0012](adr/0012-configuracion-yaml-y-entorno.md) | Reglas en YAML dentro de la imagen; secretos e interruptores en variables de entorno | **aceptado** 22-dic-2026 | en parte |
 | [0013](adr/0013-migraciones-solo-hacia-adelante.md) | Esquema base más migraciones numeradas, solo hacia adelante | **aceptado** 22-dic-2026 | sí |
 | [0014](adr/0014-pruebas-antes-de-desplegar.md) | Pruebas antes de desplegar a producción | **aceptado** 21-dic-2026 | en parte |
-| [0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) | Nada que cambie una probabilidad mostrada o un stake se activa sin prueba prerregistrada | propuesto | no |
+| [0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) | Nada que cambie una probabilidad mostrada o un stake se activa sin prueba prerregistrada | **aceptado** 22-dic-2026 | no |
 | [0016](adr/0016-perfil-de-impuestos-por-despliegue.md) | Perfil de impuestos por despliegue, sobre el pago bruto hasta verificar la base | **aceptado** 22-dic-2026 | en parte |
-| [0017](adr/0017-regla-de-dinero-real.md) | La regla de dinero real usa CLV neto, por casa, en hitos fijos y con estado «No» | propuesto | no |
+| [0017](adr/0017-regla-de-dinero-real.md) | La regla de dinero real usa CLV neto, por casa, en hitos fijos y con estado «No» | **aceptado** 22-dic-2026 | no |
 | [0018](adr/0018-tablas-nuevas-de-la-remodelacion.md) | Tablas nuevas de la remodelación: qué guarda cada una, quién la escribe y si es inmutable | **aceptado** 22-dic-2026 | en parte (`acciones_admin`) |

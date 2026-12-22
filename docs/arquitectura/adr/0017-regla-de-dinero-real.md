@@ -1,6 +1,7 @@
 # ADR 0017 · La regla de dinero real usa CLV neto, por casa, en hitos fijos y con estado «No»
 
-- **Estado:** propuesto. Todo es objetivo; falta la firma del dueño.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  Todo es objetivo.
 - **Fecha:** 2026-12-21
 - **Reglas que toca:** la invariante 13 de `07_decision.md`; se apoya en R29 y R30
 

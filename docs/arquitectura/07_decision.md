@@ -166,8 +166,8 @@ parte» u «(objetivo)». Lo marcado «precisión» aclara la promesa original.
     nombres que llegan de los proveedores. *(objetivo):* el sufijo se pone antes de emparejar también al capturar cuotas
     por texto y en cualquier otra competición femenil.
 13. **Dinero real** solo con 300 o más partidos independientes y la cota inferior del CLV medio mayor que 0.
-    *Precisión (objetivo; [ADR 0017](adr/0017-regla-de-dinero-real.md), sin firmar):* el CLV es **neto**, de la casa de
-    ejecución y de un solo conjunto de reglas; los picks cuyo cierre se midió con el consenso de casas no cuentan para el veredicto y
+    *Precisión (objetivo; [ADR 0017](adr/0017-regla-de-dinero-real.md)):* el CLV es **neto**, de la casa de ejecución
+    y de un solo conjunto de reglas; los picks cuyo cierre se midió con el consenso de casas no cuentan para el veredicto y
     se reportan aparte; se mira solo en hitos fijos, con corrección por varias miradas y error agrupado por semana; los
     parlays cuentan por boleto; existe el estado «No».
 14. **Acceso.** Dos roles, administrador y lector; el lector no modifica nada; sin credenciales configuradas la app no
