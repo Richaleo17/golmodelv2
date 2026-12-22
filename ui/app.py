@@ -683,7 +683,7 @@ def banner_beta(texto: str) -> None:
 
 
 def tarjeta_ticket_v3(v3: dict) -> str:
-    """Ticket V3 del panel: probabilidad conjunta CON dependencia (cota conservadora), calibración provisional, no promovible."""
+    """Ticket V3 del panel: probabilidad conjunta CON dependencia (cota conservadora) y su stake, o por qué no lleva."""
     t = v3["ticket"]
     piernas = ""
     for x in t["bloques"]:
@@ -693,8 +693,9 @@ def tarjeta_ticket_v3(v3: dict) -> str:
         piernas += (f'<div class="pierna">• <b>{esc(x["jugada"])}</b> <span class="meta">{x["hora"]} · '
                     f'{esc(x["local"])} vs {esc(x["visitante"])} · {x["p_calibrada"]:.0%} · cuota {x["cuota"]:.2f}</span>{crs}</div>')
     sello = f' <span class="chip rojo">{esc(v3["sello"])}</span>' if v3.get("sello") else ""
-    pie = (f'Stake propuesto {float(t["stake_u"]):.2f} u (Kelly fraccional sobre la probabilidad conservadora, con tope) · sello {esc(v3["sello"])}.'
-           if v3.get("sello") else f'Stake propuesto {float(t["stake_u"]):.2f} u — NO promovido a paper/real mientras la calibración sea provisional.')
+    pie = (f'Sin stake: {esc(t["stake_motivo"])}.' if t["stake_motivo"] else
+           f'Stake propuesto {float(t["stake_u"]):.2f} u (Kelly fraccional sobre la probabilidad conservadora, con tope) · sello {esc(v3["sello"])}. '
+           'Suma a la exposición del día.')
     return (f'<div class="parlay"><h4>🎫 Ticket V3{sello} · {v3["estado"]} · {t["n_bloques"]} partidos · paga ≈ {t["cuota_combinada"]:.1f}x</h4>'
             f'<div class="meta">Prob. conservadora <b>{t["p_parlay"]:.1%}</b> (media {t["p_media"]:.1%}; si los partidos fueran '
             f'independientes: {t["p_independencia"]:.1%}) · factor de dependencia {t["lift"]:.2f}</div>{piernas}'
@@ -836,7 +837,7 @@ if VISTA == 2:
     k2.metric("Con valor", sum(1 for _, m in oportunidades if m["clasificacion"] == "valor"),
               help="Selecciones con EV mayor o igual al umbral (verde).")
     k3.metric("Picks registrados", len(picks_hoy), help="Apuestas de práctica registradas hoy (paper trading).")
-    k4.metric("Exposición", f"{exposicion:.1f} u", help=f"Unidades comprometidas en el día ({len(en_tope)} picks), también las ya liquidadas. "
+    k4.metric("Exposición", f"{exposicion:.1f} u", help=f"Unidades comprometidas en el día ({len(en_tope)} picks, más el Ticket V3 si lleva stake), también las ya liquidadas. "
               "Un pick descartado o anulado no cuenta. Máximo diario: 5 u.")
     k5.metric("CRS alto", sum(1 for p in con_pred if p["prediccion"]["crs"]["alerta"] == "ALTA"),
               help="Partidos donde el favorito tiene riesgo alto de tropezar: sus selecciones se filtran.")
@@ -1033,7 +1034,7 @@ if VISTA == 3:
             c3.metric("Prob. conservadora" if v3 else "Probabilidad", pct(par["p_parlay"]),
                       help="Cuantil bajo (q=0.25) de la probabilidad conjunta con dependencia entre partidos." if v3 else None)
             c4.metric("EV", pct(par["ev"]))
-            c5.metric("Stake", f"{float(par['stake_u']):.2f} u")
+            c5.metric("Stake", "—" if par.get("stake_motivo") else f"{float(par['stake_u']):.2f} u")
             df_b = pd.DataFrame([{
                 "bloque": f"{b['local']} vs {b['visitante']} · {nombre(b['seleccion_a'])}"
                           + (f" + {nombre(b['seleccion_b'])}" if b["seleccion_b"] else ""),
@@ -1053,7 +1054,7 @@ if VISTA == 3:
             if v3:
                 st.caption(f"Probabilidad media {pct(par['p_media'])} · si los partidos fueran independientes: "
                            f"{pct(par['p_independencia'])} · factor de dependencia {par['lift']:.2f}. "
-                           "Stake propuesto, NO promovido a paper/real mientras la calibración sea provisional.")
+                           + (f"Sin stake: {par['stake_motivo']}." if par["stake_motivo"] else "Stake propuesto: suma a la exposición del día."))
             if par["resultado"]:
                 st.caption(f"Resultado: {par['resultado']} · {par['ganancia_u']} u (los mismos bloques como simples: "
                            f"{par['ganancia_simples_u']} u)")

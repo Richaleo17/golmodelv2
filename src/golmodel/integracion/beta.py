@@ -48,3 +48,8 @@ def resolver(cfg_v3: dict, version_cal) -> tuple[bool, dict, dict]:
 
 def efectivo(beta: dict | None) -> bool:
     return bool(beta and beta.get("efectivo"))
+
+
+def sello(beta: dict | None) -> str | None:
+    """El sello con el que se decidió; None si el modo Beta no surtió efecto."""
+    return beta["sello"] if efectivo(beta) else None

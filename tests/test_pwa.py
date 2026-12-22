@@ -391,6 +391,12 @@ def test_la_cuota_minima_se_pinta_como_llega_del_servidor():
     assert js.count("${cuotaMin(") == 2 and "CUOTA MÍN. ${num(m.cuota_min_mostrar)}" in js
 
 
+def test_el_ticket_v3_pinta_su_stake_solo_si_lo_lleva():
+    """Si lleva stake lo dice el servicio (`stake_motivo`); la pantalla no lo decide."""
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    assert js.count("p.stake_u") == 1 and '${p.stake_motivo ? "—" : num(p.stake_u) + " u"}' in js and "Sin stake: ${esc(p.stake_motivo)}" in js
+
+
 def test_el_html_no_trae_scripts_en_linea_ni_manejadores_inline():
     html = (WEB / "index.html").read_text(encoding="utf-8")
     assert not re.search(r"<script(?![^>]*\bsrc=)", html) and not re.search(r"\son[a-z]+=", html)
