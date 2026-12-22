@@ -782,3 +782,16 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Aviso arriba:** sale cuando ningún boleto recupera lo apostado ni a su momio justo. Con 7 % sobre el pago, siempre.
 * **Datos ya guardados:** no se tocan. `parlays_registro` no guarda momio, monto ni ganancia, y ninguna pantalla lo lee: siempre se ve lo recién
   armado. Las filas viejas conservan el título con el que se guardaron.
+
+### 2026-12-22 (d) · Los partidos de «solo mercado» no se quedan sin resultado
+
+* **Problema:** cuando una competición cierra una fase, The Odds API deja de listarla y ya no se pedían sus marcadores: su última jornada se quedaba
+  «programado» y no entraba al Dashboard.
+* **The Odds API (`/scores`):** se consulta toda competición con partidos jugados sin marcador de los últimos 3 días, esté listada o no. Lo más
+  viejo no se consulta ahí: `/scores` no lo trae.
+* **ESPN (gratis):** en «solo mercado» mira hasta `calendario_espn.dias_atras_solo_mercado` (14) días atrás, y solo hasta el pendiente más viejo.
+* **Créditos:** 2 más por actualización de cuotas y por competición no listada, a lo más 3 días y solo mientras tenga pendientes. El tope sigue en
+  `max_creditos_resultados` por actualización, y ahora cuenta también las consultas que fallan.
+* **Lo que no tiene fuente se ve:** la etapa de cuotas trae `mercado.resultados` (guardados, pendientes, sin consultar, errores) y un aviso; `/estado`
+  avisa de los partidos con más de un día de jugados y sin resultado, de todas las ligas activas.
+* **Datos ya guardados:** `scripts/cerrar_pendientes_solo_mercado.py`, una vez (docs/operacion.md, sección 16).

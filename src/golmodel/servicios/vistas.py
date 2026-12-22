@@ -153,6 +153,9 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) 
     if omitidos:
         alertas.append(f"Recálculo incompleto: {len(omitidos)} partido{'s' if len(omitidos) > 1 else ''} sin predicción nueva por "
                        f"un error (id {', '.join(map(str, omitidos[:5]))}{'…' if len(omitidos) > 5 else ''}).")
+    # Con un día de margen: el marcador de los de hoy todavía puede llegar en la siguiente actualización.
+    if n := len(repo.jugados_sin_resultado(conn, ahora - timedelta(days=1))):
+        alertas.append(f"{n} partido{'s jugados' if n > 1 else ' jugado'} sin resultado.")
     f = cfg["fuentes"]
     consumo = repo.consumo_actual(conn)
     limites = {"api_football": ("dia", f["api_football"]["limite_diario"]),

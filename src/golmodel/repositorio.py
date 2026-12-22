@@ -167,6 +167,14 @@ def aplicar_resultado(conn, partido: dict, goles: tuple[int, int], fuente: str, 
             return "confirmado"
 
 
+def jugados_sin_resultado(conn, antes_de: datetime, *, solo_mercado: bool = False) -> list[dict]:
+    """Partidos de ligas activas que empezaron antes de `antes_de` y siguen sin marcador, del más viejo al más nuevo.
+    solo_mercado: solo los de esas competiciones."""
+    return conn.execute("""SELECT p.id, p.inicio, l.codigo, l.odds_api_sport_key AS clave FROM partidos p JOIN ligas l ON l.id = p.liga_id
+                           WHERE l.activa AND (l.solo_mercado OR NOT %s) AND p.estado IN ('programado', 'en_juego') AND p.goles_local IS NULL
+                             AND p.inicio < %s ORDER BY p.inicio, p.id""", (solo_mercado, antes_de)).fetchall()
+
+
 def marcar_estado(conn, partido_id: int, estado: str, inicio: datetime | None = None) -> bool:
     """Estado, y hora si se da, que dice una fuente. Un partido terminado conserva los suyos: False = no se tocó."""
     return conn.execute("""UPDATE partidos SET estado = %s, inicio = COALESCE(%s::timestamptz, inicio) WHERE id = %s AND estado <> 'finalizado'""",

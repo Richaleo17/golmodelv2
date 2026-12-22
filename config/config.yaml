@@ -561,6 +561,7 @@ calibracion_kpi:
 calendario_espn:
   activo: true
   dias_atras: 5                # días de ESPN que se revisan hacia atrás (resultados) …
+  dias_atras_solo_mercado: 14  # … y en «solo mercado», si hay partidos jugados sin marcador más viejos (0 a 30) …
   dias_adelante: 7             # … y hacia adelante (fechas y horas)
   ventana_dias: 10             # distancia máxima entre nuestro partido y el evento de ESPN para considerarlos el mismo cruce
   refresco_h: 3

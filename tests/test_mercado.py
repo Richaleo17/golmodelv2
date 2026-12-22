@@ -134,8 +134,9 @@ def test_el_tope_de_creditos_se_respeta(corrida):
     _instalar_mercado(odds2, mundo)
 
     class St:                                    # estado mínimo que usa _competiciones_mercado
-        conn = None
+        ahora = mundo.ahora
         def hoy(self): return mundo.ahora.date()
+    St.conn = conn
     res = pipe._competiciones_mercado(St())
     assert res["competiciones"] == 0 and res["creditos"] == 0 and any("Tope" in a for a in res["avisos"])
     assert [x for x in odds2.llamadas_mercado if x[0] == "cuotas"] == []

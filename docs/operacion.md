@@ -244,6 +244,11 @@ Notas: el plan `starter` y el de la base son de pago pero ya los tienes; el grat
 
 **Pantalla.** Se quitó la barra lateral: arriba eliges el día; «🔄 ACTUALIZAR · CONSUMO · ESTADO» abre los botones de actualizar, el consumo de APIs y el estado técnico.
 
+- **Partidos «solo mercado» jugados sin resultado:** `python scripts/cerrar_pendientes_solo_mercado.py` busca en ESPN los que quedaron viejos y dice
+  qué cambiaría; con `--aplicar` lo guarda y lo anota en la bitácora. La primera línea dice a qué base apunta: revísala antes de aplicar (sin
+  `DATABASE_URL` es la local). Solo cambia los partidos que lista. No gasta créditos y se puede repetir. Los que ESPN no cubre quedan en la alerta
+  «partidos jugados sin resultado».
+
 ## 17. Córners, jugadores, SGP correlacionados, Soñadoras analíticas y NFL (2026-11-11)
 Todo esto son **módulos paralelos**: Dixon-Coles (1X2 y goles), los tickets V3 y Cerebro 2 no cambian.
 
