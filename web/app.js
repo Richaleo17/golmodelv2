@@ -1259,20 +1259,20 @@ function htmlBoletoLegs(b) {
 function htmlBoletoResultado(a) {
   const c = a.conjunta;
   let h = `<h3>📊 Análisis del boleto</h3>`;
-  h += `<table class="t"><tr><th>Partido</th><th>Selección</th><th>Modelo</th><th>Cuota justa</th></tr>${a.piernas.map((f) =>
-    `<tr><td>${esc(f.partido)}${f.bloque === "independiente" ? ' <span class="chip viejo">mercado</span>' : ""}${f.nota ? `<div class="meta">${esc(f.nota)}</div>` : ""}</td><td>${f.selecciones.map((s) => esc(etqSel(s))).join(" + ")}</td>` +
+  h += `<table class="t"><tr><th>Partido</th><th>Selección</th><th>Probabilidad</th><th>Cuota justa antes de impuestos</th></tr>${a.piernas.map((f) =>
+    `<tr><td>${esc(f.partido)}${f.bloque === "independiente" ? ` <span class="chip viejo">${f.fuente ? "mercado + modelo" : "mercado"}</span>` : ""}${f.nota ? `<div class="meta">${esc(f.nota)}</div>` : ""}</td><td>${f.selecciones.map((s) => esc(etqSel(s))).join(" + ")}</td>` +
     (f.estado === "ok" ? `<td><b style="color:${colorP(f.p_mostrar)}">${pct(f.p_mostrar)}</b></td><td>${num(f.cuota_justa)}</td>` : `<td colspan="2" class="no">${esc(f.motivo)}</td>`) + `</tr>`).join("")}</table>`;
   const fuera = a.piernas.filter((f) => f.estado !== "ok").length;           // partidos que NO entraron a ningún cálculo
   if (c) {
     if (a.independiente || fuera) h += `<p class="meta"><b>Motor V3:</b> los números de este bloque son solo de ${esc(c.n_partidos)} partido(s) con modelo propio, no de todo el boleto.</p>`;
-    h += `<div class="kpis"><div class="kpi"><div class="v">${pct(c.p_media, 1)}</div><div class="l">Prob. conjunta</div></div><div class="kpi"><div class="v">${pct(c.p_conservadora, 1)}</div><div class="l">Conservadora</div></div>` +
+    h += `<div class="kpis"><div class="kpi"><div class="v">${pct(c.p_media, 1)}</div><div class="l">Prob. conjunta</div></div><div class="kpi"><div class="v">${pct(c.p_conservadora, 1)}</div><div class="l">Conservadora: escenario pesimista, no validado</div></div>` +
       `<div class="kpi"><div class="v">${pct(c.p_independencia, 1)}</div><div class="l">Si fueran independientes</div></div>` +
-      `<div class="kpi"><div class="v">${num(c.lift, 2)}×</div><div class="l">Efecto dependencia</div></div>` +
-      `<div class="kpi"><div class="v">${num(c.cuota_justa_conservadora)}</div><div class="l">Cuota mín. conserv. antes de impuestos</div></div>` +
-      (c.ev_conservador != null ? `<div class="kpi"><div class="v" style="color:${c.ev_conservador > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * c.ev_conservador).toFixed(1)}%</div><div class="l">EV conservador antes de impuestos</div></div>` : "") + `</div>`;
+      (c.dependencia_medida ? `<div class="kpi"><div class="v">${num(c.lift, 2)}×</div><div class="l">Efecto dependencia</div></div>` : "") +
+      `<div class="kpi"><div class="v">${num(c.cuota_justa_conservadora)}</div><div class="l">Cuota mín. conserv. con impuestos</div></div>` +
+      (c.ev_conservador != null ? `<div class="kpi"><div class="v" style="color:${c.ev_conservador > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * c.ev_conservador).toFixed(1)}%</div><div class="l">EV conservador después de impuestos</div></div>` : "") + `</div>`;
     if (c.cuota_total) {
-      h += `<p class="${c.ev_conservador > 0 ? "ok" : "no"}">${c.cuota_parcial ? "Con la cuota de estos partidos (" + num(c.cuota_total) + ", el producto de sus cuotas)" : "Con tu cuota total " + num(c.cuota_total)}: EV antes de impuestos con la prob. media ${(100 * c.ev_media).toFixed(1)}% · con la conservadora ${(100 * c.ev_conservador).toFixed(1)}%. ` +
-        (c.stake_referencia_u ? `Referencia de stake, antes de impuestos: ${num(c.stake_referencia_u)} u.` : "El modelo no ve ventaja con la conservadora: no hay stake de referencia.") + `</p>`;
+      h += `<p class="${c.stake_referencia_u ? "ok" : "no"}">${c.cuota_parcial ? "Con la cuota de estos partidos (" + num(c.cuota_total) + ", el producto de sus cuotas)" : "Con tu cuota total " + num(c.cuota_total)}: EV después de impuestos con la prob. media ${(100 * c.ev_media).toFixed(1)}% · con la conservadora ${(100 * c.ev_conservador).toFixed(1)}%. ` +
+        (c.stake_referencia_u ? `Referencia de stake: ${num(c.stake_referencia_u)} u. No cuenta lo que ya apostaste hoy.` : `Sin stake de referencia: ${esc(c.stake_motivo)}.`) + `</p>`;
     }
     if (c.sin_cada_partido && c.sin_cada_partido.length) {
       h += `<h3>✂️ ¿Y si quitas un partido?</h3><table class="t"><tr><th>Sin…</th><th>Prob. conservadora</th><th>Sube</th><th>Cuota resultante</th></tr>${c.sin_cada_partido.map((x) =>
@@ -1284,15 +1284,15 @@ function htmlBoletoResultado(a) {
     h += `<h3>🎟️ ${fuera ? "Partidos calculados" : "Boleto completo"} (aproximado)</h3>` +
       (fuera ? `<p class="no">Faltan ${esc(fuera)} partido(s) que no se pudieron calcular: esto NO es la probabilidad de todo tu boleto, solo de los ${esc(cm.n_partidos)} calculados.</p>` : "") +
       `<div class="kpis"><div class="kpi"><div class="v">${pct(cm.p_media, cm.p_media < 0.01 ? 2 : 1)}</div><div class="l">${fuera ? "Prob. de los calculados" : "Prob. de que TODO se cumpla"}</div></div>` +
-      `<div class="kpi"><div class="v">${num(cm.cuota_justa)}</div><div class="l">Cuota justa</div></div>` +
-      (cm.p_conservadora != null ? `<div class="kpi"><div class="v">${pct(cm.p_conservadora, cm.p_conservadora < 0.01 ? 2 : 1)}</div><div class="l">Conservadora</div></div>` : "") +
-      (cm.ev_media != null ? `<div class="kpi"><div class="v" style="color:${cm.ev_media > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * cm.ev_media).toFixed(1)}%</div><div class="l">EV antes de impuestos con ${cm.cuota_parcial ? "la cuota de estos partidos" : "tu cuota"} ${num(cm.cuota_total)}</div></div>` : "") + `</div>` +
+      `<div class="kpi"><div class="v">${num(cm.cuota_justa)}</div><div class="l">Cuota mín. con impuestos</div></div>` +
+      (cm.p_conservadora != null ? `<div class="kpi"><div class="v">${pct(cm.p_conservadora, cm.p_conservadora < 0.01 ? 2 : 1)}</div><div class="l">Conservadora: escenario pesimista, no validado</div></div>` : "") +
+      (cm.ev_media != null ? `<div class="kpi"><div class="v" style="color:${cm.ev_media > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * cm.ev_media).toFixed(1)}%</div><div class="l">EV después de impuestos con ${cm.cuota_parcial ? "la cuota de estos partidos" : "tu cuota"} ${num(cm.cuota_total)}</div></div>` : "") + `</div>` +
       `<p class="meta">${esc(cm.supuesto)} ${a.independiente ? esc(a.independiente.n_partidos) + " de " + esc(cm.n_partidos) + " partidos van por este camino (solo mercado o línea fuera del catálogo)." : ""}</p>`;
   }
   const sugs = [...((c && c.sugerencias) || []).map((s) => ({ ...s, _d: s.p_conservadora_despues, _u: "conservadora" })),
     ...((a.independiente && a.independiente.sugerencias) || []).map((s) => ({ ...s, _d: s.p_despues, _u: "(aprox.)" }))].sort((x, y) => y.sube_x - x.sube_x).slice(0, 8);
   if (sugs.length) {
-    h += `<h3>💡 Qué cambiaría el modelo</h3><p class="meta">Ordenado por cuánto sube la probabilidad del boleto. Cambiar a una opción más segura <b>paga menos</b>: mételo solo si tu casa paga más que la cuota justa indicada, que está antes de impuestos. ` +
+    h += `<h3>💡 Qué sube la probabilidad</h3><p class="meta">Ordenado por cuánto sube la probabilidad del boleto. Cambiar a una opción más segura <b>paga menos</b>: mételo solo si tu casa paga más que la cuota justa indicada, que está antes de impuestos. ` +
       `Para quitar un partido, mira primero los de menor probabilidad: son los eslabones débiles.</p>` +
       sugs.map((s) => s.tipo === "bajar"
         ? `<div class="card"><b>${esc(s.partido)}</b>: cambia «${esc(s.de_etiqueta)}» por «${esc(s.a_etiqueta)}».<div class="meta">Esa selección pasa de ${pct(s.p_pierna_antes)} a ${pct(s.p_pierna_despues)} (cuota justa ${num(s.cuota_justa_nueva)}); el boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${esc(s._u)} (${num(s.sube_x, 2)}×).</div></div>`
@@ -1564,7 +1564,7 @@ async function vDatos() {
   }).join("");
   if (e.modelo) h += `<h3>🧠 Modelo</h3><div class="card meta">Versión ${esc(e.modelo.version_id)} · ${esc(e.modelo.tipo)} · ${esc(e.modelo.creado)} · calibrado: ${e.modelo.calibrado ? "sí" : "no"}</div>`;
   if (e.impuestos) h += `<h3>💸 Impuestos</h3><div class="card meta">Perfil <b>${esc(e.impuestos.perfil)}</b>: ${esc(Number((100 * e.impuestos.tasa).toFixed(2)))}% sobre ` +
-    `${e.impuestos.base === "ganancia" ? "la ganancia" : "todo lo que paga la casa"}. Ya lo descuentan el valor y la cuota mínima de Diario, Qué meter y NFL, el stake de los picks nuevos, y el mínimo y la ganancia de los parlays. Lo que todavía no lo descuenta dice «antes de impuestos»: Ticket V3 y boleto leído. Las cuotas se muestran como las publica la casa.` +
+    `${e.impuestos.base === "ganancia" ? "la ganancia" : "todo lo que paga la casa"}. Ya lo descuentan el valor y la cuota mínima de Diario, Qué meter y NFL, el stake de los picks nuevos, el análisis de tu boleto, y el mínimo y la ganancia de los parlays. Lo que todavía no lo descuenta dice «antes de impuestos»: Ticket V3. Las cuotas se muestran como las publica la casa.` +
     `${e.impuestos.base_estado === "verificada" ? "" : " Falta comprobarlo con un boleto cobrado."}</div>`;
   h += `<h3>🌍 Cobertura por liga</h3><div class="card"><table class="t"><tr><th>Liga</th><th>Histórico</th><th>Próx. 3 días</th><th></th></tr>${(e.cobertura_ligas || []).map((c) =>
     `<tr><td>${esc(LIGAS[c.codigo] || c.codigo)}</td><td>${esc(c.finalizados)}</td><td>${esc(c.proximos)}</td><td>${c.problema ? "⚠" : "✅"}</td></tr>${c.problema ? `<tr><td colspan="4" class="meta">${esc(c.problema)}</td></tr>` : ""}`).join("")}</table></div>`;

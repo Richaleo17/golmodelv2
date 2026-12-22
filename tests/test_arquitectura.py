@@ -254,7 +254,6 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
         "motor_nfl/mercados.py",
         "motor_nfl/servicio.py",
         "motor_tenis/servicio.py",
-        "servicios/boleto.py",
         "servicios/liquidacion.py",
     },
     "R30": {

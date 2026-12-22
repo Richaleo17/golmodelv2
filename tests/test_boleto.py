@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from golmodel import db
 from golmodel.api import main
 from golmodel.modelos import incertidumbre as inc
-from golmodel.modelos.mercados import PUSH
+from golmodel.modelos.matriz import matriz_marcadores
+from golmodel.modelos.mercados import PUSH, probabilidad
 from golmodel.motor import dependencia as dep
 from golmodel.servicios import boleto as bo
 from tests.test_integracion import AHORA as AHORA_BD, JORNADA, cadenas, cargado, cfg, dsn, mundo  # noqa: F401
@@ -21,6 +22,7 @@ from tests.test_integracion_benchmark import bd, con  # noqa: F401
 from tests.test_integracion_candidatas import _dia, poblada  # noqa: F401
 from tests.test_tickets import _cfg
 
+NETO = 0.93                                      # lo que se cobra de cada peso que paga la casa con el perfil del repo (7 % sobre el pago)
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
 
 
@@ -168,22 +170,27 @@ def test_analizar_coincide_con_el_motor_de_dependencia_llamado_aparte(con, cfg):
     assert len(ok) == 3 and r["calibrado_con"] in ("no_calibrado", "sinteticos", "oos_real")
     # recomputo INDEPENDIENTE con las mismas primitivas
     ver = bm.resolver_version(con, ahora, v3)
-    piernas = []
+    piernas, k = [], 1.0
     for f in ok:
         p = con.execute("SELECT * FROM partidos WHERE id = %s", (f["partido_id"],)).fetchone()
         pred = cd._prediccion(con, p["id"], ahora)
         pesos = cd._pesos(con, pred["version_id"], [p["local_id"], p["visitante_id"]])
-        piernas.append(dep.Pierna(p["id"], f["liga"], float(pred["lambda_local"]), float(pred["lambda_visitante"]), float(pred["rho"]), ("OU:1.5:over",),
+        lam = float(pred["lambda_mercado_local"]), float(pred["lambda_mercado_visitante"])                    # las del mercado, no las del modelo
+        mk = probabilidad(matriz_marcadores(*lam, float(pred["rho"])), "OU:1.5:over")
+        r1 = con.execute("SELECT alpha, p_modelo FROM predicciones_seleccion WHERE prediccion_id = %s AND seleccion = 'OU:1.5:over'", (pred["id"],)).fetchone()
+        assert f["p_mostrar"] == pytest.approx(r1["alpha"] * r1["p_modelo"] + (1 - r1["alpha"]) * mk) and f["p_mercado"] == pytest.approx(mk)
+        k *= f["p_mostrar"] / mk                                                                               # y el nivel, el de la p de decisión
+        piernas.append(dep.Pierna(p["id"], f["liga"], *lam, float(pred["rho"]), ("OU:1.5:over",),
                                   inc.tau_idiosincratico(ver.c_global, pesos[p["local_id"]]), inc.tau_idiosincratico(ver.c_global, pesos[p["visitante_id"]])))
     ref = dep.probabilidad_conjunta(piernas, inc.FactorSamplerJerarquico(sigma_g=float(ver.sigma_g), sigma_liga=ver.sigma_liga), v3, int(ahora.strftime("%Y%m%d")))
     c = r["conjunta"]
-    assert c["p_media"] == ref.p_media and c["p_conservadora"] == ref.p_conservadora and c["p_independencia"] == ref.p_independencia and c["lift"] == ref.lift   # bit a bit
+    assert all(c[x] == pytest.approx(getattr(ref, x) * k, rel=1e-12) for x in ("p_media", "p_conservadora", "p_independencia")) and c["lift"] == ref.lift
     assert c["p_conservadora"] <= c["p_media"] and c["n_partidos"] == 3
-    assert c["ev_conservador"] == pytest.approx(c["p_conservadora"] * 2.2 - 1) and c["ev_media"] == pytest.approx(c["p_media"] * 2.2 - 1)
-    assert c["cuota_justa_conservadora"] == pytest.approx(1 / c["p_conservadora"]) and c["monto"] == 50
+    assert c["ev_conservador"] == pytest.approx(c["p_conservadora"] * 2.2 * NETO - 1) and c["ev_media"] == pytest.approx(c["p_media"] * 2.2 * NETO - 1)
+    assert c["cuota_justa_conservadora"] == pytest.approx(1 / c["p_conservadora"] / NETO) and c["monto"] == 50
     assert all(0 < f["p_mostrar"] < 1 and f["p_modelo"] > 0 and f["cuota_justa"] > 1 for f in ok)
     assert any("PROVISIONAL" in a for a in r["avisos"]) == (r["calibrado_con"] != "oos_real") and any("garantía" in a for a in r["avisos"])
-    assert sum("antes de impuestos" in a and all(x in a for x in ("EV", "cuota mínima", "cuota justa", "stake")) for a in r["avisos"]) == 1
+    assert sum("ya descuentan los impuestos" in a and all(x in a for x in ("EV", "cuota mínima", "cuota justa", "stake")) for a in r["avisos"]) == 1
 
 
 def test_analizar_sin_cada_partido_y_stake_de_referencia(con, cfg):  # noqa: F811
@@ -200,8 +207,8 @@ def test_analizar_sin_cada_partido_y_stake_de_referencia(con, cfg):  # noqa: F81
 
 @pytest.mark.parametrize("cota", [0.0, 1.0])
 def test_analizar_con_la_cota_en_un_extremo_responde_sin_stake_de_referencia(con, cfg, monkeypatch, cota):  # noqa: F811
-    real = dep.probabilidad_conjunta
-    monkeypatch.setattr(dep, "probabilidad_conjunta", lambda *a, **k: dataclasses.replace(real(*a, **k), p_conservadora=cota))
+    real = bo._conjunta
+    monkeypatch.setattr(bo, "_conjunta", lambda *a, **k: dataclasses.replace(real(*a, **k), p_conservadora=cota))
     c = bo.analizar(con, cfg, _cfg(), _momento(), _legs(_partidos(con, _dia(con)), 2, cuota=1.6), cuota_total=2.5)["conjunta"]
     assert c["p_conservadora"] == cota and c["stake_referencia_u"] == 0.0
 
@@ -210,7 +217,8 @@ def test_analizar_agrupa_dos_selecciones_del_mismo_partido_como_una_pierna(con, 
     p = _partidos(con, _dia(con))[0]
     r = bo.analizar(con, cfg, _cfg(), _momento(), [{"partido_id": p["id"], "seleccion": "OU:1.5:over"}, {"partido_id": p["id"], "seleccion": "BTTS:si"}], cuota_total=3.0)
     assert len(r["piernas"]) == 1 and r["piernas"][0]["selecciones"] == ["OU:1.5:over", "BTTS:si"] and r["conjunta"]["n_partidos"] == 1
-    assert r["piernas"][0]["p_mostrar"] == r["piernas"][0]["p_modelo"]                                         # combinada: sin p_adj de mercado, se muestra la del modelo
+    f = r["piernas"][0]
+    assert f["p_mostrar"] == pytest.approx(0.05 * f["p_modelo"] + 0.95 * f["p_mercado"])                       # combinada: celdas de la matriz del mercado (α de estos mercados: 0.05)
     with pytest.raises(bo.ErrorBoleto, match="máximo 2"):
         bo.analizar(con, cfg, _cfg(), _momento(), [{"partido_id": p["id"], "seleccion": s} for s in ("OU:1.5:over", "BTTS:si", "1X2:1")])
 
@@ -253,7 +261,7 @@ def test_handicap_entero_se_rechaza_con_aviso(con, cfg):  # noqa: F811
             assert e.value.codigo == 422
     for sel in ("AH:local:-1.5", "AH:visitante:+1.5"):
         r = bo.analizar(con, cfg, _cfg(), _momento(), [{"partido_id": ps[0]["id"], "seleccion": sel, "cuota": 2.4}], cuota_total=2.4)
-        assert 0 < r["conjunta"]["p_media"] < 1 and r["conjunta"]["ev_media"] == pytest.approx(r["conjunta"]["p_media"] * 2.4 - 1)
+        assert 0 < r["conjunta"]["p_media"] < 1 and r["conjunta"]["ev_media"] == pytest.approx(r["conjunta"]["p_media"] * 2.4 * NETO - 1)
 
 
 # ------------------------------------------------------------------ de la lectura al análisis: el EV usa la cuota de lo que se analiza
@@ -273,7 +281,7 @@ def _leido(con, cfg, bloques, total, **mas):
 
 def _ev_con(c, cuota, parcial):
     assert c["cuota_total"] == pytest.approx(cuota) and c["cuota_parcial"] is parcial
-    assert c["ev_media"] == pytest.approx(c["p_media"] * cuota - 1) and c["ev_conservador"] == pytest.approx(c["p_conservadora"] * cuota - 1)
+    assert c["ev_media"] == pytest.approx(c["p_media"] * cuota * NETO - 1) and c["ev_conservador"] == pytest.approx(c["p_conservadora"] * cuota * NETO - 1)
 
 
 @pytest.mark.parametrize("mercado,seleccion", [("Total de córners", "Más 7.5"), ("Cuota mejorada", None), ("Ganador - Pago anticipado", None), ("Ganador 1er tiempo", None)])
@@ -419,7 +427,7 @@ def test_api_un_boleto_con_momio_total_de_miles_llega_hasta_el_ev(api, monkeypat
     legs = [{k: g[k] for k in ("partido_id", "seleccion", "cuota")} for g in r["legs"]]
     a = cli.post("/boleto/analizar", json={"legs": legs, "cuota_total": r["cuota_total"]})
     assert a.status_code == 200 and a.json()["conjunta"]["cuota_total"] == total
-    assert a.json()["conjunta"]["ev_media"] == pytest.approx(a.json()["conjunta"]["p_media"] * total - 1)
+    assert a.json()["conjunta"]["ev_media"] == pytest.approx(a.json()["conjunta"]["p_media"] * total * NETO - 1)
 
 
 def test_api_una_fila_que_no_entra_no_infla_el_ev_de_las_demas(api, monkeypatch):
@@ -544,9 +552,10 @@ def test_api_acepta_tramos_y_rechaza_lo_vacio(api, monkeypatch):
 
 
 # ------------------------------------------------------------------ bloque independiente: partidos SOLO MERCADO y líneas 0.5 / 4.5
-def _matriz(con, pid):
+def _matriz_mercado(con, pid):
     from golmodel.integracion import candidatas as cd
-    return cd._matriz_decision(cd._prediccion(con, pid, _momento()))
+    pred = cd._prediccion(con, pid, _momento())
+    return matriz_marcadores(pred["lambda_mercado_local"], pred["lambda_mercado_visitante"], pred["rho"]).p
 
 
 def _clonar_a_mercado(con, p, n):
@@ -581,10 +590,10 @@ def test_solo_mercado_y_lineas_extra_se_evaluan_aparte_con_su_matriz_y_se_combin
     assert por[mod_cat["id"]].get("bloque") is None and por[mod_cat["id"]]["estado"] == "ok"                # catálogo + modelado: motor V3
     for pid in (mod_extra["id"], m1, m2):
         assert por[pid]["estado"] == "ok" and por[pid]["bloque"] == "independiente" and "independencia" in por[pid]["nota"]
-    mx = _matriz(con, mod_extra["id"])
+    mx = _matriz_mercado(con, mod_extra["id"])                                                               # con modelo propio también manda el mercado
     i, j = np.indices(mx.shape)
     assert por[mod_extra["id"]]["p_mostrar"] == pytest.approx(float(mx[(i + j) > 0.5].sum()))                # «más de 0.5» = 1 − P(0-0), recomputado aparte
-    assert por[m2]["p_mostrar"] == pytest.approx(float(_matriz(con, m2)[(i + j) < 4.5].sum()))
+    assert por[m2]["p_mostrar"] == pytest.approx(float(_matriz_mercado(con, m2)[(i + j) < 4.5].sum()))
     assert "solo mercado" in por[m1]["nota"].lower() and por[mod_extra["id"]]["nota"].startswith("Línea fuera del catálogo")
     assert por[m1]["estado"] == "ok" and por[m1]["p_modelo"] is None                                          # sin modelo propio: no se presenta como probabilidad del modelo
     prod = por[mod_extra["id"]]["p_mostrar"] * por[m1]["p_mostrar"] * por[m2]["p_mostrar"]
@@ -592,8 +601,8 @@ def test_solo_mercado_y_lineas_extra_se_evaluan_aparte_con_su_matriz_y_se_combin
     c, cm = r["conjunta"], r["completo"]
     assert c["n_partidos"] == 1 and cm["n_partidos"] == 4
     assert cm["p_media"] == pytest.approx(c["p_media"] * prod) and cm["p_conservadora"] == pytest.approx(c["p_conservadora"] * prod)
-    assert cm["ev_media"] == pytest.approx(cm["p_media"] * 4.0 - 1) and cm["ev_conservador"] == pytest.approx(cm["p_conservadora"] * 4.0 - 1)
-    assert cm["cuota_justa"] == pytest.approx(1 / cm["p_media"])
+    assert cm["ev_media"] == pytest.approx(cm["p_media"] * 4.0 * NETO - 1) and cm["ev_conservador"] == pytest.approx(cm["p_conservadora"] * 4.0 * NETO - 1)
+    assert cm["cuota_justa"] == pytest.approx(1 / cm["p_media"] / NETO)
     assert any("SUPONIENDO que son independientes" in a for a in r["avisos"]) and not any("NO entran al cálculo" in a for a in r["avisos"])
 
 
@@ -604,8 +613,8 @@ def test_boleto_solo_de_mercado_no_inventa_cota_conservadora_ni_conjunta_calibra
     assert r["conjunta"] is None                                                                           # no hay conjunta calibrada: no se simula una
     cm = r["completo"]
     assert cm["p_conservadora"] is None and cm["ev_conservador"] is None and cm["p_media"] == pytest.approx(r["independiente"]["p_producto"])
-    assert any("antes de impuestos" in a for a in r["avisos"])
-    assert cm["ev_media"] == pytest.approx(cm["p_media"] * 2.2 - 1)
+    assert any("ya descuentan los impuestos" in a for a in r["avisos"])
+    assert cm["ev_media"] == pytest.approx(cm["p_media"] * 2.2 * NETO - 1)
 
 
 def test_sugerencias_del_bloque_independiente_son_numeros_de_la_matriz_ordenados(con, cfg):  # noqa: F811
@@ -641,7 +650,7 @@ def test_el_ev_usa_la_cuota_de_los_partidos_que_si_entraron_no_la_total_del_bole
     r = bo.analizar(con, cfg, _cfg(), _momento(), _legs(ps, 3, cuota=1.3), cuota_total=2.0)              # 3 × 1.3 ≈ 2.2 pagaría 2.0; uno quedó fuera
     c = r["conjunta"]
     assert c["n_partidos"] == 2 and c["cuota_parcial"] is True and c["cuota_total"] == pytest.approx(1.3 * 1.3)
-    assert c["ev_media"] == pytest.approx(c["p_media"] * 1.69 - 1) and c["ev_conservador"] == pytest.approx(c["p_conservadora"] * 1.69 - 1)   # antes: × 2.0 (EV inflado)
+    assert c["ev_media"] == pytest.approx(c["p_media"] * 1.69 * NETO - 1) and c["ev_conservador"] == pytest.approx(c["p_conservadora"] * 1.69 * NETO - 1)   # antes: × 2.0 (EV inflado)
     assert all(x["cuota"] == pytest.approx(1.3) for x in c["sin_cada_partido"])                          # quitar uno de los dos deja la cuota del otro
     assert any("no con la cuota total del boleto" in a for a in r["avisos"])
     sin_cuotas = bo.analizar(con, cfg, _cfg(), _momento(), _legs(ps, 3, cuota=None), cuota_total=2.0)    # sin cuota por selección no se puede saber la del subconjunto
@@ -660,9 +669,9 @@ def test_en_un_boleto_mixto_cada_bloque_usa_su_cuota(con, cfg):  # noqa: F811
     r = bo.analizar(con, cfg, _cfg(), _momento(), legs, cuota_total=2.2)
     c, cm = r["conjunta"], r["completo"]
     assert c["n_partidos"] == 2 and c["cuota_parcial"] is True and c["cuota_total"] == pytest.approx(1.3 * 1.4)       # el motor V3 solo cubre 2 de 3: NO se usa 2.2
-    assert c["ev_media"] == pytest.approx(c["p_media"] * 1.82 - 1)
+    assert c["ev_media"] == pytest.approx(c["p_media"] * 1.82 * NETO - 1)
     assert cm["n_partidos"] == 3 and cm["cuota_parcial"] is False and cm["cuota_total"] == 2.2                       # el total sí cubre los 3
-    assert cm["ev_media"] == pytest.approx(cm["p_media"] * 2.2 - 1)
+    assert cm["ev_media"] == pytest.approx(cm["p_media"] * 2.2 * NETO - 1)
 
 
 def test_una_respuesta_cortada_nunca_se_da_por_buena_aunque_el_json_sea_valido_o_no_haya_json():

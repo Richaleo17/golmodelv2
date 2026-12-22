@@ -398,8 +398,6 @@ tenis:
 
 valor:
   umbral_edge: 0.04
-  umbral_edge_sgp: 0.08
-  umbral_edge_sgp_sin_mercado: 0.12
 
 parlays:
   bloques_min: 3

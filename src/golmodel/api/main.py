@@ -799,7 +799,7 @@ def post_boleto_leer(b: LeerBoleto, s: Servicio = Depends(servicio), conn=Depend
 
 @app.post("/boleto/analizar")
 def post_boleto_analizar(a: AnalizarBoleto, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    """Probabilidad conjunta REAL (dependencia entre partidos, motor V3) del boleto confirmado, EV con su cuota total y qué pasa si quitas cada partido."""
+    """Probabilidad conjunta (p de decisión, motor V3) del boleto confirmado, EV con su cuota total después de impuestos y qué pasa si quitas cada partido."""
     try:
         cfg_v3 = cargar_v3()
     except FileNotFoundError:

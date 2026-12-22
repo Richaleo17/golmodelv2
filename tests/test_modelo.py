@@ -306,8 +306,8 @@ def test_umbral_y_clasificacion():
     cfg = cargar()
     assert umbral_efectivo(cfg).valor == 0.04
     assert umbral_efectivo(cfg, alpha_calibrado=False).valor == pytest.approx(0.06)
-    assert umbral_efectivo(cfg, sgp=True).valor == 0.08
-    assert umbral_efectivo(cfg, sgp=True, sgp_con_mercado=False, referencia_sustituta=True).valor == pytest.approx(0.14)
+    assert umbral_efectivo({**cfg, "valor": {"umbral_edge": 0.08}}).valor == 0.08                 # el piso sale de la configuración
+    assert umbral_efectivo({**cfg, "valor": {"umbral_edge": 0.12}}, referencia_sustituta=True).valor == pytest.approx(0.14)
     u = umbral_efectivo(cfg)
     assert clasificar(ev(0.55, 1.95), u) == "valor"        # EV = 0.0725
     assert clasificar(ev(0.52, 1.95), u) == "marginal"     # EV = 0.014

@@ -9,9 +9,9 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
 
 | Nombre | Qué es | Dónde nace | Quién la usa |
 |---|---|---|---|
-| Matriz del modelo | Matriz de marcadores Dixon-Coles guardada en `predicciones`. En una competición «solo mercado» la fila guarda la matriz implícita del mercado, mezclada con el modelo de selecciones si lo hay | `servicios/prediccion.py`: `construir` y `construir_mercado` | Ticket V3 (`integracion/candidatas.py`) y la conjunta de boletos (`servicios/boleto.py`) |
+| Matriz del modelo | Matriz de marcadores Dixon-Coles guardada en `predicciones`. En una competición «solo mercado» la fila guarda la matriz implícita del mercado, mezclada con el modelo de selecciones si lo hay | `servicios/prediccion.py`: `construir` y `construir_mercado` | Ticket V3 (`integracion/candidatas.py`) |
 | `p_modelo` | Probabilidad por selección; en 1X2 puede llevar el ensamble con Elo | `predicciones_seleccion.p_modelo` | Comparación modelo contra mercado |
-| `p_adj` | **La p de decisión**: `α·p_modelo + (1−α)·p_mercado`; α de la liga en ese mercado → α 1X2 de la liga × `mercado.factor_alpha_no_calibrado` → agrupado de todas las ligas (el de ese mercado o, con el mismo factor, el de 1X2) → `mercado.alpha_por_defecto` (`servicios/modelo.py::alpha_para`). En selecciones nacionales, α fijo | `predicciones_seleccion.p_adj` | Diario, Ranking, parlays del usuario y EV de los picks |
+| `p_adj` | **La p de decisión**: `α·p_modelo + (1−α)·p_mercado`; α de la liga en ese mercado → α 1X2 de la liga × `mercado.factor_alpha_no_calibrado` → agrupado de todas las ligas (el de ese mercado o, con el mismo factor, el de 1X2) → `mercado.alpha_por_defecto` (`servicios/modelo.py::alpha_para`). En selecciones nacionales, α fijo | `predicciones_seleccion.p_adj` | Diario, Ranking, parlays del usuario, EV de los picks y «Analizar mi boleto» |
 
 - `p_mercado` = casa de referencia sin margen o, si falta, la mediana sin margen de 3 o más casas; nunca incluye la cuota
   capturada a mano (`servicios/prediccion.py::probs_mercado`).
@@ -55,6 +55,9 @@ de excepciones de abajo.
   función, `motor/valor.py::cuota_minima`, con el umbral de cada selección. El servidor la redondea hacia arriba, en decimal
   y en americano (`momios.py::momio_minimo`), y las pantallas solo la pintan. EV, umbral, «con valor», Kelly y stake salen de
   la cuota neta. La cuota que se guarda y se muestra es la que publica la casa.
+- **«Analizar mi boleto»** (`servicios/boleto.py`) usa la p de decisión: las λ del mercado o, si no ajustan, la conjunta llevada
+  al nivel de `p_adj`. Sin mercado, el partido no entra. EV, cuota mínima y stake van en neto, una vez por boleto; el stake solo
+  sale si el EV pesimista pasa `umbral_ev_cons_ticket`.
 - **Parlays del usuario:** el momio justo, el mínimo del boleto (EV neto 0) y lo que se cobra por unidad salen de `motor/valor.py`, con una
   sola retención sobre el boleto. La ganancia usa el momio que escribe la persona (`GET /pago_boleto`), nunca el justo.
 - **Siguen en bruto a propósito:** quitar el margen, el consenso, el CLV, la comprobación aritmética al leer un boleto y la
@@ -71,7 +74,7 @@ cuota va en neto y los valores fijos del YAML; el modo sombra lo comprueban las 
 
 | Regla | Dónde se incumple hoy |
 |---|---|
-| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/boleto.py`, `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py`, `web/app.js` |
+| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py`, `web/app.js` |
 | R30 | `servicios/prediccion.py`, `servicios/sugerencias.py`, `servicios/captura.py`, `servicios/vistas.py`, `servicios/liquidacion.py`, `integracion/candidatas.py`, `integracion/mercados_extendidos.py`, `api/main.py` |
 | R32 · los elige el código en cada calibración | α de clubes (`servicios/modelo.py::calibrar_alpha`), ξ y `w_xg` (`servicios/modelo.py::calibrar`), Elo (`modelos/elo_clubes.py`) |
 | R32 · valores fijos de `config/config.yaml`, puestos antes de esta norma | α de selecciones nacionales (`selecciones_modelo.alpha`) y los demás coeficientes de `selecciones_modelo`; `modelo.xg_tiros`; la regularización (`modelo.l2_lambda_inicial`, `modelo.l2_ascendidos` y las claves `l2` de cada modelo); `mercado.metodo_devig`; `corners`, `tarjetas` y `props`; `factores_partido`, `nfl` y `tenis` |

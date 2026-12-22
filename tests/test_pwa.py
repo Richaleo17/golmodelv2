@@ -392,11 +392,11 @@ def test_la_cuota_minima_se_pinta_como_llega_del_servidor():
 
 
 def test_lo_que_no_descuenta_impuestos_lo_dice():
-    """Boleto leído y Ticket V3 siguen en bruto: cada cifra lleva el aviso, y los textos generales no prometen más de lo que hay."""
+    """Ticket V3 sigue en bruto: cada cifra lleva el aviso, y los textos generales no prometen más de lo que hay. El boleto leído y los parlays ya son netos."""
     js = (WEB / "app.js").read_text(encoding="utf-8")
-    for rotulo in ("Cuota mín. conserv. antes de impuestos</div>", "EV conservador antes de impuestos</div>", "EV antes de impuestos con ${cm.cuota_parcial",
-                   ": EV antes de impuestos con la prob. media ${", "Referencia de stake, antes de impuestos: ${num(c.stake_referencia_u)} u.",
-                   "la cuota justa indicada, que está antes de impuestos", '<div class="l">EV antes de impuestos</div>',
+    for rotulo in ("Cuota mín. conserv. con impuestos</div>", "EV conservador después de impuestos</div>", "EV después de impuestos con ${cm.cuota_parcial",
+                   ": EV después de impuestos con la prob. media ${", '${num(cm.cuota_justa)}</div><div class="l">Cuota mín. con impuestos</div>',
+                   "<th>Probabilidad</th><th>Cuota justa antes de impuestos</th>", "la cuota justa indicada, que está antes de impuestos", '<div class="l">EV antes de impuestos</div>',
                    "Este stake está calculado antes de impuestos y ya cuenta en tu tope diario."):
         assert rotulo in js, rotulo
     assert "Ganancia antes de impuestos" not in js and '<span>Ganancia neta</span> <b class="dtk-gan">' in js          # la de los parlays ya es neta
@@ -404,9 +404,19 @@ def test_lo_que_no_descuenta_impuestos_lo_dice():
     assert not re.search(r">(EV|EV conservador|EV con [^<]*|Ganancia|Cuota mín\. conserv\.)</", js)
     datos = js[js.index("💸 Impuestos"):][:900]
     assert "la cuota mínima ya lo descuentan" not in datos
-    assert all(x in datos for x in ("Diario", "Qué meter", "NFL", "antes de impuestos", "Ticket V3", "boleto leído", "ganancia de los parlays"))
-    assert datos.index("ganancia de los parlays") < datos.index("Lo que todavía no lo descuenta") < datos.index("Ticket V3")
+    assert all(x in datos for x in ("Diario", "Qué meter", "NFL", "antes de impuestos", "Ticket V3", "análisis de tu boleto", "ganancia de los parlays"))
+    assert datos.index("análisis de tu boleto") < datos.index("ganancia de los parlays") < datos.index("Lo que todavía no lo descuenta") < datos.index("Ticket V3")
     assert "la de estas tarjetas ya trae descontados los impuestos" in js
+
+
+def test_el_boleto_no_promete_ventaja_ni_dependencia_que_no_estan_medidas():
+    js = (WEB / "app.js").read_text(encoding="utf-8")
+    boleto = js[js.index("function htmlBoletoResultado"):js.index("function montarBoleto")]
+    assert boleto.count("Efecto dependencia") == 1 and '(c.dependencia_medida ? `<div class="kpi"><div class="v">${num(c.lift, 2)}×</div><div class="l">Efecto dependencia' in boleto
+    assert boleto.count('<div class="l">Conservadora: escenario pesimista, no validado</div>') == 2 and '<div class="l">Conservadora</div>' not in boleto
+    assert "`Sin stake de referencia: ${esc(c.stake_motivo)}.`" in boleto and "c.stake_referencia_u ? `Referencia de stake: ${num(c.stake_referencia_u)} u. No cuenta lo que ya apostaste hoy.`" in boleto
+    assert '${f.fuente ? "mercado + modelo" : "mercado"}</span>' in boleto                 # una p con modelo mezclado no se rotula «mercado»
+    assert "exposición" not in boleto and "El modelo" not in boleto and "<th>Modelo</th>" not in boleto
 
 
 def test_el_ticket_v3_pinta_su_stake_solo_si_lo_lleva():

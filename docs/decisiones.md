@@ -795,3 +795,22 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Lo que no tiene fuente se ve:** la etapa de cuotas trae `mercado.resultados` (guardados, pendientes, sin consultar, errores) y un aviso; `/estado`
   avisa de los partidos con más de un día de jugados y sin resultado, de todas las ligas activas.
 * **Datos ya guardados:** `scripts/cerrar_pendientes_solo_mercado.py`, una vez (docs/operacion.md, sección 16).
+
+### 2026-12-22 (e) · «Analizar mi boleto» usa la p de decisión, después de impuestos
+
+* **Motivo:** el análisis daba EV y stake con las probabilidades del modelo solo, y la misma pantalla mostraba otra para cada selección.
+  Ahora las dos son la del Diario (`prediccion.p_decision`).
+* **Cómo:** cada partido entra al motor de dependencia con las λ del mercado. Si las cuotas no ajustan a una matriz, la conjunta se lleva al
+  nivel de `p_adj`. Dos selecciones del mismo partido suman celdas de la matriz del mercado. Si las casas no dan para saber la probabilidad,
+  el partido no entra y se avisa: la del modelo no la sustituye.
+* **Selecciones nacionales:** con modelo propio, la p es la mezcla que ya usa el Diario, y la nota del partido lleva su mismo rótulo. Dos
+  selecciones, o una línea 0.5 / 4.5, mezclan con ese mismo α las celdas de las dos matrices. Con α = 0 la nota dice que es la de las casas.
+* **Dinero:** EV, cuota mínima y stake descuentan los impuestos una vez, sobre el pago del boleto. La cuota justa de cada selección no.
+* **Stake de referencia:** solo con el boleto completo, matriz de mercado en todos sus partidos y EV pesimista mayor que
+  `umbral_ev_cons_ticket`. Si no, es 0 y se dice por qué (`stake_motivo`). Con α = 0 casi siempre dirá «sin ventaja medible».
+* **Pantalla:** «Efecto dependencia» se muestra solo si algún σ compartido es mayor que 0. La conservadora se rotula «escenario pesimista, no
+  validado».
+* **Claves retiradas:** `valor.umbral_edge_sgp` y `valor.umbral_edge_sgp_sin_mercado`. No las leía ninguna ruta de la app. Un `config.yaml`
+  que aún las traiga no carga y el mensaje dice cuáles son. Eran también el techo de `valor.umbral_edge`; ahora lo pone el esquema: 0.12.
+* **Huella:** al quitar esas claves cambia el `config_hash` de los picks y versiones nuevos, aunque ninguna regla de los picks cambió.
+* **Datos ya guardados:** no se tocan; el análisis no se guarda.

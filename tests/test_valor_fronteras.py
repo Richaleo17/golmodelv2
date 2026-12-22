@@ -17,16 +17,23 @@ CFG = cargar()
     ({"alpha_calibrado": False}, 0.06),
     ({"referencia_sustituta": True}, 0.06),
     ({"alpha_calibrado": False, "referencia_sustituta": True}, 0.08),
-    ({"sgp": True}, 0.08),
-    ({"sgp": True, "alpha_calibrado": False, "referencia_sustituta": True}, 0.12),
-    ({"sgp": True, "sgp_con_mercado": False}, 0.12),
-    ({"sgp": True, "sgp_con_mercado": False, "alpha_calibrado": False, "referencia_sustituta": True}, 0.16),
+    ({"piso": 0.08}, 0.08),
+    ({"piso": 0.08, "alpha_calibrado": False, "referencia_sustituta": True}, 0.12),
+    ({"piso": 0.12}, 0.12),
+    ({"piso": 0.12, "alpha_calibrado": False, "referencia_sustituta": True}, 0.16),
 ])
 def test_umbral_efectivo_y_clasificar_en_el_borde_exacto(kw, esperado):
-    u = umbral_efectivo(CFG, **kw)
+    """`piso`: otro `valor.umbral_edge` en la configuración. Sin él, el del repo."""
+    recargos = {k: v for k, v in kw.items() if k != "piso"}
+    u = umbral_efectivo({**CFG, "valor": {"umbral_edge": kw["piso"]}} if "piso" in kw else CFG, **recargos)
     assert u.valor == esperado                                              # igualdad exacta: el borde no se corre por redondeo
     assert clasificar(esperado, u) == "valor"
     assert clasificar(math.nextafter(esperado, 0.0), u) == "marginal"
+
+
+def test_la_configuracion_trae_un_solo_piso():
+    """Lo que está en `valor` gobierna algo: un umbral aparte para combinadas no lo leía nadie."""
+    assert set(CFG["valor"]) == {"umbral_edge"}
 
 
 def test_umbral_dice_por_que_sube():

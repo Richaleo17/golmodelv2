@@ -140,15 +140,15 @@ const BOLETO = { lectura: { partidos: [] }, n_ok: 2, n_total: 4,
       opciones: [{ partido_id: 11, partido: "Man City vs Chelsea", liga: "EPL" }, { partido_id: 12, partido: "Man United vs Chelsea", liga: "EPL" }] },
     { texto: "Lyon - Niza: Ambos anotan Sí", partido_id: 4, partido: "Lyon vs Niza", seleccion: "BTTS:si", cuota: 1.9, estado: "ok", motivo: "" },
     { texto: "Equipo X - Equipo Y: Córners más de 9.5", partido_id: null, partido: "Equipo X vs Equipo Y", seleccion: null, cuota: 1.8, estado: "sin_partido", motivo: "No encontré ese partido " + XSS }] };
-const ANALISIS = { dia: "2026-11-10", calibrado_con: "oos_real", n_draws: 20000, avisos: ["La cota conservadora es ≈ la mitad de la probabilidad media: es prudente a propósito."],
+const ANALISIS = { dia: "2026-11-10", calibrado_con: "oos_real", n_draws: 20000, avisos: ["La probabilidad conservadora es un escenario pesimista, no validado."],
   piernas: [
     { partido_id: 1, partido: "Arsenal vs Chelsea", liga: "EPL", selecciones: ["OU:1.5:over"], cuota: 1.35, estado: "ok", motivo: "", p_modelo: 0.8, p_mercado: 0.78, p_mostrar: 0.8, cuota_justa: 1.25 },
     { partido_id: 4, partido: "Lyon vs Niza", liga: "L1", selecciones: ["BTTS:si"], cuota: 1.9, estado: "ok", motivo: "", p_modelo: 0.55, p_mercado: 0.5, p_mostrar: 0.53, cuota_justa: 1.89 },
     { partido_id: 9, partido: "Turkey vs Belgium", liga: "MK:soccer_uefa_nations_league", selecciones: ["OU:4.5:under"], cuota: 1.16, estado: "ok", bloque: "independiente", motivo: "", p_modelo: null, p_mercado: 0.86,
-      p_mostrar: 0.86, cuota_justa: 1.16, nota: "Solo mercado: probabilidad de las casas (sin margen); no hay modelo propio. Se multiplica suponiendo independencia." }],
+      p_mostrar: 0.86, cuota_justa: 1.16, nota: "Solo mercado: probabilidad de las casas (sin margen), sin modelo propio. Se multiplica suponiendo independencia." }],
   independiente: { n_partidos: 1, p_producto: 0.86, cuota_justa: 1.16, sugerencias: [{ tipo: "quitar", partido: "Turkey vs Belgium", p_despues: 0.43, sube_x: 1.16 }] },
   completo: { n_partidos: 3, p_media: 0.37, p_conservadora: 0.19, cuota_justa: 2.7, supuesto: "Producto de la conjunta del motor V3 (si la hay) por la probabilidad del bloque independiente: aproximado.", cuota_total: 2.6, ev_media: -0.04, ev_conservador: -0.5 },
-  conjunta: { n_partidos: 2, p_media: 0.43, p_conservadora: 0.22, p_independencia: 0.42, lift: 1.02, ic: [0.2, 0.25], cuota_justa_conservadora: 4.5, cuota_total: 2.6, ev_media: 0.118, ev_conservador: -0.428, stake_referencia_u: 0,
+  conjunta: { n_partidos: 2, p_media: 0.43, p_conservadora: 0.22, p_independencia: 0.42, lift: 1.02, dependencia_medida: false, ic: [0.2, 0.25], cuota_justa_conservadora: 4.5, cuota_total: 2.6, ev_media: 0.118, ev_conservador: -0.428, stake_referencia_u: 0, stake_motivo: "sin ventaja medible: la probabilidad es la del mercado",
     sin_cada_partido: [{ partido: "Arsenal vs Chelsea", p_media: 0.53, p_conservadora: 0.3, sube_x: 1.36, cuota: 1.9, ev_conservador: -0.43 }, { partido: "Lyon vs Niza", p_media: 0.8, p_conservadora: 0.41, sube_x: 1.86, cuota: 1.35, ev_conservador: -0.45 }],
     sugerencias: [
       { tipo: "bajar", partido: "Arsenal vs Chelsea", de: "OU:2.5:over", a: "OU:1.5:over", de_etiqueta: "Más de 2.5 goles", a_etiqueta: "Más de 1.5 goles", p_pierna_antes: 0.55, p_pierna_despues: 0.8, cuota_justa_nueva: 1.25, p_conservadora_despues: 0.31, sube_x: 1.41 },
@@ -469,8 +469,9 @@ async function simular(page) {
     await page.waitForSelector("#bol-res table");
     ok(ULTIMO_ANALISIS && ULTIMO_ANALISIS.legs.length === 3 && ULTIMO_ANALISIS.legs.some((g) => g.partido_id === 11 && g.seleccion === "1X2:2" && g.cuota === 1.5), "Boleto: lo que se analiza es lo que la persona confirmó (3 selecciones, incluida la que eligió)");
     const res = await page.textContent("#bol-res");
-    ok(/Qué cambiaría el modelo/.test(res) && /cambia «Más de 2\.5 goles» por «Más de 1\.5 goles»/.test(res) && /Quita Lyon vs Niza/.test(res) && /paga menos/.test(res), "Boleto: sugerencias (bajar la línea / quitar un partido) con la advertencia de que pagan menos");
+    ok(/Qué sube la probabilidad/.test(res) && /cambia «Más de 2\.5 goles» por «Más de 1\.5 goles»/.test(res) && /Quita Lyon vs Niza/.test(res) && /paga menos/.test(res), "Boleto: sugerencias (bajar la línea / quitar un partido) con la advertencia de que pagan menos");
     ok(/Prob\. conjunta/.test(res) && /43\.0%/.test(res) && /22\.0%/.test(res) && /EV conservador/.test(res), "Boleto: probabilidad conjunta, conservadora y EV");
+    ok(/Sin stake de referencia: sin ventaja medible/.test(res) && !/Efecto dependencia/.test(res), "Boleto: sin ventaja no hay stake y lo dice; la dependencia no medida no se muestra");
     ok(/¿Y si quitas un partido\?/.test(res) && /Sin…/.test(res), "Boleto: tabla de qué pasa al quitar cada partido");
     ok(/Boleto completo \(aproximado\)/.test(res) && /Turkey vs Belgium/.test(res) && /Solo mercado: probabilidad de las casas/.test(res) && /Quita Turkey vs Belgium/.test(res),
       "Boleto: los partidos solo mercado se muestran aparte, con su aviso, y entran al total aproximado y a las sugerencias");
