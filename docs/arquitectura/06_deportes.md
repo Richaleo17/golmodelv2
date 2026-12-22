@@ -42,11 +42,12 @@ Convenciones que también obligan y se revisan a mano:
    ni en `servicio.py`.
 
 ## Lo que un deporte debe tener **(objetivo)**
-Estas piezas del núcleo todavía no cubren igual a los otros deportes. Un deporte nuevo nace con ellas:
+Estas piezas del núcleo todavía no cubren igual a los otros deportes, salvo el registro de la corrida y el candado, que NFL,
+NBA y tenis ya tienen. Un deporte nuevo nace con todas:
 
 | Mecanismo | Cómo debe ser |
 |---|---|
-| Registro de la corrida | Fila en `ejecuciones` (R22) |
+| Registro de la corrida | Fila en `ejecuciones` (R22), con `jobs/trabajos.py` |
 | Candado | Uno propio de la base ([04](04_procesos.md)) |
 | Transacciones | Confirma quien llama (R16) |
 | Inmutabilidad | Lo mostrado o decidido nace con trigger ([03](03_datos.md)) |

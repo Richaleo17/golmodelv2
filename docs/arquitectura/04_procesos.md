@@ -25,11 +25,16 @@ corre en local salvo con `GOLMODEL_AUTO=1` (`jobs/automatico.py::arrancar`).
 |---|---|---|---|
 | Hilo `golmodel-auto` (`jobs/automatico.py::un_paso`) | Arranque de la API | Hilo en uvicorn | el del trabajo que lanza |
 | Pipeline de fútbol, 5 tipos (`ingesta/pipeline.py::ejecutar`) | El hilo automático o un botón | Hilo en uvicorn | 727100 |
-| NFL, NBA y tenis | El hilo automático o un botón | Hilo en uvicorn | uno por deporte (objetivo) |
-| Registro de parlays (`jobs/automatico.py::_registrar_parlays`) | El hilo automático | Hilo en uvicorn | propio (objetivo) |
+| NFL, NBA y tenis (`jobs/deportes.py`) | El hilo automático o un botón | Hilo en uvicorn | uno por deporte |
+| Registro de parlays (`jobs/automatico.py::_registrar_parlays`) | El hilo automático | Hilo en uvicorn | 727113 |
 | Cuotas de cierre (`jobs/cierre.py::procesar_pendientes`) | Arranque del contenedor | Proceso aparte | propio (objetivo) |
 | Programar cierres (`servicios/prediccion.py::recalcular`) | Última etapa del pipeline | Hilo del pipeline | 727100 |
 | Migraciones (`migraciones.py::aplicar`) | Arranque | `scripts/iniciar_nube.py`, antes que los demás; la API lo comprueba al arrancar y, si falta alguna, la aplica | 727101 |
+
+**`jobs/trabajos.py` lanza los trabajos.** `correr` lo hace en el hilo de quien llama y `lanzar`, en uno nuevo; los dos
+siguen el mismo orden: candado, fila, trabajo, cierre de la fila y se suelta el candado. Si el candado está ocupado, no
+corren ni dejan fila. Un error del trabajo queda en su fila y no detiene a los que siguen. El fútbol conserva su camino: la
+fila la crea quien lo pide y el candado lo toma el pipeline; `lanzar_futbol` solo pone el hilo.
 
 Un cierre que falla o no encuentra cuota se reintenta en la vuelta siguiente, sin afectar a los demás. Al tercer fallo
 (`cierre.reintentos` en `config/config.yaml`) queda `fallido`.
@@ -37,22 +42,29 @@ Un cierre que falla o no encuentra cuota se reintenta en la vuelta siguiente, si
 ## Los candados
 Son candados consultivos de PostgreSQL. **Hay uno por tipo de trabajo**, con número fijo. Uno nuevo se anota aquí.
 `db.py::bloqueo` toma el que se le pida (sin clave, el del fútbol) y avisa `Ocupado` si ya lo tiene otra sesión, del mismo
-contenedor o de otro. Dura lo que la sesión: si el proceso muere, la base lo suelta.
+contenedor o de otro. Dura lo que la sesión: si el proceso muere, la base lo suelta. Qué candado toca a cada tipo está en
+`db.py::CANDADOS`. Para saber si alguien lo tiene se usa `db.py::candados_tomados`, que mira sin tomarlo: tomarlo un instante
+le diría «ocupado» al trabajo que empieza en ese momento.
 
 | Número | Trabajo | Tipos en `ejecuciones` | Estado |
 |---|---|---|---|
 | 727100 | Pipeline de fútbol (`db.py::bloqueo`) | `actualizar_todo`, `solo_cuotas`, `solo_alineaciones`, `recalcular`, `previa_partido` | en uso |
 | 727101 | Migraciones (`migraciones.py::aplicar`) | — | en uso |
-| 727110 | NFL | `nfl` | (objetivo) |
-| 727111 | NBA | `nba` | (objetivo) |
-| 727112 | Tenis, incluido su calendario | `tenis`, `tenis_calendario` | (objetivo) |
-| 727113 | Registro de parlays | `parlays_registro` | (objetivo) |
+| 727110 | NFL | `nfl` | en uso |
+| 727111 | NBA | `nba` | en uso |
+| 727112 | Tenis, incluido su calendario | `tenis`, `tenis_calendario` | en uso |
+| 727113 | Registro de parlays | `parlays_registro` | en uso |
 | 727120 | Cuotas de cierre | — | (objetivo) |
 
-La base ya acepta todos esos tipos (`db/migraciones/026_ejecuciones_trabajos.sql`), aunque los del (objetivo) todavía no
-dejan fila. El índice `ux_una_ejecucion_manual` admite un solo botón en curso **por grupo**, y cada grupo es un candado: el de
-la NFL no bloquea el del fútbol. `snapshot_cierre` y `backtest` se aceptan desde `db/schema.sql`, cuentan como fútbol en ese
-índice y hoy nadie los usa. Un tipo nuevo se agrega con una migración al `CHECK` y, si comparte candado, también al índice.
+La base acepta esos tipos desde `db/migraciones/026_ejecuciones_trabajos.sql`. El índice `ux_una_ejecucion_manual` admite un
+solo botón en curso **por grupo**, y cada grupo es un candado: el de la NFL no bloquea el del fútbol. `snapshot_cierre` y
+`backtest` se aceptan desde `db/schema.sql`, cuentan como fútbol en ese índice y hoy nadie los usa. Un tipo nuevo se agrega
+con una migración al `CHECK` y, si comparte candado, también al índice; después, a `db.py::CANDADOS`.
+
+Un trabajo que no es del fútbol tiene una sola etapa en `ejecucion_etapas`, con el resumen o el error con que terminó. Se
+llama `cierre` (`repositorio.py::ETAPA_TRABAJO`) porque la tabla solo admite los nombres de `db/schema.sql` y ese no lo usa
+ninguna corrida de fútbol. La pestaña de cada deporte la lee con `repositorio.py::ultima_ejecucion`. `/estado` solo muestra
+las corridas del fútbol, y el hilo automático solo espera a esas.
 
 ## Las reglas
 
@@ -62,17 +74,21 @@ estado. Nunca con banderas en memoria, archivos ni variables globales. **Se cump
 
 ### R12 · Los hilos solo nacen en `jobs/`
 Ningún módulo fuera de `jobs/` crea hilos, procesos, temporizadores ni tareas en segundo plano. La API le pide a `jobs/`
-que lance el trabajo. **Se cumple hoy: no.** Excepciones conocidas: 4 en `api/main.py`.
+que lance el trabajo. **Se cumple hoy: sí.**
 
 ### R22 · Todo trabajo de fondo deja fila en `ejecuciones` y corre bajo el candado de su tipo
 Un trabajo de fondo es cualquier cosa que tarda más que una petición o que corre sin que nadie la pida. Cada uno:
 1. toma el candado de su tipo antes de escribir y lo suelta al terminar;
 2. tiene su fila en `ejecuciones` (tipo, quién lo disparó, inicio, fin, estado, error);
 3. si su proceso muere, la fila se cierra como `error` **cuando el candado de su tipo está libre**. Nunca por el solo
-   hecho de que arranque otro contenedor: el que tiene el candado sigue vivo. Es lo que ya hace
-   `servicios/vistas.py::limpiar_huerfanas` con el candado del fútbol.
+   hecho de que arranque otro contenedor: el que tiene el candado sigue vivo. La cierra `servicios/vistas.py::limpiar_huerfanas`,
+   que mira el candado de cada tipo, o el siguiente trabajo que toma ese candado.
 
-**Se cumple hoy: en parte.** Lo cumplen los tipos de fútbol; los demás trabajos son (objetivo).
+Las llamadas a proveedores se anotan en la corrida del hilo que las hace (`repositorio.py::EJECUCION_ACTUAL`, una variable de
+contexto: cada hilo tiene la suya).
+
+**Se cumple hoy: en parte.** Lo cumplen el fútbol, la NFL, la NBA, el tenis y el registro de parlays. Las cuotas de cierre
+son (objetivo).
 
 ### R23 · Una instancia declarada, y trabajos seguros con dos copias
 1. El servicio principal corre en una sola instancia, declarada en `render.yaml` (`numInstances: 1`). (objetivo)
@@ -114,7 +130,6 @@ Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
 
 | Estado | Dónde | A dónde va |
 |---|---|---|
-| `_NFL`, `_TENIS`, `_NBA` | `api/main.py` | filas en `ejecuciones` (R22) |
 | `_CACHE` | `servicios/pronostico_selecciones.py` | modelo guardado en la base; espera una decisión |
 
 ## Tiempo

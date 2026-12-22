@@ -65,12 +65,12 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `dashboard_registro` | `servicios/aciertos.py` | — |
 | | `parlays_sugeridos`, `parlay_bloques`, `parlay_eventos`, `backtest_runs` | **sin escritor** en el repo | — |
 | Usuarios | `usuarios_app`, `accesos_app`, `acciones_admin` | `usuarios.py` | — |
-| Operación | `ejecuciones`, `ejecucion_etapas` | `repositorio.py` | `api/main.py`, `ingesta/pipeline.py`, `jobs/automatico.py` (`ejecuciones`), `servicios/vistas.py` (las dos) |
+| Operación | `ejecuciones`, `ejecucion_etapas` | `repositorio.py` | `ingesta/pipeline.py`, `jobs/automatico.py` (`ejecuciones`) |
 | | `llamadas_api` | `repositorio.py` | — |
 | | `migraciones` | `migraciones.py` | — |
 | Otros deportes | `nfl_*`, `nba_*`, `tenis_*` | el `servicio.py` de su paquete `motor_<x>/` (R13) | — |
 
-**Se cumple hoy: en parte**: 9 escrituras ajenas en 6 tablas. **(objetivo)** Todas pasan por funciones del dueño.
+**Se cumple hoy: en parte**: 6 escrituras ajenas en 5 tablas. **(objetivo)** Todas pasan por funciones del dueño.
 
 **(objetivo)** Las tablas nuevas de la remodelación y su dueño están en el
 [ADR 0018](adr/0018-tablas-nuevas-de-la-remodelacion.md). Cada una entra a la tabla de arriba en el cambio que la crea.
@@ -110,6 +110,7 @@ Notas:
 |---|---|---|
 | Petición de la API | una por petición (`api/main.py::conexion`) | la entrada, al terminar bien |
 | Pipeline | una de trabajo y una dedicada al candado (`db.py::bloqueo`) | el orquestador, tras cada etapa; deshace la etapa que falla y sigue. En el recálculo, cada partido va en su propio punto de guardado |
+| Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NFL y tenis todavía confirman por etapas (excepción conocida) |
 | Proceso de cierre | una por ciclo | la entrada, al terminar el ciclo. Cada partido va en su propio punto de guardado: si uno falla, se deshace solo ese |
 | Registrador de llamadas | una por proceso, en `autocommit` | cada inserción sola |
 | Diagnóstico | una por petición | reservado (regla 4) |

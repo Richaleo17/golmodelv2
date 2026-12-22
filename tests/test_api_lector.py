@@ -80,10 +80,9 @@ def corrida(c, tipo: str, etapas: list[tuple]) -> int:
 
 
 # ------------------------------------------------------------------ otros deportes: la última actualización
-@pytest.mark.parametrize("ruta,estado,servicio", [("nfl", "_NFL", nfl), ("tenis", "_TENIS", tenis), ("nba", "_NBA", nba)])
-def test_el_lector_sabe_que_fallo_la_actualizacion_pero_no_ve_el_error(api_bd, ver, monkeypatch, ruta, estado, servicio):  # noqa: F811
+@pytest.mark.parametrize("ruta,servicio", [("nfl", nfl), ("tenis", tenis), ("nba", nba)])
+def test_el_lector_sabe_que_fallo_la_actualizacion_pero_no_ve_el_error(api_bd, ver, monkeypatch, ruta, servicio):  # noqa: F811
     cli, _ = api_bd
-    monkeypatch.setattr(main, estado, dict(getattr(main, estado)))
 
     def falla(c, *a, **k):
         raise choque(c)
@@ -91,9 +90,8 @@ def test_el_lector_sabe_que_fallo_la_actualizacion_pero_no_ve_el_error(api_bd, v
     adm = _h(acceso.crear_token(acceso.ADMIN, acceso.secreto(ADMIN, LECTOR, {})))
     assert cli.post(f"/{ruta}/actualizar", headers=adm).status_code == 202
     limite = time.monotonic() + 10
-    while getattr(main, estado)["estado"] == "en_curso" and time.monotonic() < limite:
+    while (a := ver(acceso.ADMIN, f"/{ruta}/semana")["actualizacion"])["estado"] == "en_curso" and time.monotonic() < limite:
         time.sleep(0.02)
-    a = ver(acceso.ADMIN, f"/{ruta}/semana")["actualizacion"]
     assert a["estado"] == "error" and "UniqueViolation" in a["error"] and "Equipo Repetido" in a["error"]
     todo = ver(acceso.LECTOR, f"/{ruta}/semana")
     l = todo["actualizacion"]

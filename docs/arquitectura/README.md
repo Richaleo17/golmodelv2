@@ -56,7 +56,7 @@ y puesto al día con cada cambio que se une después.
 | R2 | Nadie importa a las entradas (`api`, `jobs`, `diag`); solo `api` puede importar `jobs` | en parte (1) |
 | R3 | Cero ciclos de import al cargar módulos | sí |
 | R6 | El cálculo (`modelos`, `motor`, `backtest`) no toca la base ni la red | sí |
-| R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | no (`.execute(`: 10 en `api/main.py`, 8 en `jobs/automatico.py`, 3 en `jobs/cierre.py`) |
+| R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | no (`.execute(`: 9 en `api/main.py`, 8 en `jobs/automatico.py`, 3 en `jobs/cierre.py`) |
 | R18 | `api/main.py` no crece: tope de 49 rutas, que baja a 34; las nuevas van en `api/rutas/<tema>.py` | sí |
 | R21 | La lógica no lee el reloj del sistema: recibe `ahora` como parámetro | en parte (3) |
 
@@ -64,7 +64,7 @@ y puesto al día con cada cambio que se une después.
 | # | Regla | Hoy |
 |---|---|---|
 | R9 | Nadie hace `UPDATE`, `DELETE` ni `TRUNCATE` sobre las 19 tablas inmutables. Única excepción: la purga de filas de backtest | sí |
-| R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (9 escrituras ajenas en 6 tablas) |
+| R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (6 escrituras ajenas en 5 tablas) |
 | R10b | Una sola función del dueño de `partidos` decide el resultado confirmado y el cancelado, con una sola política | en parte (una función; la política depende de quién escribe) |
 | R11 | `src/` no escribe archivos: todo estado duradero vive en PostgreSQL | sí |
 | R16 | Solo las entradas y el orquestador confirman o deshacen transacciones (`commit` y `rollback`) | en parte (5 archivos) |
@@ -73,10 +73,10 @@ y puesto al día con cada cambio que se une después.
 ### Procesos y tiempo ([04](04_procesos.md))
 | # | Regla | Hoy |
 |---|---|---|
-| R12 | Los hilos y procesos solo nacen en `jobs/` | no (4 en `api/main.py`) |
-| R14 | El estado en memoria está inventariado y solo puede ser caché recalculable o freno | en parte (4 entradas de deuda) |
+| R12 | Los hilos y procesos solo nacen en `jobs/` | sí |
+| R14 | El estado en memoria está inventariado y solo puede ser caché recalculable o freno | en parte (1 entrada de deuda) |
 | R20 | Una app FastAPI por proceso servidor (`api/main.py`, `diag.py`) | sí |
-| R22 | Todo trabajo de fondo deja fila en `ejecuciones` y corre bajo el candado de su tipo | en parte (lo cumplen los tipos de fútbol) |
+| R22 | Todo trabajo de fondo deja fila en `ejecuciones` y corre bajo el candado de su tipo | en parte (falta el proceso de cuotas de cierre) |
 | R23 | Una instancia declarada, y todo trabajo es seguro si dos contenedores conviven durante un despliegue | no |
 | R27 | La fecha de negocio se calcula en la zona horaria de la app, nunca en UTC | en parte |
 | R31 | «Previo» se decide por hora: con `inicio <= ahora` no hay cuota vigente, predicción ni pick, y un cierre nunca es posterior al inicio | (objetivo) |
@@ -85,7 +85,7 @@ y puesto al día con cada cambio que se une después.
 | # | Regla | Hoy |
 |---|---|---|
 | R4 | La red sale por una sola puerta: `ingesta/proveedores/http.py` (`ClienteHTTP`) | en parte (3) |
-| R5 | Clientes, proveedores, interruptor y presupuesto se construyen en un solo lugar | en parte (9) |
+| R5 | Clientes, proveedores, interruptor y presupuesto se construyen en un solo lugar | en parte (3) |
 | R15 | El YAML se lee solo en `config.py`; las variables de entorno, solo en las entradas, `db.py` y `config.py` | en parte (4 + 1) |
 | R17 | Un proveedor con costo tiene un solo cliente, deja registro y siempre pasa por `Presupuesto` | reservado |
 | R24 | Toda clave que el código lee existe en el YAML y toda clave del YAML tiene lector | no |

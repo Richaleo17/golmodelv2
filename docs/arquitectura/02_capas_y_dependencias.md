@@ -52,8 +52,8 @@ La tabla exacta está en la prueba (`PUEDE_IMPORTAR`). En resumen:
 | `diag` | `servicios`, `integracion`, `cerebro2`, datos, cálculo; base |
 
 **`jobs` no importa `migraciones`.** El esquema lo pone al día `scripts/iniciar_nube.py` antes que cualquier otro proceso, y
-la API lo comprueba al arrancar (R19, [03_datos.md](03_datos.md)). Lo que se mueva a `jobs/` recibe la base ya migrada; no
-la migra.
+la API lo comprueba al arrancar (R19, [03_datos.md](03_datos.md)). Lo que vive en `jobs/` recibe la base ya migrada; no
+la migra. Por eso el `Servicio` de `api/main.py` es el de `jobs/servicio.py` con esa comprobación antes.
 
 **Se cumple hoy: en parte.** Excepciones conocidas: 15 dependencias en 8 archivos.
 
@@ -70,8 +70,8 @@ la migra.
 R1. Lo que **sube** (el orquestador) no puede: la ruta vieja importaría hacia arriba. Ahí se actualizan sus importadores.
 
 ## R2 · Nadie importa a las entradas
-`api`, `jobs` y `diag` son puntos de arranque. Solo `api` puede importar `jobs`, para arrancar el hilo automático.
-**Se cumple hoy: en parte.** Una excepción: `ingesta/pipeline.py::_previa_hace_general` importa `jobs.automatico`.
+`api`, `jobs` y `diag` son puntos de arranque. Solo `api` puede importar `jobs`, para arrancar el hilo automático y
+lanzar trabajos. **Se cumple hoy: en parte.** Una excepción: `ingesta/pipeline.py::_previa_hace_general` importa `jobs.automatico`.
 
 ## R3 · Cero ciclos al cargar
 Contando solo los imports de nivel de módulo, no hay ningún ciclo. **Se cumple hoy: sí.** Quedan tres ciclos diferidos
@@ -103,7 +103,7 @@ candado y llama a un servicio: tampoco lleva SQL.
 
 | Archivo | `.execute(` hoy | Objetivo |
 |---|---|---|
-| `api/main.py` | 10 | 0: cada sentencia pasa a una función del dueño de la tabla |
+| `api/main.py` | 9 | 0: cada sentencia pasa a una función del dueño de la tabla |
 | `jobs/automatico.py` | 8 | 0: la agenda pasa a `servicios/agenda.py` y las escrituras a `repositorio.py` |
 | `jobs/cierre.py` | 3 | 0: la lógica pasa a `servicios/cierre.py` |
 

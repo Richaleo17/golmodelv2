@@ -19,7 +19,7 @@ from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
 from golmodel.servicios.prediccion import (
     EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, motivo_sin_stake, p_decision, stake_comprometido, vigente,
 )
-from golmodel import repositorio as repo
+from golmodel import db, repositorio as repo
 
 ETIQUETA_FUENTE = {"resultados_xg": "Resultados", "reajuste_modelo": "Modelo", "lesiones": "Lesiones", "cuotas": "Cuotas"}
 FUERA_DEL_CONTEO = ("cancelado", "abandonado", "pospuesto")      # los mismos estados que deja fuera el panel (`sugerencias._cargar`)
@@ -41,26 +41,16 @@ def limpiar_huerfanas(conn, gracia_min: int = 2) -> int:
 
     Si el contenedor de la API se reinicia a media actualización, el hilo muere y el registro
     queda 'en_curso' para siempre (y la UI bloquea los botones). Una ejecución viva siempre
-    tiene tomado el advisory lock: si el lock está libre, la ejecución es huérfana.
+    tiene tomado el candado de su tipo (db.CANDADOS): si está libre, la ejecución es huérfana.
     """
-    from golmodel.db import CLAVE_BLOQUEO
-    libre = conn.execute("SELECT pg_try_advisory_lock(%s) AS ok", (CLAVE_BLOQUEO,)).fetchone()["ok"]
-    if not libre:
-        return 0
-    conn.execute("SELECT pg_advisory_unlock(%s)", (CLAVE_BLOQUEO,))
-    ids = [r["id"] for r in conn.execute(f"""
-        UPDATE ejecuciones SET estado = 'error', terminada_en = now()
-        WHERE estado = 'en_curso' AND iniciada_en < now() - interval '{int(gracia_min)} minutes'
-        RETURNING id""")]
-    if ids:
-        conn.execute("""UPDATE ejecucion_etapas SET estado = 'error', terminada_en = now(),
-                        error = 'interrumpida: la API se reinició durante la actualización'
-                        WHERE ejecucion_id = ANY(%s) AND estado IN ('pendiente','en_curso')""", (ids,))
-    return len(ids)
+    tomados = db.candados_tomados(conn)
+    return repo.cerrar_interrumpidas(conn, [tipo for tipo, clave in db.CANDADOS.items() if clave not in tomados], gracia_min)
 
 
 def _ultima_ejecucion(conn) -> dict | None:
-    e = conn.execute("SELECT * FROM ejecuciones WHERE estado <> 'en_curso' ORDER BY id DESC LIMIT 1").fetchone()
+    """La del fútbol: la de cada deporte sale en su pestaña."""
+    e = conn.execute("SELECT * FROM ejecuciones WHERE estado <> 'en_curso' AND tipo = ANY(%s) ORDER BY id DESC LIMIT 1",
+                     (list(db.TIPOS_FUTBOL),)).fetchone()
     if e:
         e["etapas"] = conn.execute("""SELECT etapa, estado, error, resumen FROM ejecucion_etapas
                                       WHERE ejecucion_id = %s ORDER BY orden""", (e["id"],)).fetchall()
@@ -164,8 +154,8 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) 
                 "usado": int((consumo.get(p) or {}).get("hoy_utc" if per == "dia" else "mes_utc") or 0),
                 "restante_reportado": (consumo.get(p) or {}).get("restante_reportado")}
             for p, (per, lim) in limites.items()}
-    en_curso = conn.execute("SELECT id, tipo, iniciada_en FROM ejecuciones WHERE estado = 'en_curso' "
-                            "ORDER BY id DESC LIMIT 1").fetchone()
+    en_curso = conn.execute("SELECT id, tipo, iniciada_en FROM ejecuciones WHERE estado = 'en_curso' AND tipo = ANY(%s) "
+                            "ORDER BY id DESC LIMIT 1", (list(db.TIPOS_FUTBOL),)).fetchone()        # es la que apaga los botones del fútbol
     v = conn.execute("SELECT id, creado_en, tipo_ajuste, hiperparametros FROM versiones_modelo "
                      "WHERE origen = 'produccion' ORDER BY creado_en DESC LIMIT 1").fetchone()
     return {

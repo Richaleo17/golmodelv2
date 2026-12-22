@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
 
@@ -484,6 +486,12 @@ def cuotas_sgp_vigentes(conn, partido_id: int, casa: int) -> dict[tuple[str, str
 
 # ------------------------------------------------------------------ ejecuciones y consumo
 
+EJECUCION_ACTUAL: ContextVar[int | None] = ContextVar("ejecucion_actual", default=None)    # la corrida de ESTE hilo: a ella se anotan sus llamadas
+# La única etapa de un trabajo que no es del fútbol: guarda con qué resumen o error terminó. La base solo admite los nombres de `ejecucion_etapas`,
+# y este no lo usa ninguna corrida de fútbol, así que no cuenta como cuotas ni resultados frescos.
+ETAPA_TRABAJO = "cierre"
+
+
 def nueva_ejecucion(conn, tipo: str, etapas: list[str], costo: dict, disparada_por: str = "usuario") -> int:
     eid = conn.execute("""INSERT INTO ejecuciones (tipo, costo_estimado, disparada_por) VALUES (%s, %s, %s)
                           RETURNING id""", (tipo, psycopg.types.json.Jsonb(costo), disparada_por)).fetchone()["id"]
@@ -525,17 +533,49 @@ def cerrar_ejecucion(conn, ejecucion_id: int) -> str:
     return final
 
 
+def cerrar_trabajo(conn, ejecucion_id: int, *, resumen: dict | None = None, error: str | None = None) -> None:
+    """Fija cómo terminó un trabajo que no es del fútbol, aunque mientras corría alguien lo haya dado por interrumpido."""
+    estado = "ok" if error is None else "error"
+    with conn.transaction():
+        conn.execute("UPDATE ejecuciones SET estado = %s, terminada_en = now() WHERE id = %s", (estado, ejecucion_id))
+        conn.execute("""UPDATE ejecucion_etapas SET estado = %s, terminada_en = now(), progreso = 1, error = %s, resumen = %s
+                        WHERE ejecucion_id = %s""",
+                     (estado, error, None if resumen is None else psycopg.types.json.Jsonb(resumen, dumps=_dumps), ejecucion_id))
+
+
+def marcar_error(conn, ejecucion_id: int) -> None:
+    conn.execute("UPDATE ejecuciones SET estado = 'error', terminada_en = now() WHERE id = %s", (ejecucion_id,))
+
+
+def cerrar_interrumpidas(conn, tipos: Iterable[str], gracia_min: int = 0) -> int:
+    """Cierra como error las corridas en curso de esos tipos. Quien llama ya comprobó que nadie tiene su candado."""
+    ids = [r["id"] for r in conn.execute("""
+        UPDATE ejecuciones SET estado = 'error', terminada_en = now()
+        WHERE estado = 'en_curso' AND tipo = ANY(%s) AND iniciada_en <= now() - make_interval(mins => %s)
+        RETURNING id""", (list(tipos), gracia_min))]
+    if ids:
+        conn.execute("""UPDATE ejecucion_etapas SET estado = 'error', terminada_en = now(),
+                        error = 'interrumpida: la API se reinició durante la actualización'
+                        WHERE ejecucion_id = ANY(%s) AND estado IN ('pendiente','en_curso')""", (ids,))
+    return len(ids)
+
+
+def ultima_ejecucion(conn, tipo: str) -> dict | None:
+    """La última corrida de un trabajo que no es del fútbol: cómo va, con qué resumen o error terminó y cuándo empezó."""
+    return conn.execute("""SELECT e.estado, t.resumen, t.error, e.iniciada_en AS inicio
+                           FROM ejecuciones e LEFT JOIN ejecucion_etapas t ON t.ejecucion_id = e.id
+                           WHERE e.tipo = %s ORDER BY e.id DESC LIMIT 1""", (tipo,)).fetchone()
+
+
 def registrador_api(dsn: str | None = None):
-    """Callback para ClienteHTTP: cada llamada queda en llamadas_api (conexión propia, autocommit)."""
+    """Callback para ClienteHTTP: cada llamada queda en llamadas_api (conexión propia, autocommit), en la corrida del hilo que la hace."""
     from golmodel.db import conectar
     conn = conectar(dsn, autocommit=True)
-    estado = {"ejecucion": None}
 
     def registrar(proveedor, endpoint, costo, status, restante):
         conn.execute("""INSERT INTO llamadas_api (proveedor, endpoint, costo, http_status, ejecucion_id,
                         restante_reportado) VALUES (%s, %s, %s, %s, %s, %s)""",
-                     (proveedor, endpoint, costo, status, estado["ejecucion"], restante))
-    registrar.estado = estado
+                     (proveedor, endpoint, costo, status, EJECUCION_ACTUAL.get(), restante))
     return registrar
 
 

@@ -152,8 +152,7 @@ class Pipeline:
                 if ejecucion_id is None:
                     ejecucion_id = repo.nueva_ejecucion(conn, tipo, etapas, self.costo_estimado(tipo))
                     conn.commit()
-                if self.registrador is not None:
-                    self.registrador.estado["ejecucion"] = ejecucion_id
+                repo.EJECUCION_ACTUAL.set(ejecucion_id)
                 st = Estado(conn, self.cfg, self.reloj(), ResolverEquipos(
                     conn, similitud_min=self.cfg["normalizacion"]["similitud_min"],
                     margen_min=self.cfg["normalizacion"]["margen_min"]), repo.ligas(conn))
@@ -180,8 +179,7 @@ class Pipeline:
                 conn.commit()
                 raise
             finally:
-                if self.registrador is not None:
-                    self.registrador.estado["ejecucion"] = None
+                repo.EJECUCION_ACTUAL.set(None)
                 conn.close()
         return ejecucion_id
 

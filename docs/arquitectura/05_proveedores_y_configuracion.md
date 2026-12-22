@@ -42,7 +42,7 @@ Estado: reservado. Cómo se vigila: [reglas reservadas en la prueba](09_proceso_
 ### R5 · Los objetos de red se construyen en un solo lugar
 `ClienteHTTP`, los proveedores, las fuentes (`Fuente*`), el `Interruptor` y el `Presupuesto` se construyen solo en
 `ingesta/proveedores/` y en `jobs/`, que lanza las fuentes de cada deporte. Cada `motor_<x>/datos.py` construye los
-clientes de su propia `Fuente<X>`. Los demás los reciben ya hechos. **Se cumple hoy: en parte** (9 excepciones conocidas).
+clientes de su propia `Fuente<X>`. Los demás los reciben ya hechos. **Se cumple hoy: en parte** (3 excepciones conocidas).
 
 ### R17 · Lo que cuesta: un solo cliente, con registro y con tope
 | Proveedor | Tipo | Unidad |
