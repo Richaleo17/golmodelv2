@@ -14,6 +14,16 @@ Regla: R8. Decisión: [ADR 0011](adr/0011-la-pwa-es-la-pantalla-oficial.md), pro
 1. Toda función nueva se hace en la PWA.
 2. Una función «existe» en producción solo si está en la PWA.
 3. En Streamlit solo se corrigen errores. Se retira cuando sus funciones que valgan la pena estén en la PWA (objetivo).
+4. Las dos cuentan los mismos partidos del día: `/dia` y `/resumen` (solo Streamlit) dejan fuera del conteo los cancelados,
+   abandonados y pospuestos, igual que `/panel` (Diario y Ranking).
+   - Un partido fuera del conteo sigue en `/dia` y `/resumen` solo si tiene picks, con el motivo en `fuera_del_conteo` y sin
+     mercados. «Exposición» suma los picks que el servicio marca como abiertos (`abierto`), los mismos que el motor cuenta
+     en el tope diario: un pospuesto no se liquida, así que su pick sigue contando.
+   - Cada día abre como una sesión nueva: los filtros, el texto escrito y el resumen generado no pasan de un día a otro. En
+     «Capturar cuotas», la tabla y el formulario de una cuota todavía no lo cumplen (objetivo).
+   - `/dia` ordena los partidos como `/panel`: por hora, liga y local. Dos partidos de la misma hora no cambian de lugar.
+   - Si un filtro, una búsqueda o un día dejan una lista vacía, se omite su gráfica o tabla y el resto de la vista sigue.
+   - Lo comparan `tests/test_ui_paridad.py` y `tests/test_ui_listas_vacias.py`.
 
 ## Dónde está cada función hoy
 
@@ -45,6 +55,8 @@ Una ruta de la API que ninguna pantalla usa se conecta o se retira.
    y filtra. Lo único que puede multiplicar es el monto que escribe la persona por el pago por unidad que mandó la API.
    **Se cumple hoy: en parte.** `web/app.js` todavía deriva cuotas justas, ganancias y promedios (objetivo: que lleguen
    hechos). La prueba no lee JavaScript; se revisa a mano.
+   - Si una jugada vale la pena lo dice el servicio (`valor`), y si su cuota mínima es estimada, también
+     (`cuota_min_estimada`). La pantalla no compara la cuota de la casa con la mínima para decidirlo.
 3. **Dice de dónde sale cada número.** Un momio «justo» (1/p) se rotula como tal y no se presenta como el que paga la
    casa; un porcentaje dice si es del mercado o del modelo ([07_decision.md](07_decision.md)). (objetivo)
 4. **No guarda estado de negocio en el cliente.** En el navegador solo viven la sesión y preferencias. El service worker
