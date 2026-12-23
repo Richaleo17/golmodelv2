@@ -37,6 +37,7 @@ from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
 from golmodel.servicios import modelo as svc_modelo, prediccion, vistas
 from golmodel.servicios.liquidacion import liquidar
+from tests.impuestos import paga
 
 RAIZ = Path(__file__).resolve().parents[1]
 
@@ -67,7 +68,7 @@ JORNADA = FECHAS[len(FECHAS) - 30]                       # la jornada "de hoy"
 AHORA = (pd.Timestamp(JORNADA) - pd.Timedelta(hours=6)).to_pydatetime()
 HIST = DF[DF["inicio"] < pd.Timestamp(AHORA)].copy()
 HOY = DF[DF["inicio"] == JORNADA].copy()
-MARGEN_REF, SOBREPAGO = 0.03, 1.10
+MARGEN_REF, SOBREPAGO = 0.03, paga(1.10)                 # 10 % sobre la referencia después de impuestos
 
 
 def nombre_api(e: str) -> str:            # API-Football escribe distinto: "EPL 03 FC"
@@ -546,6 +547,7 @@ def test_10_cobertura_calibracion_y_resumen(dsn, cfg, mundo):
     txt = vistas.resumen_texto(conn, cfg, dia, momento)
     for esperado in ("# golmodelv2", "## Modelo", "α=", "## Cobertura por liga", "## Partidos", "## Parlays", "## CLV"):
         assert esperado in txt
+    assert "EV neto" in txt or "Mejor:" not in txt
     conn.close()
 
 

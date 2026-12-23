@@ -8,12 +8,13 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import psycopg
 
+from golmodel.casas import perfil_activo
 from golmodel.integracion import beta as modo_beta
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos.matriz import Matriz, matriz_marcadores
 from golmodel.modelos.mercados import PUSH
 from golmodel.momios import cuota_min_mostrada
-from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, cuota_minima, ev, ev_con_push, p_suficiente
+from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, cuota_minima, ev_neto, p_suficiente
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
 from golmodel.servicios.prediccion import (
     EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, motivo_sin_stake, p_decision, stake_comprometido, vigente,
@@ -175,6 +176,7 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) 
             "calibrado": v["hiperparametros"].get("calibrado", False)},
         "crs_modo_ajuste": cfg["crs"]["ajuste_favorito"]["modo"],
         "casa_manual": cfg["mercado"].get("casa_manual_nombre", "Tu casa"),
+        "impuestos": perfil_activo().resumen(),                  # el perfil con el que salen el EV, el stake y la cuota mínima
         "ejecuciones_interrumpidas": interrumpidas,
         "ultima_ejecucion": _ultima_ejecucion(conn),
         "cobertura_ligas": cobertura_ligas(conn, cfg, ahora),
@@ -204,7 +206,8 @@ def ejecucion(conn, eid: int) -> dict | None:
 
 
 def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
-    """Módulo 1: última predicción de cada partido del día con su tabla de valor.
+    """Módulo 1: última predicción de cada partido del día con su tabla de valor. El EV y la cuota mínima son netos de impuestos; la
+    cuota mínima es la que tiene que publicar la casa.
 
     Los partidos del día son los del panel. Uno que quedó fuera de ese conteo solo aparece si tiene picks, con el motivo en
     `fuera_del_conteo` y sin predicción ni mercados: el motor sigue contando su stake. Cada pick dice, con las reglas de
@@ -212,6 +215,7 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
     decisión sobre él (`decision`: apostado, descartado o anulado). `exposicion_dia_u` es el total del día según el motor, con el
     Ticket V3, y es igual en todos los partidos."""
     zona = ZoneInfo(cfg["zona_horaria"])
+    perfil = perfil_activo()
     exposicion = stake_comprometido(conn, d)
     salida = []
     for p in conn.execute("""
@@ -248,7 +252,8 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
             if not cuotas.empty:
                 for casa in (cfg["mercado"]["casa_ejecucion"], "manual"):
                     for r in cuotas[cuotas["casa"] == casa].itertuples():
-                        ejec[r.seleccion] = (float(r.cuota), r.capturada_en, casa)
+                        if r.cuota > 1.0:                        # una cuota no válida (NaN) no se muestra
+                            ejec[r.seleccion] = (float(r.cuota), r.capturada_en, casa)
             filas = conn.execute("SELECT * FROM predicciones_seleccion WHERE prediccion_id = %s ORDER BY seleccion", (pr["id"],)).fetchall()
             sels = {s["seleccion"]: s for s in filas}
             m_modelo = _matriz(pr["matriz"], pr["lambda_local"], pr["lambda_visitante"], pr["rho"])
@@ -262,9 +267,10 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
                         "filtrado_crs": pr["crs_veto"] and s["seleccion"] in pr["crs_selecciones_vetadas"]}
                 d_ = p_decision(s["seleccion"], sels, m_modelo, m_mercado, cfg)      # la misma del panel: `p_origen` dice de dónde sale
                 con_push, u = s["seleccion"] in PUSH, d_.umbral
+                p_pierde = d_.p_pierde if con_push else None
                 fila["p_origen"] = d_.origen
                 fila["cuota_justa"] = cuota_justa_con_push(d_.p, d_.p_pierde) if con_push else cuota_justa(d_.p)
-                fila.update(cuota_min_mostrada(cuota_minima(d_.p, u.valor, p_pierde=d_.p_pierde if con_push else None)),
+                fila.update(cuota_min_mostrada(cuota_minima(d_.p, u.valor, perfil=perfil, p_pierde=p_pierde)),
                             cuota_min_estimada=d_.origen != "propia")
                 if q:
                     vig = vigente(q[1], p["inicio"], ahora, cfg)
@@ -272,7 +278,7 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
                                 cuota_hace_min=int((ahora - q[1]).total_seconds() // 60))
                     if s["p_adj"] is not None:
                         # Mismo umbral y misma p mínima que usa el motor para crear picks (vista y decisión coinciden)
-                        e = ev_con_push(d_.p, d_.p_pierde, q[0]) if con_push else ev(d_.p, q[0])
+                        e = ev_neto(d_.p, q[0], perfil, p_pierde=p_pierde)
                         fila.update(ev=e, umbral=u.valor, clasificacion=clasificar(e, u, p_ok=p_suficiente(cfg, s["p_adj"])) if vig
                                     else "cuota_no_vigente")
                 item["mercados"].append(fila)
@@ -437,7 +443,10 @@ def resumen_texto(conn, cfg: dict, d: date, ahora: datetime) -> str:
                 + (" · ".join(x for x in (k["decision"] or k["estado"], k["resultado"] and f"liquidado {k['resultado']}") if x) or "activo")
                 for k in p["picks"]]
 
-    for p in dia(conn, cfg, d, ahora):
+    del_dia = dia(conn, cfg, d, ahora)
+    if any(p["picks"] for p in del_dia):
+        L.append("(PICK: los registrados antes de descontar impuestos llevan su stake sin descontarlos)")
+    for p in del_dia:
         pr = p["prediccion"]
         if p["fuera_del_conteo"]:
             L.append(f"- {p['inicio_local']} {p['liga']} {p['local']} vs {p['visitante']}: {p['fuera_del_conteo'].upper()} "
@@ -458,12 +467,12 @@ def resumen_texto(conn, cfg: dict, d: date, ahora: datetime) -> str:
         mj = p.get("mejor")
         if mj:
             L.append(f"  Mejor: {mj['seleccion']} cuota {mj.get('cuota_casa')} ({mj.get('casa_nombre')}) · p {mj['p_adj']:.3f} · "
-                     f"EV {100 * mj['ev']:+.1f}% (umbral {100 * mj['umbral']:.0f}%) → {mj['clasificacion']}")
+                     f"EV neto {100 * mj['ev']:+.1f}% (umbral {100 * mj['umbral']:.0f}%) → {mj['clasificacion']}")
         L += picks(p)
     L += ["", "## Parlays"]
-    pls = parlays(conn, d)
+    pls = parlays(conn, d)                                       # su EV y su stake siguen sin descontar impuestos: así se decide el Ticket V3
     L += [f"- #{x['ranking']} {x['n_bloques']} bloques · P {100 * x['p_parlay']:.1f}% · cuota {float(x['cuota_combinada']):.2f} "
-          f"· EV {100 * x['ev']:+.1f}% · " + (f"sin stake ({x['stake_motivo']})" if x.get("stake_motivo") else f"stake {x['stake_u']} u")
+          f"· antes de impuestos: EV {100 * x['ev']:+.1f}% · " + (f"sin stake ({x['stake_motivo']})" if x.get("stake_motivo") else f"stake {x['stake_u']} u")
           for x in pls] or ["- (ninguno)"]
     k = clv(conn, cfg)["criterio"]
     L += ["", "## CLV (¿le gana al mercado?)",

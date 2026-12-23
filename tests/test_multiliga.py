@@ -17,6 +17,7 @@ from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad, probabilidad_push
 from golmodel.servicios import prediccion, sugerencias, vistas
 from golmodel.servicios.modelo import cargar_modelo
+from tests.impuestos import MX, paga
 from tests.mundo_multiliga import LIGAS, Mundo, cadenas, configuracion
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -120,9 +121,10 @@ def test_panel_diario_y_que_meter(corrida):
 
 def test_los_picks_salen_solo_donde_la_casa_paga_de_mas(corrida):
     mundo, cfg, conn, _, _ = corrida
-    picks = conn.execute("SELECT seleccion, ev, umbral_edge FROM picks").fetchall()
+    picks = conn.execute("SELECT seleccion, cuota_sugerida, p_adj, ev, umbral_edge FROM picks").fetchall()
     assert picks and {p["seleccion"] for p in picks} <= {"1X2:1", "OU:2.5:over"}
     assert all(p["ev"] >= p["umbral_edge"] for p in picks)
+    assert [p["ev"] for p in picks] == pytest.approx([p["p_adj"] * float(p["cuota_sugerida"]) * 0.93 - 1 for p in picks])      # neto
 
 
 def test_panel_detalle_y_picks_coinciden_en_umbral_y_valor(corrida, monkeypatch):
@@ -139,7 +141,7 @@ def test_panel_detalle_y_picks_coinciden_en_umbral_y_valor(corrida, monkeypatch)
         df = reales(c, pid)
         ref, goles = df["casa"] == "pinnacle", df["seleccion"].str.startswith("OU:")
         sin_ref = ref & (goles if fuente[pid] == "mixta" else fuente[pid] == "consenso")
-        df.loc[(df["casa"] == "bet365") & df["seleccion"].isin(["1X2:2", "OU:2.5:over"]), "cuota"] *= 1.16
+        df.loc[(df["casa"] == "bet365") & df["seleccion"].isin(["1X2:2", "OU:2.5:over"]), "cuota"] *= paga(1.16)
         return pd.concat([df[~sin_ref], *(df[ref].assign(casa=x) for x in ("casa_a", "casa_b", "casa_c"))], ignore_index=True)
 
     monkeypatch.setattr(repo, "cuotas_vigentes", cuotas)
@@ -154,7 +156,7 @@ def test_panel_detalle_y_picks_coinciden_en_umbral_y_valor(corrida, monkeypatch)
 
     vistos, frenadas = set(), 0
     for pid, ctx in ctxs.items():
-        picks = {x["seleccion"]: x["umbral"] for x in prediccion.simples(ctx, cfg)}
+        picks = {x["seleccion"]: x["umbral"] for x in prediccion.simples(ctx, cfg, perfil=MX)}
         vetadas = set(ctx.crs.selecciones_vetadas) if ctx.crs.veto else set()
         for s, m in det[pid].items():
             directo = fuente[pid] == "pinnacle" or (fuente[pid] == "mixta" and s.startswith("1X2"))
@@ -162,6 +164,9 @@ def test_panel_detalle_y_picks_coinciden_en_umbral_y_valor(corrida, monkeypatch)
             vistos.add((fuente[pid], s, esperado))
             assert m["umbral"] == pytest.approx(esperado), (fuente[pid], s)
             assert m["clasificacion"] != "valor" or m["p_adj"] >= 0.30
+            neta = m["cuota_casa"] * 0.93
+            assert m["ev"] == pytest.approx(m["p_adj"] * (neta - 1) - (1 - m["p_adj"] - m["p_push"])), (fuente[pid], s)
+            assert m["clasificacion"] != "valor" or m["ev"] >= m["umbral"]
             frenadas += m["ev"] >= m["umbral"] and m["p_adj"] < 0.30
             if s not in vetadas:
                 assert (m["clasificacion"] == "valor") == (s in picks), (fuente[pid], s)
@@ -200,7 +205,8 @@ def test_detalle_y_panel_misma_cuota_justa_y_minima(corrida):
 
 
 def test_el_detalle_cuenta_la_devolucion_en_la_cuota_minima(corrida):
-    """Hándicap entero: a la cuota mínima, el EV que descuenta la devolución es justo el umbral; a la cuota justa, cero."""
+    """Hándicap entero: a la cuota mínima, el EV neto que descuenta la devolución es justo el umbral. La justa no lleva impuestos: ahí la
+    casa no gana ni pierde."""
     mundo, cfg, conn, _, _ = corrida
     dia, ahora = mundo.jornada.tz_convert("America/Mexico_City").date(), mundo.ahora + pd.Timedelta(minutes=1)
     vistas_ = 0
@@ -220,6 +226,6 @@ def test_el_detalle_cuenta_la_devolucion_en_la_cuota_minima(corrida):
             devuelve = a * m["p_push"] + (1 - a) * probabilidad_push(mk, m["seleccion"])
             ev = lambda cuota: gana * (cuota - 1) - (1 - gana - devuelve)                 # noqa: E731
             assert m["p_origen"] == "derivada" and devuelve > 0
-            assert ev(m["cuota_justa"]) == pytest.approx(0, abs=1e-9) and ev(m["cuota_min"]) == pytest.approx(umbral, abs=1e-9)
+            assert ev(m["cuota_justa"]) == pytest.approx(0, abs=1e-9) and ev(m["cuota_min"] * 0.93) == pytest.approx(umbral, abs=1e-9)
             vistas_ += 1
     assert vistas_

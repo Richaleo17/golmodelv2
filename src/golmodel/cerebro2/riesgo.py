@@ -137,10 +137,10 @@ def _g_ev_cons_ticket(t, u) -> GateEval:
     ev = _num(t.p_conservadora, "p_conservadora") * _num(t.cuota_combinada, "cuota_combinada") - 1.0
     um, margen = u["umbral_ev_cons_ticket"], u["ev_cons_aviso_margen"]
     if not ev > um:
-        return GateEval("ev_cons_ticket", "ticket", "FALLA", True, valor=ev, umbral=um, razon=f"EV_cons {ev:.4f} <= {um}")
+        return GateEval("ev_cons_ticket", "ticket", "FALLA", True, valor=ev, umbral=um, razon=f"EV_cons antes de impuestos {ev:.4f} <= {um}")
     if ev <= um + margen:
         return GateEval("ev_cons_ticket", "ticket", "AVISO", True, valor=ev, umbral=um + margen,
-                        razon=f"EV_cons {ev:.4f} dentro del margen de confort ({um}, {um + margen}]")
+                        razon=f"EV_cons antes de impuestos {ev:.4f} dentro del margen de confort ({um}, {um + margen}]")
     return GateEval("ev_cons_ticket", "ticket", "OK", True, valor=ev, umbral=um)
 
 
@@ -234,7 +234,7 @@ def _g_calibracion_nivel(p) -> GateEval:
 def _g_ev_cons_pierna(p, u) -> GateEval:
     ev = _num(p.p_conservadora, "p_conservadora") * _num(p.cuota, "cuota") - 1.0
     if not ev > u["ev_cons_pierna_min"]:
-        return GateEval("ev_cons_pierna", "seleccion", "FALLA", True, valor=ev, umbral=u["ev_cons_pierna_min"], razon=f"EV_cons {ev:.4f} <= {u['ev_cons_pierna_min']}")
+        return GateEval("ev_cons_pierna", "seleccion", "FALLA", True, valor=ev, umbral=u["ev_cons_pierna_min"], razon=f"EV_cons antes de impuestos {ev:.4f} <= {u['ev_cons_pierna_min']}")
     return GateEval("ev_cons_pierna", "seleccion", "OK", True, valor=ev, umbral=u["ev_cons_pierna_min"])
 
 

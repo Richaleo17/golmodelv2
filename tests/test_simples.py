@@ -2,10 +2,14 @@
 
 Los valores esperados están calculados a mano con la política de `config.yaml`: umbral de EV 4%, +2 puntos si α no está
 calibrado y +2 si no hay casa de referencia, un cuarto de Kelly, 1u = 1% de la banca y tope de 2u por simple.
+
+Las cuentas usan lo que se cobra: `_cuota(2.0)` es la cuota de la casa que deja 2.00 después de impuestos. Cada prueba corre con el
+perfil del repo (7 % sobre el pago) y sin impuestos, donde la cuota publicada es la que se cobra: el resultado tiene que ser el mismo.
 """
 from __future__ import annotations
 
 import copy
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -13,14 +17,30 @@ import pytest
 from golmodel.config import cargar
 from golmodel.modelos import crs as crs_mod
 from golmodel.motor.bankroll import Apuesta, asignar_exposicion
-from golmodel.servicios.prediccion import simples
+from golmodel.servicios import prediccion
+from tests.impuestos import MX, SIN, paga
 from tests.test_fase4 import _entrada
 
 CFG = cargar()
 SIN_RIESGO = crs_mod.ResultadoCRS(version="crs_v1", favorito="local", p_favorito_referencia=0.60, total=0, alerta="BAJA")
+PERFIL = MX
 
 
-def _cuota(cuota: float, vigente: bool = True) -> dict:
+@pytest.fixture(autouse=True, params=[MX, SIN], ids=["neto", "sin impuestos"])
+def perfil(request, monkeypatch):
+    monkeypatch.setitem(globals(), "PERFIL", request.param)
+    return request.param
+
+
+def simples(ctx, cfg=CFG, avisos=None) -> list[dict]:
+    return prediccion.simples(ctx, cfg, avisos, perfil=PERFIL)
+
+
+def _cuota(neta: float, vigente: bool = True) -> dict:
+    return _publicada(paga(neta, PERFIL), vigente)
+
+
+def _publicada(cuota: float, vigente: bool = True) -> dict:
     return {"cuota": cuota, "cuota_id": 1, "casa_id": 1, "vigente": vigente, "casa": "manual"}
 
 
@@ -64,6 +84,71 @@ def test_stake_con_devolucion():
     (x,) = simples(_ctx({s: _sel(0.45, pierde=0.35)}, {s: _cuota(1.9)}), CFG)
     assert x["ev"] == pytest.approx(0.055) and x["kelly"] == pytest.approx(0.0763889, abs=1e-6)
     assert x["stake_u"] == 1.91
+
+
+def test_el_crecimiento_que_ordena_los_picks_es_el_de_lo_que_se_cobra():
+    # 1.5u es 1.5 % de la banca: 0.53 · ln(1.015) + 0.47 · ln(0.985). Con devolución, 1.91u: 0.45 · ln(1 + 0.9 · 0.0191) + 0.35 · ln(0.9809)
+    (x,) = _uno(0.53, 2.0)
+    assert x["log_crec"] == pytest.approx(0.000787555, abs=1e-9)
+    s = "AH:local:-1.0"
+    (x,) = simples(_ctx({s: _sel(0.45, pierde=0.35)}, {s: _cuota(1.9)}), CFG)
+    assert x["log_crec"] == pytest.approx(0.000920099, abs=1e-9)
+
+
+def test_un_ev_bruto_de_6_por_ciento_no_es_pick(perfil):
+    """p 0.50 a 2.12: sin impuestos deja 6 %; con 7 % se cobra 1.9716 y deja −1.42 %."""
+    r = simples(_ctx({"1X2:1": _sel(0.50)}, {"1X2:1": _publicada(2.12)}))
+    assert [(x["ev"], x["cuota"]) for x in r] == ([] if perfil is MX else [(pytest.approx(0.06), 2.12)])
+
+
+def test_el_pick_guarda_la_cuota_que_publica_la_casa_y_el_valor_neto():
+    # p 0.55 a 2.10: neta 1.953; EV = 0.55 · 1.953 − 1 = 0.07415; Kelly = 0.07415 / 0.953 = 0.0778; un cuarto, 1.945u
+    (x,) = prediccion.simples(_ctx({"1X2:1": _sel(0.55)}, {"1X2:1": _publicada(2.10)}), CFG, perfil=MX)
+    assert x["cuota"] == 2.10 and x["ev"] == pytest.approx(0.07415) and x["kelly"] == pytest.approx(0.0778069, abs=1e-6)
+    assert x["stake_u"] == 1.945
+
+
+@pytest.mark.parametrize("cuota", [1.01, 1.05, 1.07, 1 / 0.93])
+def test_si_ni_ganando_se_recupera_lo_apostado_no_hay_pick_ni_aviso(cuota):
+    """Cuota neta de 1 o menos: el dato es válido, solo que no hay apuesta."""
+    avisos = []
+    for s, sel in (("1X2:1", _sel(0.98)), ("AH:local:-1.0", _sel(0.90, pierde=0.05))):
+        assert prediccion.simples(_ctx({s: sel}, {s: _publicada(cuota)}), CFG, avisos, perfil=MX) == []
+    assert avisos == []
+
+
+def test_ninguna_simple_tiene_ev_neto_bajo_su_umbral():
+    vistas = 0
+    for i in range(6, 19):
+        for k in range(0, 60):
+            p, cuota = i / 20, 1.02 + 0.07 * k
+            for calibrado in (True, False):
+                neto = p * cuota * 0.93 - 1
+                r = prediccion.simples(_ctx({"1X2:1": _sel(p, calibrado=calibrado)}, {"1X2:1": _publicada(cuota)}), CFG, perfil=MX)
+                assert bool(r) is (neto >= (0.04 if calibrado else 0.06)), (p, cuota)
+                vistas += bool(r)
+    assert vistas > 100
+
+
+def _guardado(p: float, push: float, cuota: float, s: str, cuenta) -> dict:
+    """Un pick como queda en la tabla: el EV exacto y la cuota con tres decimales."""
+    ev = prediccion.ev_neto(p, cuota, cuenta, p_pierde=None if s == "1X2:1" else 1 - p - push)
+    return {"seleccion": s, "p_adj": p, "p_push": push, "cuota_sugerida": Decimal(str(round(cuota, 3))), "ev": ev}
+
+
+def test_se_reconoce_con_que_cuenta_se_registro_cada_pick():
+    """El EV guardado, con su propia probabilidad y su propia cuota, dice si se registró neto o antes de descontar impuestos."""
+    vistos = {"neto": 0, "bruto": 0}
+    for i in range(30, 98, 2):
+        for k in range(1, 40):
+            for s, push in (("1X2:1", 0.0), ("AH:local:-1.0", 0.4 * (1 - i / 100))):
+                p, cuota = i / 100, 1.02 + 0.0977 * k
+                for nombre, cuenta in (("neto", MX), ("bruto", prediccion.EN_BRUTO)):
+                    pk = _guardado(p, push, cuota, s, cuenta)
+                    if pk["ev"] >= 0.04:                                             # solo se guardan los que tienen valor
+                        assert prediccion._cuenta_del_pick(pk, MX) is cuenta, (p, push, cuota, nombre)
+                        vistos[nombre] += 1
+    assert min(vistos.values()) > 500
 
 
 # ------------------------------------------------------------------ umbral y recargos
@@ -111,13 +196,13 @@ def test_simples_aplica_valor_p_min():
 
 def test_p_minima_con_devolucion_usa_la_p_de_ganar():
     s = "AH:local:-1.0"
-    assert simples(_ctx({s: _sel(0.28, pierde=0.50)}, {s: _cuota(3.2)}), CFG) == []                 # EV 11.6%
+    assert simples(_ctx({s: _sel(0.28, pierde=0.50)}, {s: _cuota(3.2)})) == []                 # EV 11.6%
     assert len(simples(_ctx({s: _sel(0.32, pierde=0.50)}, {s: _cuota(3.2)}), CFG)) == 1
 
 
 def test_sin_cuota_vigente_o_sin_probabilidad_de_decision_no_hay_pick():
-    assert simples(_ctx({"1X2:1": _sel(0.60)}, {"1X2:1": _cuota(2.0, vigente=False)}), CFG) == []
-    assert simples(_ctx({"1X2:1": _sel(None)}, {"1X2:1": _cuota(2.0)}), CFG) == []
+    assert simples(_ctx({"1X2:1": _sel(0.60)}, {"1X2:1": _cuota(2.0, vigente=False)})) == []
+    assert simples(_ctx({"1X2:1": _sel(None)}, {"1X2:1": _cuota(2.0)})) == []
 
 
 # ------------------------------------------------------------------ datos no válidos
@@ -132,7 +217,7 @@ NAN, INF = float("nan"), float("inf")
 ])
 def test_una_seleccion_con_datos_no_validos_se_omite_con_aviso_y_las_demas_siguen(s, sel, cuota):
     avisos = []
-    ctx = _ctx({s: sel, "OU:2.5:over": _sel(0.60)}, {s: _cuota(cuota), "OU:2.5:over": _cuota(2.0)})
+    ctx = _ctx({s: sel, "OU:2.5:over": _sel(0.60)}, {s: _publicada(cuota), "OU:2.5:over": _cuota(2.0)})
     ctx.partido = {"id": 7}
     r = simples(ctx, CFG, avisos)
     assert [(x["seleccion"], x["stake_u"]) for x in r] == [("OU:2.5:over", 2.0)]

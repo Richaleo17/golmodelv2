@@ -7,6 +7,7 @@ import pytest
 
 from golmodel.config import cargar
 from golmodel.motor.valor import Umbral, clasificar, cuota_minima, ev, p_suficiente, umbral_efectivo
+from tests.impuestos import SIN
 
 CFG = cargar()
 
@@ -66,8 +67,8 @@ def test_sin_p_minima_no_hay_valor_con_ningun_ev():
 @pytest.mark.parametrize("p", [0.05, 0.30, 0.5, 0.97])
 @pytest.mark.parametrize("umbral", [0.04, 0.06, 0.08])
 def test_en_la_cuota_minima_el_ev_es_el_umbral(p, umbral):
-    assert ev(p, cuota_minima(p, umbral)) == pytest.approx(umbral, abs=1e-12)
+    assert ev(p, cuota_minima(p, umbral, perfil=SIN)) == pytest.approx(umbral, abs=1e-12)
 
 
 def test_sin_probabilidad_no_hay_cuota_minima():
-    assert cuota_minima(0.0, 0.04) is None
+    assert cuota_minima(0.0, 0.04, perfil=SIN) is None

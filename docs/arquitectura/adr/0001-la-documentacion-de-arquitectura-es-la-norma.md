@@ -15,7 +15,7 @@
 ## Decisión
 1. `docs/arquitectura/` es la norma del proyecto. Toda funcionalidad nueva se apega a ella.
 2. Toda persona o IA la lee antes de cambiar código (`CLAUDE.md` y `AGENTS.md` en la raíz lo exigen).
-3. Las reglas que se pueden comprobar leyendo el código se comprueban en `tests/test_arquitectura.py`. (objetivo)
+3. Las reglas que se pueden comprobar leyendo el código se comprueban en `tests/test_arquitectura.py`.
 4. La deuda que existe el día de publicación queda en listas de **excepciones conocidas que solo pueden encogerse**: la
    prueba falla con una violación nueva y también cuando una excepción deja de existir y no se borra.
 5. Romper una regla o agregar una excepción exige un ADR aprobado por escrito por el dueño.

@@ -15,6 +15,7 @@ from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
 from golmodel.servicios import modelo, sugerencias, vistas
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, alpha_para, calibrar, calibrar_alpha
+from tests.impuestos import MX
 from tests.test_versiones_modelo import bd  # noqa: F401
 
 AVISO = "α sin muestra: se usa el mercado"
@@ -55,7 +56,7 @@ def test_panel_sin_alpha_no_mezcla_modelo():
          "lambda_mercado_local": 1.2, "lambda_mercado_visitante": 1.3, "ajuste_local": 0.0, "ajuste_visitante": 0.0,
          "solo_mercado": False, "cr_scores": {}, "crs_total": 20.0, "crs_alerta": "BAJA", "crs_veto": False,
          "crs_selecciones_vetadas": []}
-    info = sugerencias.analizar_partido(f, {}, {1: 30.0, 2: 30.0}, {}, {}, cargar(), ZoneInfo("America/Mexico_City"))
+    info = sugerencias.analizar_partido(f, {}, {1: 30.0, 2: 30.0}, {}, {}, cargar(), ZoneInfo("America/Mexico_City"), perfil=MX)
     assert info["over25"] == probabilidad(m_mercado, "OU:2.5:over")
     assert info["btts"] == probabilidad(m_mercado, "BTTS:si")
     assert info["_piernas"] and all(x.p == probabilidad(m_mercado, x.seleccion) for x in info["_piernas"])

@@ -2,7 +2,7 @@
 
 El calendario y las cuotas llegan por un proveedor que imita a The Odds API (nombres en formato propio),
 la casa de referencia (Pinnacle) cotiza las probabilidades verdaderas + 3% de margen y una casa de
-ejecución (Bet365) paga de más en algunos mercados.
+ejecución (Bet365) paga de más en algunos mercados: 8 % sobre la referencia después de impuestos.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from golmodel.ingesta.proveedores.cadena import Cadena, Eslabon, Interruptor, va
 from golmodel.ingesta.tipos import Capacidad, CuotaExterna, PartidoExterno
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
+from tests.impuestos import paga
 
 LIGAS = ["EPL", "LL", "MX1", "MLS", "BUN"]
 INICIO = datetime(2024, 8, 3, 15, 0, tzinfo=timezone.utc)
@@ -68,7 +69,7 @@ class Mundo:
         out = []
         for r in self.hoy[s.liga].itertuples():
             for sel, c in self.cuotas_ref(s.liga, r).items():
-                for casa, f in (("pinnacle", 1.0), ("bet365", 1.08 if (self.sobrepago and sel == "1X2:1") else 0.96)):
+                for casa, f in (("pinnacle", 1.0), ("bet365", paga(1.08) if (self.sobrepago and sel == "1X2:1") else 0.96)):
                     out.append(CuotaExterna("odds_api", casa, sel, round(max(1.01, c * f), 3), tipo, self.ahora,
                                             nombre_odds(r.local), nombre_odds(r.visitante), r.inicio.to_pydatetime()))
         return out

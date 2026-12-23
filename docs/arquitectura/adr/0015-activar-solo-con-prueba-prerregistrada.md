@@ -1,6 +1,7 @@
 # ADR 0015 · Nada que cambie una probabilidad mostrada o un stake se activa sin prueba prerregistrada
 
-- **Estado:** propuesto. Todo es objetivo; falta la firma del dueño.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
+  Todo es objetivo.
 - **Fecha:** 2026-12-21
 - **Reglas que toca:** R32 (nueva)
 

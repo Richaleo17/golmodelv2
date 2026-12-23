@@ -76,6 +76,7 @@ def poblada(crear):
     with db.conectar(dsn) as c:
         _partidos(c)
         _poblar(c)
+        c.execute("INSERT INTO acciones_admin (actor, accion, objeto) VALUES ('admin', 'usuario_alta', 'usuario:1')")
     return dsn
 
 
@@ -88,12 +89,22 @@ def bd(poblada):
     c.close()
 
 
+def _carpeta(destino: Path, entra) -> Path:
+    destino.mkdir()
+    for f in migraciones.DIRECTORIO.glob("*.sql"):
+        if entra(f.name):
+            (destino / f.name).write_bytes(f.read_bytes())
+    return destino
+
+
 @pytest.fixture
 def sin_la_024(tmp_path) -> Path:
-    for f in migraciones.DIRECTORIO.glob("*.sql"):
-        if f.name < MIGRACION:
-            (tmp_path / f.name).write_bytes(f.read_bytes())
-    return tmp_path
+    return _carpeta(tmp_path / "sin_la_024", lambda nombre: nombre < MIGRACION)
+
+
+@pytest.fixture
+def hasta_la_024(tmp_path) -> Path:
+    return _carpeta(tmp_path / "hasta_la_024", lambda nombre: nombre <= MIGRACION)
 
 
 def _partidos(c) -> None:
@@ -151,6 +162,11 @@ def _poblar(c) -> None:
 
 
 # ------------------------------------------------------------------ el catálogo
+# Las que crea una migración posterior a la 024: una base que llega solo hasta la 024 no las tiene.
+POSTERIORES = frozenset(t for f in migraciones.DIRECTORIO.glob("*.sql") if f.name > MIGRACION
+                        for t in re.findall(r"^CREATE TABLE (?:IF NOT EXISTS )?(\w+)", f.read_text(encoding="utf-8"), re.M))
+
+
 def _rechaza(c) -> dict[str, set[str]]:
     """{tabla: qué rechaza siempre}. Solo cuenta un trigger encendido, que actúa antes, sin condición y sobre cualquier columna."""
     r: dict[str, set[str]] = {}
@@ -162,15 +178,17 @@ def _rechaza(c) -> dict[str, set[str]]:
     return r
 
 
-def _faltas(c) -> list[str]:
+def _faltas(c, aun_no: frozenset[str] = frozenset()) -> list[str]:
+    """Lo que no coincide entre las dos listas y el catálogo. `aun_no`: tablas que esa base todavía no debe tener."""
+    inmutables, mutables = INMUTABLES - aun_no, MUTABLES - aun_no
     tablas = {f["t"] for f in c.execute("SELECT oid::regclass::text AS t FROM pg_class WHERE relnamespace = 'golmodel'::regnamespace "
                                         "AND relkind IN ('r', 'p')")}
     rechaza = _rechaza(c)
-    return ([f"{t} no rechaza {op}" for t in sorted(INMUTABLES) for op in ("UPDATE", "DELETE", "TRUNCATE") if op not in rechaza.get(t, ())]
+    return ([f"{t} no rechaza {op}" for t in sorted(inmutables) for op in ("UPDATE", "DELETE", "TRUNCATE") if op not in rechaza.get(t, ())]
             + [f"{t} es nueva: si registra algo mostrado, decidido, apostado o cotizado, nace con sus triggers y entra a la lista de R9 en "
-               "docs/arquitectura/03_datos.md; si no, a MUTABLES en esta prueba" for t in sorted(tablas - INMUTABLES - MUTABLES)]
-            + [f"{t} está en la lista de inmutables o en MUTABLES y no existe" for t in sorted((INMUTABLES | MUTABLES) - tablas)]
-            + [f"{t} lleva triggers de inmutabilidad y no está en la lista de R9" for t in sorted(set(rechaza) - INMUTABLES)])
+               "docs/arquitectura/03_datos.md; si no, a MUTABLES en esta prueba" for t in sorted(tablas - inmutables - mutables)]
+            + [f"{t} está en la lista de inmutables o en MUTABLES y no existe" for t in sorted((inmutables | mutables) - tablas)]
+            + [f"{t} lleva triggers de inmutabilidad y no está en la lista de R9" for t in sorted(set(rechaza) - inmutables)])
 
 
 def test_toda_tabla_inmutable_tiene_trigger_de_update_delete_y_truncate(bd):
@@ -286,7 +304,7 @@ def test_los_comandos_documentados_se_detienen_en_el_primer_error():
 def _foto(dsn: str) -> tuple[dict, set[str]]:
     """(todo lo que la migración no debe cambiar, sus triggers)."""
     with db.conectar(dsn) as c:
-        filas = {t: c.execute(f"SELECT array_agg((ctid, xmin)::text ORDER BY ctid) AS f FROM {t}").fetchone()["f"] for t in INMUTABLES}
+        filas = {t: c.execute(f"SELECT array_agg((ctid, xmin)::text ORDER BY ctid) AS f FROM {t}").fetchone()["f"] for t in INMUTABLES - POSTERIORES}
         otros = {q: sorted(map(str, c.execute(q).fetchall())) for q in (
             "SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = 'golmodel'",
             "SELECT conrelid::regclass::text, pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'golmodel'::regnamespace",
@@ -296,24 +314,24 @@ def _foto(dsn: str) -> tuple[dict, set[str]]:
     return {"filas": filas, **otros}, triggers
 
 
-def test_la_migracion_solo_agrega_triggers_y_se_puede_repetir(crear, sin_la_024):
+def test_la_migracion_solo_agrega_triggers_y_se_puede_repetir(crear, sin_la_024, hasta_la_024):
     dsn = crear(sin_la_024)
     with db.conectar(dsn) as c:
         _partidos(c)
         _poblar(c)
     antes, triggers = _foto(dsn)
     with db.conectar(dsn) as c:
-        assert migraciones.aplicar(c) == [MIGRACION]
-        assert _faltas(c) == []
+        assert migraciones.aplicar(c, hasta_la_024) == [MIGRACION]
+        assert _faltas(c, POSTERIORES) == []
     despues, ahora = _foto(dsn)
     assert despues == antes and triggers < ahora
-    assert len(ahora - triggers) == len(INMUTABLES) + 2                      # uno de TRUNCATE por tabla y los de las dos de parámetros
+    assert len(ahora - triggers) == len(INMUTABLES - POSTERIORES) + 2                      # uno de TRUNCATE por tabla y los de las dos de parámetros
     with db.conectar(dsn) as c:
         c.execute((migraciones.DIRECTORIO / MIGRACION).read_text(encoding="utf-8"))
     assert _foto(dsn) == (antes, ahora)
 
 
-def test_la_migracion_no_estorba_a_una_corrida_que_ya_empezo(crear, sin_la_024):
+def test_la_migracion_no_estorba_a_una_corrida_que_ya_empezo(crear, sin_la_024, hasta_la_024):
     """En un despliegue, la versión anterior puede estar a la mitad de una corrida: la migración la espera, la corrida termina, y quien
     solo lee no espera a nadie."""
     dsn = crear(sin_la_024)
@@ -325,17 +343,17 @@ def test_la_migracion_no_estorba_a_una_corrida_que_ya_empezo(crear, sin_la_024):
             c.commit()
         corrida.execute("""INSERT INTO versiones_modelo (id, origen, tipo_ajuste, datos_hasta, n_partidos, hiperparametros, config, config_hash,
                                                          codigo_version) VALUES (9, 'produccion', 'diario', now(), 1, '{}', '{}', 'x', 'x')""")
-        migra = hilo.submit(migraciones.aplicar, otra)
+        migra = hilo.submit(migraciones.aplicar, otra, hasta_la_024)
         limite = time.monotonic() + 8
         while not lector.execute("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'versiones_modelo'::regclass) AS e"
                                  ).fetchone()["e"]:
             assert time.monotonic() < limite and not migra.done()
             lector.rollback()
             time.sleep(0.05)
-        assert all(lector.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"] >= 0 for t in INMUTABLES)
+        assert all(lector.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"] >= 0 for t in INMUTABLES - POSTERIORES)
         lector.rollback()
         _poblar(corrida)
         corrida.commit()
         assert migra.result(timeout=20) == [MIGRACION]
     with db.conectar(dsn) as c:
-        assert _faltas(c) == [] and c.execute("SELECT count(*) AS n FROM versiones_modelo").fetchone()["n"] == 3
+        assert _faltas(c, POSTERIORES) == [] and c.execute("SELECT count(*) AS n FROM versiones_modelo").fetchone()["n"] == 3

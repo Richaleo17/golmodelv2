@@ -54,7 +54,7 @@ pytest
 Las de integración necesitan PostgreSQL vía `GOLMODEL_TEST_ADMIN_DSN`; sin él se omiten. Con `GOLMODEL_REQUIRE_DB=1` fallan en vez de omitirse: así corren en GitHub.
 
 - **Solo las que no usan base:** `pytest $(grep -v '^#' tests/suite_rapida.txt)`, o `pytest -m "not base"`.
-- **En cada pull request y en cada cambio a `main`** corren los jobs `pruebas` (todo, con base) y `rapida` (sin base). `tests/exclusiones_ci.txt` lista las pruebas que ahí no bloquean, con su motivo.
+- **En cada pull request y en cada cambio a `main`** corren los jobs `pruebas` (todo, con base), `rapida` (sin base) y `arquitectura` (las reglas de `docs/arquitectura/`, sin base). Render despliega cuando pasan **todos**, no solo `pruebas`. `tests/exclusiones_ci.txt` lista las pruebas que ahí no bloquean, con su motivo.
 - **`pruebas` suma seis partes.** La suite corre repartida en `parte 1` a `parte 6`, al mismo tiempo; si `pruebas` sale en rojo, la falla está en la parte en rojo; si ninguna parte está en rojo, falló la suma y el motivo sale en el propio job `pruebas`. GitHub crea ese check cuando terminan las partes. Para repetir una en tu computadora: `pytest --parte=2/6` (con la misma base de pruebas). Un archivo de prueba nuevo entra solo. Si las partes se acercan a su tope de 30 minutos, se agrega una en `.github/workflows/pruebas.yml`: el número en `matrix` y su línea en `outputs`.
 - **Cada noche** corre `nocturna`: todo, también las excluidas. Es informativa: si algo falla lo deja como aviso en la pestaña Actions y no detiene despliegues.
 
@@ -103,6 +103,31 @@ Imprime un enlace `https://algo.trycloudflare.com`: ábrelo en el celular o mán
 **Para dejarla solo en tu computadora y sin contraseña:** pon `UI_BIND=127.0.0.1` en el `.env` y reinicia.
 
 **Qué no se expone:** la base de datos y la API interna siguen cerradas a tu computadora; solo la pantalla (puerto 8501) está abierta, y con contraseña.
+
+### Códigos personales
+Para saber quién entra y poder sacar a una sola persona, dale su propio código en lugar de la contraseña de consulta. Se manejan en la app del celular, como administrador: **Datos → Accesos**.
+- **Crear:** escribe el nombre y toca «Crear código». El código se muestra una sola vez; entrégaselo en privado. Sirve para entrar las veces que haga falta, solo de consulta.
+- **Caducan.** Cada código vale 90 días (`usuarios.codigo_dias` en `config/config.yaml`; cambiarlo no mueve los que ya diste). La lista dice cuándo vence cada uno y marca con ⚠ los que vencen en 14 días o menos. Al vencer, la persona sale y la pantalla le dice que te pida uno nuevo. Las contraseñas de administrador y de consulta no caducan.
+- **Código nuevo:** antes de que venza, o si alguien más pudo verlo. El anterior deja de servir y se cierran las sesiones de esa persona; entra con el nuevo.
+- **Bloquear:** la deja fuera al instante. «Reactivar» le devuelve el acceso con el mismo código y las sesiones que tenía: si el problema fue que alguien más conoce su código, dale primero un código nuevo y luego reactívala.
+- **Acciones de administración** (abajo, en la misma pantalla): qué cambió el administrador, cuándo, desde qué dispositivo e IP, y qué valor había antes. No se puede borrar ni editar, y nunca guarda códigos ni contraseñas. Lo que haces en la pantalla completa (puerto 8501) sale con dispositivo «otro» y la IP de tu servidor. Las corridas de NFL, tenis y NBA todavía no salen ahí.
+
+Los códigos que ya habías dado antes de que existiera la caducidad vencen 90 días después de instalar esa versión.
+
+### Si alguien tomó el admin
+Úsalo si ves en **Datos → Accesos** una entrada, una persona o un cambio que no reconoces, o si alguien más supo tu contraseña. Sigue el orden: mientras no termines el paso 1, quien entró puede deshacer lo que hagas en los demás.
+
+1. **Cambia las tres llaves de una vez.** En Render: tu servicio → **Environment** → cambia `APP_PASSWORD`, `APP_VIEWER_PASSWORD` y `APP_SECRET`, y guarda **una sola vez**, al final. Las dos contraseñas, nuevas, largas y que no uses en otro lado; `APP_SECRET`, un valor al azar de 32 caracteres o más (el de `openssl rand -hex 32`). Esto cierra todas las sesiones, también la tuya. En tu computadora son las mismas tres líneas en `.env` y después `docker compose up -d --force-recreate`.
+2. **Entra con la contraseña nueva.** Espera a que Render marque el despliegue como «Live» y abre la app. Si todavía entras con la contraseña anterior, el paso 1 no quedó: revísalo antes de seguir.
+3. **Bloquea a quien no reconozcas.** En **Datos → Accesos**, toca «Bloquear» en cada persona que no hayas creado tú. Es necesario aunque ya cambiaste las llaves: los códigos personales no dependen de ellas.
+4. **Dale «Código nuevo» a todas las demás**, sin saltarte a nadie, y entrégalos en privado. Así deja de servir cualquier código que alguien más haya visto o cambiado.
+5. **Revisa «Acciones de administración»** desde el primer día raro y anota lo que no hiciste tú. Cada fila trae el valor anterior:
+   - Un nombre de equipo mal resuelto o un conflicto de resultado: ya no se corrigen desde la pantalla. Guarda la fila (o una captura) y pide la corrección antes de usar los picks de ese partido.
+   - Una cuota manual: captura otra vez la correcta; vale la más reciente. Después, **Datos → Recalcular con mis cuotas**.
+   - Un pick marcado: no se borra; anótalo para no contarlo.
+6. **Comprueba.** En un dispositivo donde tenías la sesión abierta, la app debe pedirte la contraseña. Al día siguiente, en «Últimos accesos» y en «Acciones de administración» solo debe haber cosas tuyas y de tu gente.
+
+Si crees que alguien entró a tu cuenta de **Render** o de **GitHub**, y no solo a la app, empieza por ahí: cambia esa contraseña, activa la verificación en dos pasos y cierra las otras sesiones. Después cambia también las llaves de los proveedores y la contraseña de la base, y sigue los seis pasos.
 
 ## 9a. App del celular (PWA): `http://IP:8000/app/`
 Además de la pantalla completa (Streamlit, puerto 8501), la API sirve una **app pensada para el celular** con el aspecto del v1: tema oscuro, menú inferior y 5 pantallas — **Diario · Qué meter** (ticket V3 y, si lo enciendes, el banner rojo BETA) **· Soñadoras · Cuotas · Datos**. Usa las mismas contraseñas (administrador y consulta).
@@ -172,7 +197,7 @@ docker compose run --rm api python scripts/cargar_historico.py --temporadas 5 --
 
 ## 12. Diario y Qué meter
 - **📅 Diario:** una tarjeta por partido: quién gana (con empate), primer gol (aproximado), «el otro anota», forma reciente (G/E/P), goles esperados y confianza. Las probabilidades mezclan el modelo con el mercado.
-- **🎯 Qué meter:** las jugadas del día con su probabilidad, cuota justa y **cuota mínima** (la más baja a la que vale la pena). Si capturaste las cuotas de tu casa, dice ✅ vale o ❌ no vale. También: partidos que **rompen parlays** (con una alternativa más segura) y tres parlays por perfil (seguro, equilibrado, ambicioso).
+- **🎯 Qué meter:** las jugadas del día con su probabilidad, cuota justa y **cuota mínima** (la más baja que debe publicar tu casa para que valga la pena, con los impuestos ya descontados). Si capturaste las cuotas de tu casa, dice ✅ vale o ❌ no vale. También: partidos que **rompen parlays** (con una alternativa más segura) y tres parlays por perfil (seguro, equilibrado, ambicioso).
 - **Honestidad del panel:** ninguna jugada es segura (82% falla 1 de cada 5). Un parlay que paga 20x acierta ~4 de cada 100; ganar uno así es varianza, no un sistema. «Confianza» mide el respaldo de los datos, no la probabilidad de acertar.
 - **Límite actual:** solo conoce las ligas locales. Champions, Europa League y copas todavía no están: un equipo no rinde igual en liga que en Champions, y eso exige parámetros propios por competición (siguiente paso).
 
@@ -188,7 +213,7 @@ En **🎯 Qué meter → 🎫 Tickets**: las 3 combinaciones MÁS probables de 5
 ## 14. Desplegar en la nube (Render) para consultarlo fuera de casa
 Render sirve **la PWA y la API** (`https://<tu-servicio>.onrender.com/app/`, y `/` redirige ahí) con contraseña; el worker de cierre corre en el mismo contenedor. Streamlit ya no se expone en Render (sigue en tu computadora con `docker compose`).
 Si ya tienes el servicio `golmodelv2` y la base `golmodel-db` creados (no se crea nada nuevo ni se paga de más):
-1. **Rama:** el servicio sigue `main` con el código viejo. Cambia la rama del servicio a `v3` (Settings → Branch) o fusiona `v3` en `main`. Render redespliega solo.
+1. **Rama:** el servicio sigue `main`. Un cambio llega ahí por pull request, y Render lo despliega solo cuando pasan **todas** las comprobaciones de GitHub de ese commit (`pruebas`, `rapida` y `arquitectura`). Si una queda en rojo, sigue corriendo la versión anterior.
 2. **Variables** (Environment del servicio, **nunca en el chat ni en el repo**): `APP_PASSWORD` (admin), `APP_VIEWER_PASSWORD` (solo consulta), `APP_SECRET` (**obligatoria**: la llave que firma las sesiones, un valor al azar de **16 caracteres o más**, como el que da `openssl rand -hex 32`; si alguna vez pegaste un enlace con `?s=admin…` en un chat, **rota `APP_SECRET`**: invalida esos enlaces), `API_FOOTBALL_KEY`, `ODDS_API_KEY`, `FOOTBALL_DATA_ORG_KEY` y `ANTHROPIC_API_KEY` (lectura de capturas en Cuotas; opcional `ANTHROPIC_MODEL`). Sin `APP_PASSWORD`, sin `APP_SECRET` o con una de menos de 16 caracteres la API responde 503 a propósito: la pantalla de acceso y el log del servicio («ACCESO CERRADO») dicen cuál revisar. Para ver el largo de la tuya sin mostrarla, en la pestaña Shell: `printenv APP_SECRET | tr -d '\n' | wc -c`. En Render, `UI_BIND` nunca abre la app sin contraseña.
 3. Las migraciones se aplican solas al desplegar, antes de que la app arranque. Si una falla, el despliegue no arranca y el log del servicio dice cuál y por qué («ARRANQUE DETENIDO»). De la que falló no queda nada; se corrige el archivo y se vuelve a desplegar. Abre `https://<tu-servicio>.onrender.com/app/`, entra y revisa **Datos → Llaves del servidor**.
 4. **Calibrador validado:** el backtest real corrió en tu Mac, así que la versión `oos_real` vive en tu base local. Sin ella, Render queda en calibración provisional (Beta no se activa). Para llevarla, desde la carpeta del proyecto en tu Mac (Docker corriendo y la app de Render ya desplegada una vez, para que existan las tablas): `bash scripts/copiar_calibracion_a_render.sh`. Te pide la External Database URL de Render (Render → `golmodel-db` → Connect → External) con entrada oculta, inserta solo esa versión (no duplica si lo repites) y verifica que coincide con la local. Después, en la app, **Datos → Actualizar datos → Recalcular con mis cuotas** para que los tickets salgan ya con la calibración validada. Límite honesto: la calibración se ajustó con los datos de tu base local; si el histórico de Render difiere mucho del tuyo, los números cambian algo.
@@ -228,7 +253,7 @@ Todo esto son **módulos paralelos**: Dixon-Coles (1X2 y goles), los tickets V3 
 
 **SGP correlacionado** (`motor/dependencia_mercados.py`). Simula el partido completo: marcador de Dixon-Coles, córners ligados a los goles por una cópula con la correlación **medida** en el histórico, goles del jugador por reparto de los de su equipo y tiros al arco ligados a los goles de su equipo. API: `POST /sgp/probabilidad` con `{partido_id, selecciones: ["1X2:1","OU:2.5:over","JUG:123:tiros_arco:2"]}` → conjunta, la ingenua por independencia y el lift.
 
-**Soñadoras analíticas** (pestaña Soñadoras, abajo). Eliges un rango (p. ej. 20x–50x) y se arma el ticket **más probable** dentro de él con goles, córners y jugadores, y su probabilidad real. Etiqueta **De Valor (+EV)** solo si todas las piernas tienen cuota real de casa y el EV con la probabilidad conservadora es positivo; si no, **Ticket de Entretenimiento**. La cuota combinada es teórica: en un SGP la casa paga menos (descuenta la correlación).
+**Soñadoras analíticas** (pestaña Soñadoras, abajo). Eliges un rango (p. ej. 20x–50x) y se arma el ticket **más probable** dentro de él con goles, córners y jugadores, y su probabilidad real. Etiqueta **De Valor (+EV)** solo si todas las piernas tienen cuota real de casa y el EV con la probabilidad conservadora, antes de impuestos, es positivo; si no, **Ticket de Entretenimiento**. La cuota combinada es teórica: en un SGP la casa paga menos (descuenta la correlación).
 
 **NFL** (`motor_nfl/`, pestaña 🏈). Margen ~ Normal con μ = mezcla de Elo (estilo FiveThirtyEight) y EPA por jugada (nflverse); total ~ Normal; σ estimadas con los residuos. Moneyline, spread y totales con push en líneas enteras; cuota de **una** casa (Pinnacle si está). DVOA es de pago y no se usa. «Actualizar NFL» (solo administrador) baja calendario y EPA de nflverse (gratis) y cuotas de The Odds API (≈ 3 créditos, del mismo presupuesto que el fútbol). Límite: los números clave 3 y 7 no se modelan aparte.
 

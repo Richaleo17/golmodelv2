@@ -233,6 +233,12 @@ def test_el_lector_recibe_todos_los_datos_de_estado(ver):
     assert set(a) == set(l) and {k for k in a if a[k] != l[k]} <= {"ahora_local"}
 
 
+def test_estado_dice_con_que_impuestos_se_calcula_el_valor(ver):
+    """También al lector: sin eso no se explican las cuotas mínimas que ve."""
+    for rol in (acceso.ADMIN, acceso.LECTOR):
+        assert ver(rol, "/estado")["impuestos"] == {"perfil": "mx_cdmx", "tasa": 0.07, "base": "pago_bruto", "base_estado": "sin_resolver"}
+
+
 @pytest.mark.parametrize("error", [
     ErrorPermanente("api_football", "HTTP 403 en /fixtures"), ErrorPermanente("api_football", "Free plans do not have access to this season"),
     SinPresupuesto("api_football", "You have reached the request limit for the day"), ErrorTransitorio("understat", "Understat está en mantenimiento ('We will come back soon')"),

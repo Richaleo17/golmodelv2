@@ -1,6 +1,6 @@
 # ADR 0011 · La PWA es la única pantalla; Streamlit se congela
 
-- **Estado:** propuesto. El dueño contestó que sí a la pregunta de fondo el 2026-12-21; falta su firma en el ADR.
+- **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22)
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R8
 

@@ -443,6 +443,11 @@ operacion:
 acceso:
   proxies_confiables: null
 
+# Personas con código propio (usuarios.py). `codigo_dias` = cuántos días vale un código desde que se crea o se cambia (1 a 365). Al vencer, la
+# persona sale y pide uno nuevo. Cambiarlo no mueve los que ya están dados. Las contraseñas compartidas no caducan.
+usuarios:
+  codigo_dias: 90
+
 # ---------------------------------------------------------------------------------------------------------------------------------
 # SELECCIONES NACIONALES con modelo PROPIO (2026-11-13). Antes eran «solo mercado» (α = 0) y no aprendían de sus resultados.
 # Histórico: martj42/international_results (incluye AMISTOSOS). Los resultados que el CSV aún no trae se agregan desde

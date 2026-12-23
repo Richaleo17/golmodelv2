@@ -183,6 +183,7 @@ def test_analizar_coincide_con_el_motor_de_dependencia_llamado_aparte(con, cfg):
     assert c["cuota_justa_conservadora"] == pytest.approx(1 / c["p_conservadora"]) and c["monto"] == 50
     assert all(0 < f["p_mostrar"] < 1 and f["p_modelo"] > 0 and f["cuota_justa"] > 1 for f in ok)
     assert any("PROVISIONAL" in a for a in r["avisos"]) == (r["calibrado_con"] != "oos_real") and any("garantía" in a for a in r["avisos"])
+    assert sum("antes de impuestos" in a and all(x in a for x in ("EV", "cuota mínima", "cuota justa", "stake")) for a in r["avisos"]) == 1
 
 
 def test_analizar_sin_cada_partido_y_stake_de_referencia(con, cfg):  # noqa: F811
@@ -603,6 +604,7 @@ def test_boleto_solo_de_mercado_no_inventa_cota_conservadora_ni_conjunta_calibra
     assert r["conjunta"] is None                                                                           # no hay conjunta calibrada: no se simula una
     cm = r["completo"]
     assert cm["p_conservadora"] is None and cm["ev_conservador"] is None and cm["p_media"] == pytest.approx(r["independiente"]["p_producto"])
+    assert any("antes de impuestos" in a for a in r["avisos"])
     assert cm["ev_media"] == pytest.approx(cm["p_media"] * 2.2 - 1)
 
 

@@ -199,6 +199,10 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   id, bloquear es inmediato (caché de 15 s) y se registra quién entra (login, fallidos, bloqueos y un latido cada 10 min con ruta, IP
   real detrás del proxy y dispositivo). `/admin/*` solo para el administrador; panel en Datos → Accesos. La contraseña compartida de
   lector sigue funcionando (no se puede identificar ni bloquear por separado): quitar `APP_VIEWER_PASSWORD` fuerza el uso de códigos.
+  Desde el 2026-12-22 (migración 025) cada código caduca a los `usuarios.codigo_dias` (90) y el administrador puede cambiarlo: el anterior deja
+  de servir y se cierran sus sesiones (`usuarios_app.tokens_desde` contra la hora del token). Los que ya existían vencen a los 90 días de la
+  migración. Las contraseñas compartidas no caducan. Lo que cambia el administrador queda en `acciones_admin`, en la misma transacción y con el
+  valor anterior; las corridas de NFL, tenis y NBA, cuando tengan su fila en `ejecuciones` (R22).
 * **Alineaciones**: la etapa existía pero nunca guardó nada (0 filas): el plan gratis de API-Football no cubre la temporada actual,
   así que ningún partido vigente tiene `api_football_id` (lesiones tampoco: 0). `jobs/automatico` programa ahora `solo_alineaciones`
   cada 15 min en la ventana de 90 min previa a cada partido con id y sin alineación; no cuesta nada mientras no haya ids. Siguen sin
@@ -709,13 +713,56 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 
 * **Motivo:** la tarjeta del Diario, la jugada, la pierna de parlay y el detalle deben pedir la misma cuota a la misma selección, y el número
   mostrado nunca debe pagar menos que el que hace falta.
-* **Umbral de tarjetas y piernas:** el de la selección que las respalda (`servicios/prediccion.py::p_decision`), no el 4 % base. Lo que sale
-  solo de un modelo (primer gol, córners, tarjetas y todo partido sin cuotas) lleva los dos recargos: 8 %. Ninguna mínima baja con este cambio.
+* **Umbral de tarjetas y piernas de fútbol:** el de la selección que las respalda (`servicios/prediccion.py::p_decision`), no el 4 % base. Lo
+  que sale solo de un modelo (primer gol, córners, tarjetas y todo partido sin cuotas) lleva los dos recargos: 8 %. Ninguna mínima baja con
+  este cambio. NFL, NBA y tenis conservan el 4 % base.
 * **Devolución:** la mínima es `1 + (umbral + p_pierde) / p_gana`. Sin devolución posible es `(1 + umbral) / p`, como antes.
 * **Redondeo:** hacia arriba, en decimal y en americano (`momios.py::momio_minimo`): 1.5032 se muestra 1.51 y −198. Lo hace el servidor
   (`cuota_min_mostrar` y `momio_min`); las pantallas solo lo pintan.
 * **Detalle (`/dia`):** la cuota justa de una selección sin precio propio sale de la misma probabilidad que el panel; `p_origen` dice cuál es.
 * **Impuestos (ADR 0016):** `config/casas.yaml` guarda el perfil `mx_cdmx` y `motor/valor.py` y `motor/bankroll.py` ya tienen las
-  cuentas netas, pero nadie las usa. EV, umbral, stake y cuota mínima siguen en bruto hasta el cambio que las aplique. El dueño firmó el ADR el
-  2026-12-22.
+  cuentas netas; las aplica el cambio del 2026-12-22, el día en que el dueño firmó el ADR.
+* **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 · El valor, el stake y la cuota mínima ya descuentan los impuestos
+
+* **Motivo:** se decide con lo que de verdad se cobra (ADR 0016). Con `mx_cdmx` la casa retiene 7 % de todo lo que paga: una cuota de 1.50
+  deja 1.395.
+* **Qué es neto:** EV, umbral, «con valor», Kelly, stake y cuota mínima en picks, «Qué meter», Diario, detalle, mosaicos y piernas de parlay.
+  También el EV de la tabla de la NFL y la cuota mínima de las piernas de NFL, NBA y tenis. Los umbrales no cambian.
+* **Qué se ve:** las cuotas siguen siendo las que publica la casa. La cuota mínima es la que hay que buscar ahí: sube 7.5 % (1 / 0.93).
+* **Una sola vez:** la cuota mínima de una pierna vale para apostarla sola. En un parlay el impuesto va sobre el pago del boleto completo.
+* **Una devolución** regresa lo apostado sin retención. Una cuota que después de impuestos queda en 1 o menos no tiene valor ni stake.
+* **Picks abiertos al cambiar:** la tabla no dice con qué cuenta nació un pick, pero su EV guardado solo sale de una. Los registrados en bruto
+  se siguen revaluando en bruto, contra el umbral con el que nacieron, hasta su partido. Pasarlos a neto los cerraría casi todos sin que
+  hubiera cambiado ni el precio ni la probabilidad. Su stake no cambia.
+* **Medir por separado:** la huella que guarda cada pick (`config_hash`) incluye la base y la tasa del perfil; la del modelo no.
+* **Siguen antes de impuestos, y la pantalla y la API lo dicen:** el EV y el stake del Ticket V3. Sus umbrales están prerregistrados y no se
+  pueden mover sin su propio cambio. También siguen en bruto las soñadoras, los boletos leídos, la ganancia de los parlays, la liquidación y el
+  backtest.
+* **`config/casas.yaml` estricto:** una clave repetida o un perfil con nombre que no es texto detienen la carga y dicen cuál es.
+* **EV sospechoso:** mide cuánto se aleja la cuota de la probabilidad, para dudar del dato. Se compara sin impuestos, como antes.
+* **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 (b) · La configuración se valida al cargar, con topes de dinero escritos
+
+* **Qué hace:** `config.py` compara `config/config.yaml` y `config/v3_umbrales.yaml` con un esquema (`ESQUEMA`, `ESQUEMA_V3`): claves, tipos y
+  rangos. Si algo no cuadra no carga, y el mensaje trae todas las fallas juntas: archivo, clave y qué hacer.
+* **Detiene la carga:** una clave desconocida o repetida, una que se usa y falta, un tipo o un rango imposible, un decimal con coma.
+* **No la detiene:** que falte una clave que ningún código lee. Esas claves se siguen aceptando hasta que se borren.
+* **Política de topes** (invariantes 4, 5 y 10). El archivo puede ser más prudente, nunca pasarse:
+
+| Qué | Tope |
+|---|---|
+| Fracción de Kelly en simples / en parlays (también en modo Beta) | 0.25 / 0.10 |
+| Stake máximo por simple / por parlay (también las soñadoras) | 2u / 0.5u |
+| Exposición diaria | 5u |
+| 1u, como parte de la banca | 5 % |
+| Casas para el consenso, en los dos archivos | 3 o más |
+| Recargo del umbral sin la casa de referencia | 0.02 o más |
+| Reserva de cada proveedor | hasta 30 % de su plan |
+
+* **Cómo se cambia un tope:** primero aquí, con su motivo, y después en `config.py` y `tests/test_config.py`.
+* **Casas:** la de ejecución y las listas de casas se pasan a minúsculas al cargar.
+* **Ningún valor cambió:** lo cargado y su huella son los mismos que antes.
 * **Datos ya guardados:** no se tocan.

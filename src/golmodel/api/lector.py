@@ -108,7 +108,8 @@ def _igual(x):
 
 ESTADO = {
     **dict.fromkeys(("ahora_local", "frescura", "consumo_api", "ejecucion_en_curso", "alias_pendientes", "conflictos_abiertos", "modelo", "crs_modo_ajuste",
-                     "casa_manual", "ejecuciones_interrumpidas", "cobertura_ligas", "calibracion", "ligas_sin_historico", "cobertura_xg", "llaves"), _igual),
+                     "casa_manual", "impuestos", "ejecuciones_interrumpidas", "cobertura_ligas", "calibracion", "ligas_sin_historico",
+                     "cobertura_xg", "llaves"), _igual),
     "alertas": _frases,
     "interruptores": _pausas,
     "ultima_ejecucion": lambda e: ejecucion(e) if e else None,

@@ -41,8 +41,9 @@
 
 ## Antes de terminar: OBLIGATORIO
 
-1. Cuando exista `tests/test_arquitectura.py`, debe pasar **sin agregar excepciones**; si arreglaste una excepción
-   conocida, bórrala de la lista. Mientras no exista (objetivo), repasa a mano la tabla de reglas del README de la norma.
+1. `python -m pytest -q tests/test_arquitectura.py` pasa **sin agregar excepciones** (tarda segundos y no usa base). Si
+   arreglaste una excepción conocida, bórrala de `CONOCIDAS` y de `tests/arquitectura_linea_base.json`. Lo que la prueba
+   no ve se repasa a mano: la lista está en `docs/arquitectura/09_proceso_de_cambio.md`.
 2. Corre las pruebas del área que tocaste: `python -m pytest -q tests/<archivo>`. La suite rápida
    (`tests/suite_rapida.txt`) no necesita base. La suite completa tarda varios minutos y también corre en cada PR;
    córrela entera si el cambio toca modelo, dinero, liquidación, base, jobs o pipeline.

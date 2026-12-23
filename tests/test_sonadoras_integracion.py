@@ -150,7 +150,7 @@ def test_la_ui_muestra_probabilidad_real_estado_y_que_no_es_promovible(entorno, 
     tarjeta = next(m.value for m in at.markdown if m.value.startswith('<div class="parlay"><h4>🎰'))
     assert "Probabilidad real:" in tarjeta and "no promovible" in tarjeta and "nunca APROBADA" in tarjeta
     assert "Stake 0.10 u" in tarjeta and "fijo simbólico (sin Kelly)" in tarjeta
-    assert "Ese EV es optimista" in tarjeta and "EV según el modelo" in tarjeta
+    assert "Ese EV es optimista" in tarjeta and "EV antes de impuestos según el modelo" in tarjeta
 
 
 def test_la_ui_permite_un_monto_propio_y_lo_manda_a_la_api(entorno, bd, monkeypatch):  # noqa: F811

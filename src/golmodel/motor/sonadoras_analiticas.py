@@ -148,11 +148,11 @@ def construir(cands: list[CandidataExt], partidos: list[dm.PartidoExt], sampler:
         ev_c, ev_m = r.p_conservadora * C - 1.0, r.p_media * C - 1.0
         todas_reales = all(c.con_cuota_real for c in combo)
         if todas_reales and ev_c > float(sc["umbral_ev_valor"]):
-            etq, mot = VALOR, f"EV conservador {ev_c:+.1%} con cuotas reales de casa"
+            etq, mot = VALOR, f"EV conservador antes de impuestos {ev_c:+.1%} con cuotas reales de casa"
         elif not todas_reales:
             etq, mot = ENTRETENIMIENTO, "hay piernas sin cuota de casa (se usó la cuota justa): no se puede afirmar valor"
         else:
-            etq, mot = ENTRETENIMIENTO, f"EV conservador {ev_c:+.1%}: la casa tiene ventaja"
+            etq, mot = ENTRETENIMIENTO, f"EV conservador antes de impuestos {ev_c:+.1%}: la casa tiene ventaja"
         finales.append(TicketAnalitico(tuple(sorted(combo, key=lambda c: (c.partido_id, c.seleccion))), C, r.p_media, r.p_conservadora,
                                        r.p_independencia, r.lift, (float(r.ic[0]), float(r.ic[1])), ev_c, ev_m, etq, mot,
                                        len({c.partido_id for c in combo}), (1.0 / r.p_media) if r.p_media > 0 else None))

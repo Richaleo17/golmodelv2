@@ -3,8 +3,8 @@
 Principios de precisión:
 * Toda jugada sugerida usa la probabilidad de DECISIÓN (p_adj = α·modelo + (1−α)·mercado), nunca el
   modelo solo. Sin cuotas de referencia no se sugiere nada (el partido solo aparece en el Diario).
-* Cada jugada trae su «cuota mínima»: la cuota a la que el valor esperado alcanza el umbral. Si tu casa
-  paga menos, no conviene aunque la jugada sea probable.
+* Cada jugada trae su «cuota mínima»: la que tiene que publicar tu casa para que el valor esperado, ya sin impuestos (ADR 0016),
+  alcance el umbral. Si tu casa paga menos, no conviene aunque la jugada sea probable.
 * La «confianza» (0-10) mide cuánto respaldo tienen los datos del partido; NO es la probabilidad de
   acertar. La probabilidad de acertar es la que se muestra en %.
 * Las combinadas ya NO se arman aquí: el ticket (5-8 piernas) lo propone V3 con probabilidad conjunta real (`panel_v3`).
@@ -21,10 +21,11 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from golmodel import repositorio as repo
+from golmodel.casas import PerfilImpuestos, perfil_activo
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import APTAS_PARLAY, CONDICIONES, probabilidad
 from golmodel.momios import cuota_min_mostrada
-from golmodel.motor.valor import clasificar, cuota_minima, p_suficiente, umbral_sin_mercado
+from golmodel.motor.valor import clasificar, cuota_minima, ev, ev_neto, p_suficiente, umbral_sin_mercado
 from golmodel.servicios import alineaciones
 from golmodel.servicios.prediccion import PDecision, p_decision, vigente
 
@@ -250,7 +251,7 @@ def _porque(jugada: str, p: float, p_mod: float | None, p_mk: float | None, alph
 
 
 def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], forma: dict[int, str],
-                     cuotas_casa: dict[str, dict], cfg: dict, zona: ZoneInfo) -> dict:
+                     cuotas_casa: dict[str, dict], cfg: dict, zona: ZoneInfo, *, perfil: PerfilImpuestos) -> dict:
     cs = cfg["sugerencias"]
     m = np.array(f["matriz"]).reshape(11, 11)
     mm = (matriz_marcadores(f["lambda_mercado_local"], f["lambda_mercado_visitante"], f["rho"]).p
@@ -322,7 +323,8 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
     # tener valor, con el umbral de la selección `s_` que la respalda. El primer gol sale solo del modelo: no tiene selección.
     def _mercado(clave: str, titulo: str, pick: str, p: float, s_: str | None = None) -> dict:
         u = dec(s_).umbral if s_ else umbral_sin_mercado(cfg)
-        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "umbral": u.valor, **cuota_min_mostrada(cuota_minima(p, u.valor)),
+        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "umbral": u.valor,
+                **cuota_min_mostrada(cuota_minima(p, u.valor, perfil=perfil)),
                 "cuota_min_estimada": s_ is None or dec(s_).origen != "propia", "aprox": s_ is None,
                 "nivel": "ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA"}
 
@@ -353,7 +355,7 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
             continue
         jugada, detalle = texto_jugada(s, f["local"], f["visitante"])
         q = cuotas_casa.get(s)
-        ev_ = (p * q["cuota"] - 1) if q else None
+        ev_ = ev_neto(p, q["cuota"], perfil) if q else None
         p_mod, p_mk = p_modelo_mercado(s)
         if solo:
             p_mod = None
@@ -361,11 +363,12 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
                          info["forma"], nom, fav)
         piernas.append(Pierna(
             partido_id=f["partido_id"], liga=f["liga"], partido=f"{f['local']} vs {f['visitante']}", hora=info["hora"],
-            seleccion=s, jugada=jugada, detalle=detalle, p=p, cuota_justa=cj, cuota_min=cuota_minima(p, u.valor),
+            seleccion=s, jugada=jugada, detalle=detalle, p=p, cuota_justa=cj, cuota_min=cuota_minima(p, u.valor, perfil=perfil),
             umbral=u.valor, derivada=derivada, confianza=conf, categoria=_categoria(p, conf, cs),
             puntaje=_puntaje(p, conf), cuota_casa=q["cuota"] if q else None, casa=q["casa_nombre"] if q else None,
             ev=ev_, valor=bool(q and propia and clasificar(ev_, u, p_ok=p_suficiente(cfg, p)) == "valor"),
-            ev_sospechoso=bool(ev_ is not None and ev_ > cs["valor_ev_sospechoso"]), razones=razones,
+            # Duda del dato, no del dinero: mide cuánto se aleja la cuota de la probabilidad, sin impuestos
+            ev_sospechoso=bool(q and ev(p, q["cuota"]) > cs["valor_ev_sospechoso"]), razones=razones,
             p_modelo=p_mod, p_mercado=p_mk, crs_total=f["crs_total"], crs_alerta=f["crs_alerta"],
             porque=porque, cuota_min_estimada=not propia))
     piernas.sort(key=lambda x: -x.puntaje)
@@ -429,7 +432,7 @@ TARJETA_KPI = {"ganador": "Ganador", "primer_gol": "PA(1) primer gol", "ambos": 
                "mas25": "Más de 2.5", "menos35": "Menos de 3.5"}
 
 
-def _calibrar_tarjetas(info: dict, cal_kpi: dict[str, dict], cfg: dict) -> None:
+def _calibrar_tarjetas(info: dict, cal_kpi: dict[str, dict], cfg: dict, *, perfil: PerfilImpuestos) -> None:
     """Aplica a las tarjetas del Diario la subrama ACTIVA de su KPI (laboratorio por KPI). En modo sombra `cal_kpi` llega vacío
     (`calibracion_kpi.aplicables`). «Solo mercado» nunca se recalibra: su p es la del mercado sin margen."""
     if not cal_kpi or info.get("solo_mercado"):
@@ -441,8 +444,8 @@ def _calibrar_tarjetas(info: dict, cal_kpi: dict[str, dict], cfg: dict) -> None:
         if not c:
             continue
         p = aplicar(m["p"], c["a"], c["b"])
-        m.update(p_original=m["p"], p=p, **cuota_min_mostrada(cuota_minima(p, m.get("umbral", u_max))), calibrado=f"v{c['version']}",
-                 nivel="ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA")
+        m.update(p_original=m["p"], p=p, **cuota_min_mostrada(cuota_minima(p, m.get("umbral", u_max), perfil=perfil)),
+                 calibrado=f"v{c['version']}", nivel="ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA")
 
 
 def _banderas(partidos: list[dict]) -> None:
@@ -473,6 +476,7 @@ def _escudos(conn, partidos: list[dict], filas: list[dict]) -> None:
 
 
 def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
+    perfil = perfil_activo()
     zona = ZoneInfo(cfg["zona_horaria"])
     cs = cfg["sugerencias"]
     filas = _cargar(conn, d)
@@ -519,12 +523,13 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
         if not cuotas.empty:
             for casa in (casa_ej, "manual"):
                 for r in cuotas[cuotas["casa"] == casa].itertuples():
-                    if vigente(r.capturada_en, f["inicio"], ahora, cfg):
+                    if r.cuota > 1.0 and vigente(r.capturada_en, f["inicio"], ahora, cfg):       # una cuota no válida (NaN) no se muestra
                         ejec[r.seleccion] = {"cuota": float(r.cuota),
                                              "casa_nombre": cfg["mercado"].get("casa_manual_nombre", "Tu casa")
                                              if casa == "manual" else casa.capitalize()}
-        info = analizar_partido(f, sels.get(f["prediccion_id"], {}), pesos_v.get(f["version_id"], {}), forma, ejec, cfg, zona)
-        _calibrar_tarjetas(info, cal_kpi, cfg)
+        info = analizar_partido(f, sels.get(f["prediccion_id"], {}), pesos_v.get(f["version_id"], {}), forma, ejec, cfg, zona,
+                                perfil=perfil)
+        _calibrar_tarjetas(info, cal_kpi, cfg, perfil=perfil)
         if con_alineaciones and f["estado"] == "programado":
             try:
                 with conn.transaction():
@@ -536,7 +541,7 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
             try:
                 from golmodel.integracion.mercados_extendidos import mosaicos_extra
                 info["mercados"] += mosaicos_extra(conn, cfg, f["liga"], f["liga_id"], f["local_id"], f["visitante_id"],
-                                                   f.get("arbitro"), ahora)
+                                                   f.get("arbitro"), ahora, perfil=perfil)
                 conn.execute("RELEASE SAVEPOINT mosaicos_extra")
             except Exception:                           # noqa: BLE001
                 conn.execute("ROLLBACK TO SAVEPOINT mosaicos_extra")
@@ -576,9 +581,10 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
 def texto_panel(pan: dict) -> str:
     """Resumen en texto plano del panel (para copiar)."""
     L = [f"# Qué meter · {pan['fecha']}", ""]
-    L.append("## Mejores jugadas (probabilidad de acertar · cuota justa · mete si paga ≥ cuota mínima)")
+    L.append("## Mejores jugadas (probabilidad de acertar · cuota justa · mete si paga ≥ cuota mínima, con los impuestos ya "
+             "descontados)")
     for x in pan["mejores"]:
-        extra = f" · tu casa {x['casa']} {x['cuota_casa']:.2f} (EV {x['ev']:+.1%})" if x.get("cuota_casa") else ""
+        extra = f" · tu casa {x['casa']} {x['cuota_casa']:.2f} (EV neto {x['ev']:+.1%})" if x.get("cuota_casa") else ""
         L.append(f"- {x['hora']} {x['partido']} → {x['jugada']} · {x['p']:.0%} · justa {x['cuota_justa']:.2f} · "
                  f"mín {x['cuota_min_mostrar']:.2f}{' (estimada)' if x['cuota_min_estimada'] else ''} · confianza {x['confianza']}/10 "
                  f"{ETIQUETAS[x['categoria']]}{extra}")

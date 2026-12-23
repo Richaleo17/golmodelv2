@@ -941,6 +941,9 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     if cuota_total and filas_ok and es_todo and con_cuota and cuota_total > (producto := float(np.prod([f["cuota"] for f in filas_ok]))) * (1 + TOLERANCIA_PRODUCTO):
         avisos.append(f"⚠ La cuota total ({cuota_total:.2f}) es más alta que el producto de las cuotas de tus selecciones ({producto:.2f}). Solo es correcta si tu casa agregó un bono: "
                       "si falta una fila o el total está mal escrito, el EV sale inflado. Compáralo con tu boleto antes de decidir.")
+    if filas_ok:
+        avisos.append("El EV, la cuota mínima conservadora, la cuota justa y la referencia de stake de este análisis están calculados antes de impuestos: "
+                      "todavía no los descuentan.")
     if independiente:
         avisos.append(f"{independiente['n_partidos']} partido(s) son de competiciones solo mercado o de líneas que el motor V3 no cubre: se calculan aparte y se multiplican "
                       "SUPONIENDO que son independientes entre sí y de los demás (sin modelo de dependencia ni calibración). Es una aproximación, menos confiable que la conjunta del motor V3.")

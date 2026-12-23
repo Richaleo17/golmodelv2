@@ -10,6 +10,7 @@ from golmodel.config import cargar
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.servicios import calibracion_kpi as ck
 from golmodel.servicios import sugerencias
+from tests.impuestos import MX, paga
 
 CFG = cargar()
 
@@ -56,7 +57,7 @@ def test_mejora_que_no_pasa_la_prueba_unilateral_no_activa():
 
 def test_tarjetas_del_diario_usan_la_subrama_activa():
     info = {"mercados": [{"clave": "ganador", "p": 0.9, "titulo": "Ganador"}, {"clave": "mas25", "p": 0.6, "titulo": "+2.5"}]}
-    sugerencias._calibrar_tarjetas(info, {"Ganador": {"a": 0.0, "b": 0.5, "version": 3}}, CFG)
+    sugerencias._calibrar_tarjetas(info, {"Ganador": {"a": 0.0, "b": 0.5, "version": 3}}, CFG, perfil=MX)
     g, o = info["mercados"]
     assert g["p_original"] == 0.9 and g["p"] < 0.8 and g["calibrado"] == "v3" and g["nivel"] == "MEDIA"
     assert "calibrado" not in o and o["p"] == 0.6
@@ -115,7 +116,7 @@ def test_sombra_no_toca_p_ni_cuota_min(monkeypatch):
     g, u = p["gana"], CFG["valor"]["umbral_edge"]
     assert m["ganador"]["p"] + g["empate"] + g["p_rival"] == pytest.approx(1.0)
     assert m["ganador"]["p"] == g["p"] == pytest.approx(0.571)
-    assert m["ganador"]["cuota_min"] == pytest.approx((1 + u) / 0.571) and m["ganador"]["cuota_min"] > 1 / 0.571
+    assert m["ganador"]["cuota_min"] == pytest.approx(paga((1 + u) / 0.571)) and m["ganador"]["cuota_min"] > 1 / 0.571
     jugada = {j["seleccion"]: j for j in p["jugadas"]}["OU:2.5:over"]
     assert m["mas25"]["p"] == jugada["p"] == 0.56 and m["mas25"]["cuota_min"] == pytest.approx(jugada["cuota_min"])
     assert not any("calibrado" in x or "p_original" in x for x in m.values())

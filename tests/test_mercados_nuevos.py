@@ -18,6 +18,7 @@ from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
 from golmodel.motor import dependencia_mercados as dm
 from golmodel.motor import sonadoras_analiticas as sa
+from tests.impuestos import MX, paga
 
 AHORA = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
 CFG = {"mercados_extendidos": {"sorteos_parametros": 300, "sorteos_partido": 300, "spearman_goles_corners": 0.0, "rho_tiros_goles": 0.3},
@@ -219,10 +220,10 @@ def test_soñadora_analitica_de_valor_solo_con_cuotas_reales_generosas():
     cands, partidos = _dia(cuota_casa=lambda q: 1.25 / q)            # la casa paga 25 % más que lo justo en goles
     solo_goles = [c for c in cands if c.mercado == "goles"]
     s = sa.construir(solo_goles, partidos, SAMPLER, CFG_SA, cuota_min=8, cuota_max=15, semilla=3)
-    assert s.ticket.etiqueta == sa.VALOR and s.ticket.ev_cons > 0
+    assert s.ticket.etiqueta == sa.VALOR and s.ticket.ev_cons > 0 and "EV conservador antes de impuestos" in s.ticket.motivo_etiqueta
     caras, _ = _dia(cuota_casa=lambda q: 0.9 / q)
     s2 = sa.construir([c for c in caras if c.mercado == "goles"], partidos, SAMPLER, CFG_SA, cuota_min=8, cuota_max=15, semilla=3)
-    assert s2.ticket.etiqueta == sa.ENTRETENIMIENTO and "ventaja" in s2.ticket.motivo_etiqueta
+    assert s2.ticket.etiqueta == sa.ENTRETENIMIENTO and "ventaja" in s2.ticket.motivo_etiqueta and "antes de impuestos" in s2.ticket.motivo_etiqueta
 
 
 def test_soñadora_analitica_inalcanzable_y_rango_invalido():
@@ -364,14 +365,14 @@ def test_tarjetas_modelo_y_mosaicos_del_diario(bd):
     arb = df["arbitro"].dropna().iloc[0]
     assert mt.arbitro.get(arb, 0) > 0                                 # el árbitro duro saca más tarjetas
     ids = [r["id"] for r in bd.execute("SELECT id FROM equipos ORDER BY id LIMIT 2")]
-    mos = mx.mosaicos_extra(bd, cfg, "LL", liga["id"], ids[0], ids[1], None, AHORA)
+    mos = mx.mosaicos_extra(bd, cfg, "LL", liga["id"], ids[0], ids[1], None, AHORA, perfil=MX)
     claves = {m["clave"] for m in mos}
     assert claves == {"corners", "tarjetas"}
     for m in mos:
         assert 0.55 <= m["p"] < 1 and (m["pick"].startswith("Más de") or m["pick"].startswith("Menos de"))
-        assert m["cuota_min"] == pytest.approx(1.08 / m["p"]) and m["cuota_min_estimada"] is True          # solo modelo: todos los recargos
+        assert m["cuota_min"] == pytest.approx(paga(1.08 / m["p"])) and m["cuota_min_estimada"] is True          # solo modelo: todos los recargos
         assert m["cuota_min"] <= m["cuota_min_mostrar"] < m["cuota_min"] + 0.01 and m["umbral"] == pytest.approx(0.08)
-    assert mx.mosaicos_extra(bd, cfg, "MX1", liga["id"], ids[0], ids[1], None, AHORA) == []   # liga sin estadísticas
+    assert mx.mosaicos_extra(bd, cfg, "MX1", liga["id"], ids[0], ids[1], None, AHORA, perfil=MX) == []   # liga sin estadísticas
 
 
 def test_historial_usa_xg_por_tiros_si_no_hay_understat(bd):
