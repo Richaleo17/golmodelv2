@@ -1,7 +1,7 @@
 """`scripts/arranque_nube.sh` con programas de mentira: quién lanza a quién, qué pasa si uno termina y cómo se apagan. No usa la base ni la red.
 
 Las pausas son de una décima: el guion las pide con `sleep` y la hora con `date`, y los dos también son de mentira. Corre con `sh` y, si está, con
-`dash`, que es el `sh` de la imagen."""
+`dash`, que es el `sh` de la imagen; los programas de mentira, con el mismo."""
 from __future__ import annotations
 
 import contextlib
@@ -18,8 +18,9 @@ import pytest
 
 GUION = Path(__file__).resolve().parents[1] / "scripts/arranque_nube.sh"
 TOPE_S = 30                                                  # solo se agota si algo se atoró
-VIVE = """trap '[ -z "$SORDO" ] || { SORDO=; continue; }; /bin/sleep "${TARDA:-0}"; echo "$yo fin"; exit 0' TERM
-echo "$yo arranca $$"; while :; do /bin/sleep 0.05; done"""
+# Como el de verdad, se despide una sola vez aunque el aviso se repita. No va dentro del `trap`: dash lo volvería a empezar con cada aviso.
+VIVE = """avisos=0; trap 'avisos=$((avisos + 1))' TERM
+echo "$yo arranca $$"; while [ "$avisos" -le "${SORDO:-0}" ]; do /bin/sleep 0.05; done; /bin/sleep "${TARDA:-0}"; echo "$yo fin"; exit 0"""
 # En Python, como la de verdad: el guion la lanza con el aviso apagado y un programa de shell ya no podría atenderlo.
 APP = """import os, signal, sys, time
 def avisado(*_):
@@ -52,7 +53,7 @@ exec "{sys.executable}" -u -c "{APP}"
 @pytest.fixture(params=[s for s in ("sh", "dash") if shutil.which(s)])
 def arrancar(request, tmp_path):
     for nombre, cuerpo in PROGRAMAS.items():
-        (tmp_path / nombre).write_text(f"#!/bin/sh\n{cuerpo}\n")
+        (tmp_path / nombre).write_text(f"#!{shutil.which(request.param)}\n{cuerpo}\n")
         (tmp_path / nombre).chmod(0o755)
     (tmp_path / "hora").write_text("1000\n")
     abiertos = []
@@ -125,8 +126,10 @@ def test_la_app_termina_en_orden(arrancar, tmp_path):
     """Con el uvicorn de verdad: lo que un programa hace al terminar (ahí se guardan las llamadas en espera) se hace también al apagarse."""
     (tmp_path / "uvicorn").write_text(f'#!/bin/sh\nexec "{sys.executable}" -m uvicorn "$@"\n')
     (tmp_path / "golmodel/api").mkdir(parents=True)
+    for paquete in ("golmodel", "golmodel/api"):             # sin esto ganaría el golmodel de verdad, que en el CI está instalado
+        (tmp_path / paquete / "__init__.py").touch()
     (tmp_path / "golmodel/api/main.py").write_text("import atexit\natexit.register(print, 'app en orden')\nasync def app(scope, receive, send): pass\n")
-    g = arrancar(PYTHONPATH=str(tmp_path), PORT="0")
+    g = arrancar(PYTHONPATH=f"{tmp_path}:{GUION.parents[1] / 'src'}", PORT="0")
     g.espera(".*Uvicorn running.*")
     g.p.send_signal(signal.SIGTERM)
     assert g.p.wait(TOPE_S) == 0 and g.vivos() == [] and "app en orden" in g.lineas()
