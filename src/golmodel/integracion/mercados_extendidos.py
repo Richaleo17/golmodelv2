@@ -14,7 +14,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from golmodel.casas import PerfilImpuestos
+from golmodel.casas import FILA_MANUAL, PerfilImpuestos
 from golmodel.modelos import corners as mc
 from golmodel.modelos import props as mp
 from golmodel.modelos.incertidumbre import FactorSamplerJerarquico
@@ -293,7 +293,7 @@ def mercados_partido(conn, partido_id: int, cfg: dict, ahora: datetime, *, con_j
 def _cuota_de(df: pd.DataFrame, seleccion: str, cfg: dict) -> float | None:
     if df is None or df.empty:
         return None
-    for casa in ("manual", cfg["mercado"]["casa_ejecucion"]):
+    for casa in (FILA_MANUAL, cfg["mercado"]["casa_ejecucion"]):
         x = df[(df["casa"] == casa) & (df["seleccion"] == seleccion)]
         if not x.empty:
             return float(x.iloc[0]["cuota"])

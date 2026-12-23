@@ -37,7 +37,7 @@ GET /dia/{fecha} · lector · fecha:string! · [].partido_id [].liga [].local []
 GET /docs · lector
 GET /docs/oauth2-redirect · lector
 GET /ejecuciones/{eid} · lector · eid:integer! · id tipo estado iniciada_en terminada_en costo_estimado disparada_por etapas
-GET /estado · lector · - · ahora_local frescura consumo_api ejecucion_en_curso alias_pendientes conflictos_abiertos modelo crs_modo_ajuste casa_manual ejecuciones_interrumpidas cobertura_ligas calibracion ligas_sin_historico cobertura_xg llaves alertas interruptores ultima_ejecucion trabajos_atrasados cierres_atrasados memoria bd_mb avisos_24h
+GET /estado · lector · - · ahora_local frescura consumo_api ejecucion_en_curso alias_pendientes conflictos_abiertos modelo crs_modo_ajuste casa_manual casa_activa casa_identificada ejecuciones_interrumpidas cobertura_ligas calibracion ligas_sin_historico cobertura_xg llaves alertas interruptores ultima_ejecucion trabajos_atrasados cierres_atrasados memoria bd_mb avisos_24h
 GET /mercados/{partido_id} · lector · partido_id:integer! · partido_id liga local visitante corners tarjetas jugadores avisos origen origen_texto spearman
 POST /nba/actualizar · admin · - · estado
 GET /nba/dashboard · lector · - · n referencia buckets mae_margen mae_total acierto_favorito

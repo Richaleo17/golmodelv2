@@ -384,7 +384,7 @@ def cargar_v3(ruta: Path | str = RUTA_V3) -> dict[str, Any]:
 
 
 def cargar_casas(ruta: Path | str = RUTA_CASAS) -> dict[str, Any]:
-    """Carga config/casas.yaml. Va aparte de `cargar`: no entra a la huella del modelo. Cada perfil lo valida casas.py."""
+    """Carga config/casas.yaml. Va aparte de `cargar`: no entra a la huella del modelo. Cada perfil y cada casa los valida casas.py."""
     cfg = _leer_yaml(ruta, "casas.yaml")
     if not isinstance(cfg, dict) or not cfg.get("impuestos_por_defecto") or not isinstance(cfg.get("impuestos"), dict):
         raise ValueError("casas.yaml incompleto: debe traer impuestos_por_defecto e impuestos")
@@ -396,6 +396,16 @@ def cargar_casas(ruta: Path | str = RUTA_CASAS) -> dict[str, Any]:
 def impuestos_elegidos() -> str:
     """El perfil de impuestos que pide este despliegue; vacío, el del repo. Lo valida casas.py."""
     return os.environ.get("GOLMODEL_IMPUESTOS", "")
+
+
+def casa_elegida() -> str:
+    """La casa donde apuesta este despliegue; vacío, sin identificar. La valida casas.py."""
+    return os.environ.get("GOLMODEL_CASA", "")
+
+
+def casas_elegidas() -> str:
+    """Las casas que usa este despliegue, separadas por comas; vacío, solo la elegida. Las valida casas.py."""
+    return os.environ.get("GOLMODEL_CASAS", "")
 
 
 def hash_config(cfg: dict[str, Any]) -> str:

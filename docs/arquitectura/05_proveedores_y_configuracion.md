@@ -96,7 +96,7 @@ Estado: reservado. Cómo se vigila: [reglas reservadas en la prueba](09_proceso_
 |---|---|---|
 | `config/config.yaml` | Reglas y umbrales del producto: ligas, cadenas, mercado, valor, banca, CRS, deportes. También los umbrales del auditor de piernas (`parlays_usuario.cerebro2`) | PR y despliegue (va dentro de la imagen) |
 | `config/v3_umbrales.yaml` | Umbrales prerregistrados del Ticket V3 y del auditor de riesgo del ticket | PR y despliegue, y nota en `docs/v3_umbrales_prerregistro.md` |
-| `config/casas.yaml` | Perfiles de impuestos. También el catálogo de casas (objetivo) | PR y despliegue |
+| `config/casas.yaml` | Perfiles de impuestos y catálogo de casas, con las reglas que publica cada una | PR y despliegue |
 | `config/alias_equipos.yaml`, `sedes.yaml`, `bajas.yaml`, `motivacion.yaml`, `selecciones_resultados_extra.csv` | **Datos manuales**, no reglas | PR y despliegue |
 | Variables de entorno | Secretos, interruptores y datos propios de cada despliegue | Panel de Render o `.env` local |
 | Base de datos | Lo que cambia sin desplegar: catálogo, alias, usuarios, versiones de modelo y de calibrador | La propia app |
@@ -107,8 +107,12 @@ de impuestos, el plan de sus llaves) no es un umbral: el umbral que se le aplica
 Tres variables eligen lo propio de cada despliegue sin tocar el repo:
 - `GOLMODEL_IMPUESTOS` (perfil de impuestos). Sin ella vale el del repo, `mx_cdmx`; uno que no existe detiene el arranque de
   la API ([ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md)). `/estado` dice cuál está activo.
-- **(objetivo)** `GOLMODEL_CASA` (casa donde se apuesta) y `GOLMODEL_CASAS` (casas habilitadas). Sin `GOLMODEL_CASA` no se
-  adivina ninguna casa.
+- `GOLMODEL_CASA` (casa donde se apuesta) y `GOLMODEL_CASAS` (las habilitadas, separadas por comas; sin ella, solo la activa).
+  Sin `GOLMODEL_CASA` no se adivina: `/estado` dice «casa sin identificar». Una que no existe, o la de referencia, detiene el
+  arranque. Todavía no cambian ninguna cuenta ni dónde se guarda una captura ([ADR 0009](adr/0009-tres-probabilidades-y-casas.md)).
+
+En el catálogo, `null` es «no se encontró en lo que publica la casa». Quien pide ese dato recibe un error
+(`casas.py::reglas`), nunca un valor de reserva.
 
 ### R15 · Una sola puerta
 - **YAML:** solo `config.py` importa `yaml`. **Se cumple hoy: en parte** (4 excepciones conocidas, casi todas de datos

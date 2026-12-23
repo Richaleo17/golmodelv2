@@ -1,4 +1,4 @@
-"""Perfil de impuestos del despliegue: `config/casas.yaml` y la variable GOLMODEL_IMPUESTOS (ADR 0016)."""
+"""Lo propio de cada despliegue en `config/casas.yaml`: su perfil de impuestos (ADR 0016) y la casa donde apuesta (ADR 0009)."""
 from __future__ import annotations
 
 import copy
@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from golmodel import config
-from golmodel.casas import VARIABLE_IMPUESTOS, PerfilImpuestos, hash_reglas, perfil_activo, perfil_impuestos
+from golmodel import casas, config
+from golmodel.casas import VARIABLE_CASA, VARIABLE_CASAS, VARIABLE_IMPUESTOS, PerfilImpuestos, hash_reglas, perfil_activo, perfil_impuestos
 from golmodel.config import cargar, cargar_casas, hash_config
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -214,3 +214,175 @@ def test_el_perfil_entra_en_la_huella_de_las_reglas():
 def test_sin_impuestos_las_reglas_son_las_de_siempre(base):
     cfg = cargar()
     assert hash_reglas(cfg, PerfilImpuestos("sin", (("isr", 0.0),), base, "verificada")) == hash_config(cfg)
+
+
+# ------------------------------------------------------------------ el catálogo de casas y la casa del despliegue
+
+APOSTABLES = ("caliente", "draftea", "codere_mx")
+
+
+def _con_casa(clave: str = "caliente", **cambios) -> dict:
+    """El archivo del repo con cambios en una casa; `reglas` cambia solo las que se den. Un valor `...` borra la clave."""
+    cfg = copy.deepcopy(CASAS)
+    casa = cfg["casas"][clave]
+    reglas = cambios.pop("reglas", {})
+    for donde, nuevos in ((casa, cambios), (casa.get("reglas"), reglas)):
+        for k, v in nuevos.items():
+            if v is ...:
+                del donde[k]
+            else:
+                donde[k] = v
+    return cfg
+
+
+def _poner(monkeypatch, casa: str = "", habilitadas: str = "") -> None:
+    monkeypatch.setenv(VARIABLE_CASA, casa)
+    monkeypatch.setenv(VARIABLE_CASAS, habilitadas)
+
+
+def test_sin_variable_no_adivina_casa(monkeypatch):
+    for env in ({}, {VARIABLE_CASA: ""}, {"OTRA": "caliente"}, {VARIABLE_CASAS: "caliente"}):
+        activa = casas.casa_activa(CASAS, env)
+        assert activa.clave == "manual" and activa.identificada is False
+        assert activa.resumen() == {"casa_activa": "casa sin identificar", "casa_identificada": False}
+    assert casas.habilitadas(CASAS, {}) == ()
+    monkeypatch.delenv(VARIABLE_CASA, raising=False)
+    monkeypatch.delenv(VARIABLE_CASAS, raising=False)
+    assert casas.casa_del_despliegue().identificada is False
+
+
+@pytest.mark.parametrize("clave, nombre", [("caliente", "Caliente"), ("draftea", "Draftea"), ("codere_mx", "Codere")])
+def test_la_variable_elige_la_casa_del_despliegue(monkeypatch, clave, nombre):
+    _poner(monkeypatch, clave)
+    activa = casas.casa_del_despliegue()
+    assert (activa.clave, activa.nombre, activa.identificada) == (clave, nombre, True)
+    assert activa.resumen() == {"casa_activa": nombre, "casa_identificada": True}
+
+
+@pytest.mark.parametrize("clave", ["calient", "Caliente", " caliente", " ", "pinnacle", "manual", "bet365"])
+def test_una_casa_donde_no_se_apuesta_no_se_puede_elegir(clave):
+    """Tampoco la de referencia (ADR 0009) ni la fila sin casa: `manual` no dice cuál es."""
+    with pytest.raises(ValueError) as e:
+        casas.casa_activa(CASAS, {VARIABLE_CASA: clave})
+    assert VARIABLE_CASA in str(e.value) and repr(clave) in str(e.value) and all(c in str(e.value) for c in APOSTABLES)
+
+
+def test_habilitadas_son_las_de_la_variable_o_solo_la_activa():
+    assert casas.habilitadas(CASAS, {VARIABLE_CASA: "draftea"}) == ("draftea",)
+    assert casas.habilitadas(CASAS, {VARIABLE_CASA: "draftea", VARIABLE_CASAS: "caliente, draftea,caliente"}) == ("caliente", "draftea")
+    assert casas.habilitadas(CASAS, {VARIABLE_CASAS: "caliente"}) == ("caliente",)
+    for mal in ("caliente,", "caliente;draftea", "caliente,pinnacle", "caliente,manual"):
+        with pytest.raises(ValueError, match=VARIABLE_CASAS):
+            casas.habilitadas(CASAS, {VARIABLE_CASAS: mal})
+    with pytest.raises(ValueError, match=f"{VARIABLE_CASA}='draftea'.*{VARIABLE_CASAS}"):
+        casas.habilitadas(CASAS, {VARIABLE_CASA: "draftea", VARIABLE_CASAS: "caliente"})
+
+
+@pytest.mark.parametrize("casa, habilitadas, falla", [
+    (None, None, None), ("", "", None), ("draftea", "", None), ("draftea", "caliente,draftea", None),
+    ("calient", "", r"ValueError: GOLMODEL_CASA='calient' no es una casa .*Hay: caliente, draftea, codere_mx"),
+    ("draftea", "caliente", r"ValueError: GOLMODEL_CASA='draftea' no está en GOLMODEL_CASAS"),
+])
+def test_casa_desconocida_falla_al_arrancar(casa, habilitadas, falla):
+    """La app (`uvicorn golmodel.api.main:app`) no carga con una casa que no existe y dice cuál es; sin las variables arranca igual."""
+    env = {k: v for k, v in os.environ.items() if k not in (VARIABLE_CASA, VARIABLE_CASAS)} | {"PYTHONPATH": str(RAIZ / "src")}
+    env |= {k: v for k, v in ((VARIABLE_CASA, casa), (VARIABLE_CASAS, habilitadas)) if v is not None}
+    r = subprocess.run([sys.executable, "-c", "import golmodel.api.main"], cwd=RAIZ, env=env, capture_output=True, text=True, timeout=120)
+    if falla:
+        assert r.returncode != 0 and re.search(falla, r.stderr), r.stderr
+    else:
+        assert r.returncode == 0, r.stderr
+
+
+def test_es_ejecucion_no_depende_del_literal_manual():
+    assert all(casas.es_ejecucion(c) is True for c in (*APOSTABLES, "manual"))
+    assert all(casas.es_ejecucion(c) is False for c in ("pinnacle", "bet365", "promedio", "Caliente", ""))
+
+
+def test_la_casa_de_referencia_no_es_de_ejecucion():
+    """La referencia del catálogo es la que usa el modelo, y ahí no se apuesta (ADR 0009)."""
+    referencias = [k for k, d in CASAS["casas"].items() if d["rol"] == "referencia"]
+    assert referencias == [cargar()["mercado"]["casa_referencia"].lower()]
+    assert not any(map(casas.es_ejecucion, referencias))
+
+
+def test_las_reglas_son_las_que_publica_cada_casa():
+    caliente, draftea = casas.reglas("caliente"), casas.reglas("draftea")
+    assert (caliente["aplazado_horas"], draftea["aplazado_horas"]) == (24, 48)
+    assert caliente["cuartos_de_gol"] == "mitades" and caliente["pierna_anulada"] == "momio_1"
+    assert draftea["abandonado_anula"] == "no_decididas" and draftea["total_exacto"] == "devolucion"
+    assert caliente["prorroga_cuenta"] is False and draftea["prorroga_cuenta"] is False
+
+
+@pytest.mark.parametrize("pedir", [lambda r, k: r[k], lambda r, k: r.get(k), lambda r, k: r.get(k, 48), lambda r, k: dict(r)])
+def test_un_dato_que_no_se_encontro_no_se_inventa(pedir):
+    """`null` en el archivo es «no encontrado»: quien lo pide recibe un error con la casa y el dato, nunca un vacío ni un valor de reserva."""
+    with pytest.raises(casas.DatoNoEncontrado, match="Draftea.*cuartos_de_gol"):
+        pedir(casas.reglas("draftea"), "cuartos_de_gol")
+
+
+def test_el_formato_del_momio_sale_del_catalogo_o_falla(tmp_path, monkeypatch):
+    for clave in APOSTABLES:
+        with pytest.raises(casas.DatoNoEncontrado, match="formato_momio"):
+            casas.formato_momio(clave)
+    texto = config.RUTA_CASAS.read_text(encoding="utf-8")
+    ruta = tmp_path / "casas.yaml"
+    ruta.write_text(texto.replace("formato_momio: null", "formato_momio: americano", 1), encoding="utf-8")
+    monkeypatch.setattr(config, "RUTA_CASAS", ruta)
+    assert casas.formato_momio("caliente") == "americano"
+
+
+@pytest.mark.parametrize("clave", ["manual", "pinnacle", "bet365"])
+def test_sin_casa_identificada_no_hay_reglas(clave):
+    for pedir in (casas.reglas, casas.formato_momio):
+        with pytest.raises(ValueError, match=repr(clave)):
+            pedir(clave)
+
+
+@pytest.mark.parametrize("cfg, falta", [
+    (_con_casa(nombre=""), "nombre"),
+    (_con_casa(nombre=...), "nombre"),
+    (_con_casa(rol="ambos"), "rol"),
+    (_con_casa(formato_momio="americana"), "formato_momio"),
+    (_con_casa(formato_momio=...), "formato_momio"),                            # no encontrado se escribe null: no se omite
+    (_con_casa(reglas={"aplazado_horas": ...}), "aplazado_horas"),
+    (_con_casa(reglas={"aplazado_horas": 0}), "aplazado_horas"),
+    (_con_casa(reglas={"aplazado_horas": True}), "aplazado_horas"),
+    (_con_casa(reglas={"aplazado_horas": "24"}), "aplazado_horas"),
+    (_con_casa(reglas={"prorroga_cuenta": 0}), "prorroga_cuenta"),
+    (_con_casa(reglas={"cuartos_de_gol": "mitad"}), "cuartos_de_gol"),
+    (_con_casa(reglas={"cuartos": "mitades"}), "cuartos"),                      # clave que nadie lee
+    (_con_casa(nota="x"), "nota"),
+    (_con_casa("pinnacle", formato_momio="decimal"), "formato_momio"),          # la referencia no lleva datos de apuesta
+])
+def test_una_casa_mal_escrita_no_carga(cfg, falta):
+    with pytest.raises(ValueError) as e:
+        casas.casa_activa(cfg, {})
+    assert "config/casas.yaml" in str(e.value) and falta in str(e.value)
+
+
+@pytest.mark.parametrize("casas_, dice", [(..., "casas"), ({}, "casas"), ([], "casas"), ({"manual": CASAS["casas"]["caliente"]}, "manual"),
+                                          ({7: CASAS["casas"]["caliente"]}, "7"), ({"Caliente": CASAS["casas"]["caliente"]}, "Caliente"),
+                                          ({"caliente": None}, "caliente")])
+def test_un_catalogo_mal_escrito_no_carga(casas_, dice):
+    cfg = {k: v for k, v in CASAS.items() if k != "casas"} | ({} if casas_ is ... else {"casas": casas_})
+    with pytest.raises(ValueError) as e:
+        casas.casa_activa(cfg, {})
+    assert "config/casas.yaml" in str(e.value) and dice in str(e.value)
+
+
+def test_hash_del_modelo_no_depende_de_la_casa(monkeypatch):
+    """La casa no cambia ninguna probabilidad. Tampoco cambia todavía ninguna regla de decisión."""
+    _poner(monkeypatch)
+    antes = hash_config(cargar()), hash_reglas(cargar(), perfil_activo())
+    for clave in APOSTABLES:
+        _poner(monkeypatch, clave, ",".join(APOSTABLES))
+        assert (hash_config(cargar()), hash_reglas(cargar(), perfil_activo())) == antes
+    assert "casas" not in cargar()
+
+
+@pytest.mark.parametrize("variable", [VARIABLE_CASA, VARIABLE_CASAS])
+def test_las_variables_de_la_casa_estan_en_el_ejemplo(variable):
+    lineas = (RAIZ / ".env.example").read_text(encoding="utf-8").splitlines()
+    i = lineas.index(f"{variable}=")
+    assert any(x.startswith(f"# {variable}:") and "vac" in x for x in lineas[:i])

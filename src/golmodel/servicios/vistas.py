@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import psycopg
 
-from golmodel.casas import perfil_activo
+from golmodel.casas import FILA_MANUAL, casa_del_despliegue, perfil_activo
 from golmodel.integracion import beta as modo_beta
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos.matriz import Matriz, matriz_marcadores
@@ -27,7 +27,7 @@ FUERA_DEL_CONTEO = ("cancelado", "abandonado", "pospuesto")      # los mismos es
 
 
 def nombre_casa(clave: str | None, cfg: dict) -> str:
-    if clave == "manual":
+    if clave == FILA_MANUAL:
         return cfg["mercado"]["casa_manual_nombre"]
     return (clave or "").capitalize()
 
@@ -163,7 +163,8 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
             "xi": v["hiperparametros"].get("xi"), "w_xg": v["hiperparametros"].get("w_xg"),
             "calibrado": v["hiperparametros"].get("calibrado", False)},
         "crs_modo_ajuste": cfg["crs"]["ajuste_favorito"]["modo"],
-        "casa_manual": cfg["mercado"]["casa_manual_nombre"],
+        "casa_manual": cfg["mercado"]["casa_manual_nombre"],     # solo el nombre que se ve; la casa elegida es la siguiente
+        **casa_del_despliegue().resumen(),
         "impuestos": perfil_activo().resumen(),                  # el perfil con el que salen el EV, el stake y la cuota mínima
         "ejecuciones_interrumpidas": len(interrumpidas),
         "trabajos_atrasados": [t for t in vida["trabajos"] if t["atrasado"]], "cierres_atrasados": vida["cierres_atrasados"],
@@ -251,7 +252,7 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
             cuotas = repo.cuotas_vigentes(conn, p["id"])
             ejec = {}
             if not cuotas.empty:
-                for casa in (cfg["mercado"]["casa_ejecucion"], "manual"):
+                for casa in (cfg["mercado"]["casa_ejecucion"], FILA_MANUAL):
                     for r in cuotas[cuotas["casa"] == casa].itertuples():
                         if r.cuota > 1.0:                        # una cuota no válida (NaN) no se muestra
                             ejec[r.seleccion] = (float(r.cuota), r.capturada_en, casa)

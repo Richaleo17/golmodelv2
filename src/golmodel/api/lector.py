@@ -131,8 +131,8 @@ def _igual(x):
 
 ESTADO = {
     **dict.fromkeys(("ahora_local", "frescura", "consumo_api", "ejecucion_en_curso", "alias_pendientes", "conflictos_abiertos", "modelo", "crs_modo_ajuste",
-                     "casa_manual", "impuestos", "ejecuciones_interrumpidas", "cobertura_ligas", "calibracion", "ligas_sin_historico",
-                     "cobertura_xg", "llaves", "trabajos_atrasados", "cierres_atrasados", "memoria", "bd_mb"), _igual),
+                     "casa_manual", "casa_activa", "casa_identificada", "impuestos", "ejecuciones_interrumpidas", "cobertura_ligas", "calibracion",
+                     "ligas_sin_historico", "cobertura_xg", "llaves", "trabajos_atrasados", "cierres_atrasados", "memoria", "bd_mb"), _igual),
     "alertas": _frases,
     "avisos_24h": lambda avisos: [{**_solo(a, ("etapa", "corridas", "ultima")), "aviso": frase(a["aviso"])} for a in avisos],
     "interruptores": _pausas,

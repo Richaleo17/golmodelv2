@@ -141,7 +141,9 @@ SIN_RELOJ = CALCULO | DECISION | {"servicios"}
 # R27 · Donde irá la única conversión a día de negocio.
 PUERTA_DIA = "config.py"
 # R30 · Claves de casas reales: ningún archivo decide con una de ellas escrita a mano.
-CASAS = {"pinnacle", "bet365", "caliente", "codere", "playdoit", "betway", "strendus", "winpot", "betcris", "novibet", "1xbet", "bwin"}
+CASAS = {"pinnacle", "bet365", "caliente", "draftea", "codere", "codere_mx", "playdoit", "betway", "strendus", "winpot", "betcris", "novibet", "1xbet", "bwin"}
+# R30 · El único que nombra la fila `manual`, la de las cuotas capturadas sin casa identificada (ADR 0009, punto 6).
+PUERTA_CASA = "casas.py"
 # R29 · Donde viven EV, cuota mínima, stake y ganancia.
 PUERTA_DINERO = {"motor/valor.py", "motor/bankroll.py"}
 
@@ -243,11 +245,8 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
         "servicios/liquidacion.py",
     },
     "R30": {
-        "api/main.py",
         "integracion/candidatas.py",
         "integracion/mercados_extendidos.py",
-        "servicios/captura.py",
-        "servicios/liquidacion.py",
         "servicios/prediccion.py",
         "servicios/sugerencias.py",
         "servicios/vistas.py",
@@ -1393,12 +1392,17 @@ def _textos_sin_fuente(p: Path) -> list[str]:
     return [t for n, t in _cadenas(_nodos(p)) if id(n) not in de_fuente]
 
 
+def _casas_a_mano(p: Path) -> set[str]:
+    """Las casas fijas que escribe un archivo. Dentro de un SQL, `'manual'` solo cuenta como clave de una casa: también es la fuente de un alias, y tampoco
+    cuenta lo que se compara con una `fuente` o se guarda en ella. `ingesta/` traduce los nombres de casas que trae cada proveedor."""
+    textos = _textos_sin_fuente(p)
+    sql = {c for t in textos if "casa" in t for c in re.findall(r"\bclave\s*(?:=|<>|!=|(?:NOT\s+)?IN\s*\()\s*'(\w+)'", t, re.I)}
+    return {t for t in textos if t == "manual" or t in CASAS and not _rel(p).startswith("ingesta/")} | sql
+
+
 def r30_casa() -> set[str]:
-    """Archivos que escriben una casa fija en lugar de recibir la del despliegue. Dentro de un SQL, `'manual'` solo cuenta como clave de una casa: también
-    es la fuente de un alias, y tampoco cuenta lo que se compara con una `fuente` o se guarda en ella. `ingesta/` traduce los nombres de casas que trae
-    cada proveedor."""
-    return {_rel(p) for p in _archivos() for t in _textos_sin_fuente(p) if t in {"manual", "casa_ejecucion"} or re.search(r"\bclave\s*=\s*'\w+'", t) and "casa" in t
-            or t in CASAS and not _rel(p).startswith("ingesta/")}
+    """Archivos que escriben una casa fija en lugar de recibir la del despliegue, o que leen la fija de la configuración."""
+    return {_rel(p) for p in _archivos() if "casa_ejecucion" in _textos_sin_fuente(p) or _casas_a_mano(p) - ({"manual"} if _rel(p) == PUERTA_CASA else set())}
 
 
 def _elige_el_mejor(n: ast.AST) -> bool:
@@ -1647,6 +1651,11 @@ def test_r30_ninguna_casa_fija():
     _comprobar("R30")
 
 
+def test_r30_la_fila_manual_solo_la_nombra_casas_py():
+    """Sin lista de excepciones: las de R30 son por leer `mercado.casa_ejecucion` y no tapan una casa escrita a mano en esos mismos archivos."""
+    assert {_rel(p): c for p in _archivos() if (c := _casas_a_mano(p))} == {PUERTA_CASA: {"manual"}}
+
+
 def test_r32_nada_se_elige_por_ser_el_mejor_de_una_rejilla():
     """Ve quién elige con `buscar` o `argmin`. Los valores fijos del YAML y el modo sombra los comprueban las pruebas de cada calibrador."""
     _comprobar("R32")
@@ -1817,7 +1826,13 @@ VE = {
     "R30": [({"servicios/x.py": "def f(cuotas):\n    return cuotas['manual']"}, "servicios/x.py"),
             ({"servicios/x.py": "def f(cuotas):\n    return cuotas['caliente']"}, "servicios/x.py"),
             ({"servicios/x.py": "def f(casa):\n    return casa == 'manual'"}, "servicios/x.py"),
-            ({"servicios/x.py": "Q = \"SELECT id FROM casas_apuestas WHERE clave = 'manual'\""}, "servicios/x.py")],
+            ({"servicios/x.py": "Q = \"SELECT id FROM casas_apuestas WHERE clave = 'manual'\""}, "servicios/x.py"),
+            ({"servicios/x.py": "Q = \"SELECT 1 FROM casas_apuestas c WHERE c.clave <> 'manual'\""}, "servicios/x.py"),
+            ({"servicios/x.py": "Q = \"SELECT 1 FROM casas_apuestas c WHERE c.clave NOT IN ('manual', 'maximo')\""}, "servicios/x.py"),
+            ({"servicios/x.py": "def f(cfg):\n    return cfg['mercado']['casa_ejecucion']"}, "servicios/x.py"),
+            ({"servicios/x.py": "def f(repo, conn, ln, ahora):\n    repo.insertar_cuotas(conn, 1, repo.casa_id(conn, 'manual'), ln, 'actual', fuente='manual', capturada_en=ahora)"},
+             "servicios/x.py"),
+            ({"casas.py": "FILA_MANUAL = 'manual'\nMIA = 'caliente'"}, "casas.py")],
     "R32": [({"servicios/x.py": "import numpy as np\ndef f(r, e):\n    return r[np.argmin(e)]"}, "servicios/x.py"),
             ({"servicios/x.py": "import numpy as np\ndef f(r, ganancia):\n    return r[np.argmax(ganancia)]"}, "servicios/x.py"),
             ({"servicios/x.py": "from ..modelos.calibracion import buscar\ndef f(df, r):\n    return buscar(df, rejilla=r)"}, "servicios/x.py")],
@@ -1853,7 +1868,9 @@ NO_VE = {
     "R29": {"servicios/x.py": "def f(g, n, p):\n    return g * g - 1, n / p, 1 / p, (g * n - p) / 2, p - n / g\n"
                               "def h(p, tam):\n    return (p - 1) * tam, p * tam - 1", "motor/valor.py": "def ev(p, cuota):\n    return p * cuota - 1"},
     "R30": {"servicios/x.py": "Q = \"SELECT 1 FROM equipo_alias WHERE fuente = 'manual'\"\nT = 'un estadio caliente'\n"
-                              "def f(x, g):\n    return x['fuente'] == 'manual', g(fuente='manual'), {'fuente': 'manual'}",
+                              "def f(x, g):\n    return x['fuente'] == 'manual', g(fuente='manual'), {'fuente': 'manual'}\n"
+                              "def h(repo, conn, casa, ln, ahora):\n    repo.insertar_cuotas(conn, 1, casa, ln, 'actual', fuente='manual', capturada_en=ahora)\n",
+            "casas.py": "FILA_MANUAL = 'manual'",
             "ingesta/proveedores/x.py": "CASAS = {'Pinnacle': 'pinnacle'}"},
     "R32": {"backtest/x.py": "def f(r, e):\n    return r[np.argmin(e)]", "servicios/x.py": "def f(p_final):\n    return np.argmax(p_final), p_final.argmax()\n"
                                                                                                 "def buscar(conn, texto): pass\ndef g(conn):\n    return buscar(conn, 'león')"},

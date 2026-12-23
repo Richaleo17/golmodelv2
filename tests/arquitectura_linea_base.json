@@ -92,11 +92,8 @@
       "servicios/liquidacion.py"
     ],
     "R30": [
-      "api/main.py",
       "integracion/candidatas.py",
       "integracion/mercados_extendidos.py",
-      "servicios/captura.py",
-      "servicios/liquidacion.py",
       "servicios/prediccion.py",
       "servicios/sugerencias.py",
       "servicios/vistas.py"

@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
+from golmodel.casas import FILA_MANUAL
 from golmodel.modelos import devig
 from golmodel.modelos.mercados import CONDICIONES, GRUPOS, GRUPO_DE, PUSH
 from golmodel import repositorio as repo
@@ -73,7 +74,7 @@ def liquidar(conn, cfg: dict, ahora: datetime) -> dict:
         cuota = float(pk["cuota_sugerida"])
         ganancia = stake * (cuota - 1) if r == "gana" else (-stake if r == "pierde" else 0.0)
         cierre = repo.cuotas_cierre(conn, pk["partido_id"])
-        casa_cmp = pk["casa"] if pk["casa"] != "manual" else ref
+        casa_cmp = pk["casa"] if pk["casa"] != FILA_MANUAL else ref
         fila = cierre[(cierre["casa"] == casa_cmp) & (cierre["seleccion"] == pk["seleccion"])] if not cierre.empty else cierre
         p_justa = _p_justa_cierre(cierre, pk["seleccion"], cfg) if pk["seleccion"] not in PUSH else None
         if fila.empty:

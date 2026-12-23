@@ -30,7 +30,7 @@ from psycopg import IntegrityError
 from psycopg.errors import RaiseException, UndefinedTable
 from psycopg.types.json import Jsonb
 
-from golmodel.casas import PerfilImpuestos, hash_reglas, perfil_activo
+from golmodel.casas import FILA_MANUAL, PerfilImpuestos, hash_reglas, perfil_activo
 from golmodel.config import cargar_v3
 from golmodel.ingesta.competiciones import compiten, copas_sin_seguir
 from golmodel.integracion import beta as modo_beta
@@ -99,7 +99,7 @@ def probs_mercado(cuotas: pd.DataFrame, cfg: dict) -> tuple[dict[str, float], se
             p.update(dict(zip(sels, devig.quitar_margen([r[s] for s in sels], metodo))))
             continue
         por_casa = {}
-        for casa, d in sub[~sub["casa"].isin(AGREGADOS | {"manual"})].groupby("casa"):
+        for casa, d in sub[~sub["casa"].isin(AGREGADOS | {FILA_MANUAL})].groupby("casa"):
             dd = d.set_index("seleccion")["cuota"]
             if set(sels) <= set(dd.index):
                 por_casa[casa] = [dd[s] for s in sels]
@@ -121,7 +121,7 @@ def _lote_referencia(cuotas: pd.DataFrame, selecciones: set[str], sustitutas: se
     if cuotas.empty:
         return None
     casa, sel = cuotas["casa"], cuotas["seleccion"]
-    del_consenso = sel.isin(sustitutas) & ~casa.isin(AGREGADOS | {"manual"})
+    del_consenso = sel.isin(sustitutas) & ~casa.isin(AGREGADOS | {FILA_MANUAL})
     de_referencia = ~sel.isin(sustitutas) & (casa == cfg["mercado"]["casa_referencia"].lower())
     usadas = cuotas[sel.isin(selecciones) & (del_consenso | de_referencia)]
     return None if usadas.empty else usadas.sort_values("capturada_en")["lote"].iloc[-1]
@@ -295,10 +295,10 @@ def cuotas_ejecucion(cuotas: pd.DataFrame, partido: dict, ahora: datetime, cfg: 
     Fuente única: la usan `construir` (V2) y `integracion/candidatas.py` (V3) para no divergir."""
     ejec: dict[str, dict] = {}
     if not cuotas.empty:
-        for casa in (cfg["mercado"]["casa_ejecucion"], "manual"):
+        for casa in (cfg["mercado"]["casa_ejecucion"], FILA_MANUAL):
             for r in cuotas[cuotas["casa"] == casa].itertuples():
                 vig = vigente(r.capturada_en, partido["inicio"], ahora, cfg)
-                if casa == "manual" and not vig:
+                if casa == FILA_MANUAL and not vig:
                     continue
                 ejec[r.seleccion] = {"cuota": float(r.cuota), "cuota_id": int(r.id), "casa_id": int(r.casa_id),
                                      "capturada_en": r.capturada_en, "vigente": vig, "casa": casa}

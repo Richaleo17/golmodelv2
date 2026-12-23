@@ -1092,3 +1092,15 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   la consulta general más espaciada es cada 6 horas, más lo que tarda en repetirse una que falló. Con 60 la alerta salía varias horas al día aunque nada
   estuviera mal. El límite con el que un pick deja de usar su cuota sigue en 60.
 * **La API solo agrega campos;** la app anterior y un servidor anterior siguen funcionando.
+
+### 2026-12-23 (e) · Cada despliegue puede decir en qué casa apuesta
+
+* **Catálogo:** `config/casas.yaml` trae Caliente, Draftea y Codere, donde se apuesta, y Pinnacle, que es la referencia y no se puede elegir (ADR 0009). De
+  cada casa guarda las reglas de fútbol que ella publica. Lo que no se encontró va en `null`, y pedirlo es un error: no se supone. Las de Codere
+  y el formato de los momios de las tres todavía no están.
+* **`GOLMODEL_CASA` y `GOLMODEL_CASAS`:** la casa del despliegue y, si son varias, las que usa. Una que no existe detiene el arranque y el mensaje dice cuáles
+  hay. Sin ellas la app arranca igual y `/estado` dice «casa sin identificar».
+* **Nada cambia todavía:** ni probabilidades, ni picks, ni montos, ni liquidación, ni CLV, tampoco al elegir casa. Lo capturado sigue en la fila `manual` y el
+  nombre en pantalla sigue siendo `mercado.casa_manual_nombre`.
+* **Un solo lugar:** la clave `manual` como casa solo se escribe en `casas.py`, y `tests/test_arquitectura.py` lo comprueba sin excepciones.
+* **La API solo agrega campos** a `/estado`: `casa_activa` y `casa_identificada`.

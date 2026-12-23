@@ -30,6 +30,7 @@ import numpy as np
 import pandas as pd
 
 from golmodel import repositorio as repo
+from golmodel.casas import FILA_MANUAL
 from golmodel.modelos.calibracion_mercado import aplicar_por_segmento, segmento_de
 from golmodel.modelos.mercados import APTAS_PARLAY, probabilidad
 from golmodel.motor import dependencia_v2 as dv2
@@ -108,7 +109,7 @@ def construir_candidatas(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3:
     argumentos ⇒ mismo resultado (orden incluido). `viejas`: los partidos con la predicción anterior; si no se dan, `repo.con_prediccion_vieja`."""
     viejas = repo.con_prediccion_vieja(conn, ahora) if viejas is None else viejas
     registro = registro_calibradores or {}
-    casas = [cfg_v2["mercado"]["casa_ejecucion"], "manual"]
+    casas = [cfg_v2["mercado"]["casa_ejecucion"], FILA_MANUAL]
     omisiones: list[Omision] = []
     crudas: list[dict] = []                              # una por candidata, antes de calibrar
 

@@ -39,7 +39,9 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
 - **La referencia nunca es ejecución (R30). (objetivo)** Hoy `mercado.casa_ejecucion` vale `pinnacle`; esa clave se
   retira y Pinnacle queda solo como `casa_referencia` (decisión del dueño, 21-dic-2026). Sin cuota de la casa de
   ejecución no hay pick: la de referencia se muestra rotulada como referencia.
-- La casa de cada despliegue sale de `GOLMODEL_CASA` (objetivo). Mientras no exista, se admite la fila `manual`.
+- La casa de cada despliegue sale de `GOLMODEL_CASA` (`casas.py::casa_activa`) y la dice `/estado`. Sin la variable no se adivina:
+  vale la fila `manual`. Guardar las capturas, los picks y la liquidación con esa casa es objetivo: hoy, con la variable o sin
+  ella, lo capturado va a la fila `manual`.
   `mercado.casa_manual_nombre` es solo el nombre que se ve en pantalla.
 
 ## El dinero (R29)
@@ -79,7 +81,7 @@ comprueban las pruebas de cada calibrador.
 | Regla | Dónde se incumple hoy |
 |---|---|
 | R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py` |
-| R30 | `servicios/prediccion.py`, `servicios/sugerencias.py`, `servicios/captura.py`, `servicios/vistas.py`, `servicios/liquidacion.py`, `integracion/candidatas.py`, `integracion/mercados_extendidos.py`, `api/main.py` |
+| R30 · leen `mercado.casa_ejecucion`, la casa fija que se retira | `servicios/prediccion.py`, `servicios/sugerencias.py`, `servicios/vistas.py`, `integracion/candidatas.py`, `integracion/mercados_extendidos.py` |
 | R32 · los elige el código en cada calibración | α de clubes (`servicios/modelo.py::calibrar_alpha`), ξ y `w_xg` (`servicios/modelo.py::calibrar`), Elo (`modelos/elo_clubes.py`) |
 | R32 · valores fijos de `config/config.yaml`, puestos antes de esta norma | α de selecciones nacionales (`selecciones_modelo.alpha`) y los demás coeficientes de `selecciones_modelo`; `modelo.xg_tiros`; la regularización (`modelo.l2_lambda_inicial`, `modelo.l2_ascendidos` y las claves `l2` de cada modelo); `mercado.metodo_devig`; `corners`, `tarjetas` y `props`; `factores_partido`, `nfl` y `tenis` |
 

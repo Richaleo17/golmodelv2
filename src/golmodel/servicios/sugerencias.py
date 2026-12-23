@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from golmodel import repositorio as repo
-from golmodel.casas import PerfilImpuestos, perfil_activo
+from golmodel.casas import FILA_MANUAL, PerfilImpuestos, perfil_activo
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import APTAS_PARLAY, CONDICIONES, probabilidad
 from golmodel.momios import cuota_min_mostrada
@@ -572,14 +572,14 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
         cuotas = repo.cuotas_vigentes(conn, f["partido_id"])
         ejec: dict[str, dict] = {}
         if not cuotas.empty:
-            for casa in (casa_ej, "manual"):
+            for casa in (casa_ej, FILA_MANUAL):
                 for r in cuotas[cuotas["casa"] == casa].itertuples():
                     if r.cuota > 1.0 and vigente(r.capturada_en, f["inicio"], ahora, cfg):       # una cuota no válida (NaN) no se muestra
                         ejec[r.seleccion] = {"cuota": float(r.cuota),
                                              "casa_nombre": cfg["mercado"]["casa_manual_nombre"]
-                                             if casa == "manual" else casa.capitalize()}
+                                             if casa == FILA_MANUAL else casa.capitalize()}
         programado = f["estado"] == "programado"                 # de uno que ya empezó no importa: sus cuotas ya no cambian
-        de_mercado = cuotas if cuotas.empty else cuotas[cuotas["casa"] != "manual"]
+        de_mercado = cuotas if cuotas.empty else cuotas[cuotas["casa"] != FILA_MANUAL]
         info = analizar_partido(f, sels.get(f["prediccion_id"], {}), pesos_v.get(f["version_id"], {}), forma, ejec, cfg, zona,
                                 perfil=perfil, ahora=ahora, vieja=f["partido_id"] in viejas,
                                 capturada=de_mercado["capturada_en"].max() if programado and not de_mercado.empty else None)
