@@ -474,10 +474,12 @@ class CuotaManual(BaseModel):
 def post_cuota_manual(c: CuotaManual, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     if c.seleccion not in CONDICIONES or (c.seleccion_b and c.seleccion_b not in CONDICIONES):
         raise HTTPException(422, "selección fuera de catálogo")
-    if not repo.existe_partido(conn, c.partido_id):
+    p, ahora = repo.inicio_y_estado(conn, c.partido_id), s.reloj()
+    if p is None:
         raise HTTPException(404, "partido no encontrado")
+    if repo.ya_empezo(p["inicio"], ahora, p["estado"]):
+        raise HTTPException(409, "Ese partido ya empezó: su cuota ya no se guarda.")
     casa = repo.casa_id(conn, "manual")
-    ahora = s.reloj()
     if c.seleccion_b:
         a, b = sorted((c.seleccion, c.seleccion_b))
         if a == b:
@@ -507,11 +509,10 @@ def post_cuotas_lote(lote: LoteCuotas, request: Request, s: Servicio = Depends(s
     for it in lote.items:
         if it.seleccion not in CONDICIONES:
             raise HTTPException(422, "selección fuera de catálogo")
-    ids = {it.partido_id for it in lote.items}
-    hallados = repo.programados(conn, ids)
+    ids, ahora = {it.partido_id for it in lote.items}, s.reloj()
+    hallados = repo.programados(conn, ids, ahora)
     if ids - hallados:
         raise HTTPException(404, f"partidos no encontrados o ya empezados: {sorted(ids - hallados)}")
-    ahora = s.reloj()
     n = captura.guardar_lote(conn, [(i.partido_id, i.seleccion, i.cuota) for i in lote.items], ahora)
     _anotar(request, conn, "cuotas_manuales", "cuotas", None, {"guardadas": n, "partidos": sorted(ids), "capturada_en": ahora})
     return {"guardadas": n, "partidos": len(ids)}

@@ -32,6 +32,10 @@ Reglas:
    lista de arriba; si no, la prueba falla. Puede ser mutable la que solo guarda el **último valor** de algo que ya está
    en una tabla inmutable, una preferencia o una señal de vida; lo dice el ADR que la crea.
 4. Archivar o borrar `cuotas` no está permitido.
+   Lo que entra también se comprueba. Los triggers de `db/migraciones/027_defensa_anticipacion.sql` rechazan la fila nueva
+   que usa información posterior o que no coincide con lo que dice usar (la lista, en
+   [04, R31](04_procesos.md#r31--previo-se-decide-por-hora)). No miran lo ya guardado: `predicciones.escrita_en` es la hora
+   del servidor, y `NULL` marca las predicciones de antes de esa migración.
 5. **Son mutables y conviene saberlo:** `partidos`, `dashboard_registro` (se recalcula), `calibracion_kpi`,
    `cierres_programados`, `ejecuciones`, `llamadas_api` y las tablas `nfl_*`, `nba_*` y `tenis_*`.
 

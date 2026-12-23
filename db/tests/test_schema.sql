@@ -187,6 +187,9 @@ VALUES (3,'1X2:1','produccion',0.52,0.52,0.64,'shin',0.5,true,0.58,0.48),
        (3,'1X2:X','produccion',0.26,0.26,0.22,'shin',0.5,true,0.24,0.27),
        (3,'AH:visitante:+1.0','produccion',0.48,0.48,0.40,'shin',0.5,true,0.44,0.52);
 
+INSERT INTO cuotas (id, partido_id, casa_id, seleccion, cuota, tipo, fuente, capturada_en, lote)
+VALUES (2, 1, 1, '1X2:X', 4.5, 'actual', 'odds_api', '2026-11-08 13:00+00', gen_random_uuid());
+
 -- Pick simple del favorito vetado
 SELECT pg_temp.debe_fallar($$
   INSERT INTO picks (prediccion_id, seleccion, partido_id, origen, cuota_id, casa_id, cuota_sugerida, p_modelo,
@@ -197,11 +200,11 @@ $$, 'pick simple del favorito con veto CRS');
 SELECT pg_temp.debe_fallar($$
   INSERT INTO picks (prediccion_id, seleccion, partido_id, origen, cuota_id, casa_id, cuota_sugerida, p_modelo,
                      p_mercado, p_adj, ev, umbral_edge, kelly_completo, stake_u, config_hash)
-  VALUES (3,'1X2:X',1,'paper',1,1,4.5,0.26,0.22,0.24,0.08,0.04,0.02,0.2,'abc')
+  VALUES (3,'1X2:X',1,'paper',2,1,4.5,0.26,0.22,0.24,0.08,0.04,0.02,0.2,'abc')
 $$, 'pick sin copiar el CRS');
 INSERT INTO picks (prediccion_id, seleccion, partido_id, origen, cuota_id, casa_id, cuota_sugerida, p_modelo,
                    p_mercado, p_adj, ev, umbral_edge, kelly_completo, stake_u, config_hash, crs_total, crs_alerta)
-VALUES (3,'1X2:X',1,'paper',1,1,4.5,0.26,0.22,0.24,0.08,0.04,0.02,0.2,'abc',77,'ALTA');
+VALUES (3,'1X2:X',1,'paper',2,1,4.5,0.26,0.22,0.24,0.08,0.04,0.02,0.2,'abc',77,'ALTA');
 
 -- Parlay: bloque del favorito vetado, y bloque con push
 SAVEPOINT antes_crs;

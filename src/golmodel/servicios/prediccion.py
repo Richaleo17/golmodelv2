@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -25,7 +26,8 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
-from psycopg.errors import UndefinedTable
+from psycopg import IntegrityError
+from psycopg.errors import RaiseException, UndefinedTable
 from psycopg.types.json import Jsonb
 
 from golmodel.casas import PerfilImpuestos, hash_reglas, perfil_activo
@@ -109,6 +111,18 @@ def probs_mercado(cuotas: pd.DataFrame, cfg: dict) -> tuple[dict[str, float], se
             sust |= {"DC:1X", "DC:X2", "DC:12"}
     q_push = {s: p.pop(s) for s in list(p) if s in PUSH}     # en ±1.0 es P(gana | no push)
     return p, sust, q_push
+
+
+def _lote_referencia(cuotas: pd.DataFrame, selecciones: set[str], sustitutas: set[str], cfg: dict) -> uuid.UUID | None:
+    """La captura más reciente de las que dieron la p de mercado de `selecciones` (ver `probs_mercado`). Se guarda con la predicción, y la
+    base comprueba con ella que ninguna cuota usada es posterior."""
+    if cuotas.empty:
+        return None
+    casa, sel = cuotas["casa"], cuotas["seleccion"]
+    del_consenso = sel.isin(sustitutas) & ~casa.isin(AGREGADOS | {"manual"})
+    de_referencia = ~sel.isin(sustitutas) & (casa == cfg["mercado"]["casa_referencia"].lower())
+    usadas = cuotas[sel.isin(selecciones) & (del_consenso | de_referencia)]
+    return None if usadas.empty else usadas.sort_values("capturada_en")["lote"].iloc[-1]
 
 
 @dataclass
@@ -214,7 +228,7 @@ def construir_mercado(conn, cfg: dict, modelo: ModeloDC, version_id: int, partid
     salen de la matriz implícita del mercado (λ ajustadas a 1X2 + O/U 2.5). α = 0: la decisión ES el mercado.
     No se generan picks ni CRS: sin modelo no hay una ventaja propia que medir."""
     gmax = cfg["modelo"]["goles_max"]
-    cuotas = repo.cuotas_vigentes(conn, partido["id"])
+    cuotas = repo.cuotas_vigentes(conn, partido["id"], ahora)
     p_mk, sust, q_push = probs_mercado(cuotas, cfg)
     mmk = matriz_mercado(p_mk, modelo.rho, gmax=gmax) if p_mk else None
     if mmk is None or not mmk.usable:
@@ -255,12 +269,12 @@ def construir_mercado(conn, cfg: dict, modelo: ModeloDC, version_id: int, partid
             "razones": sel_info.factores.razones + sel_info.avisos, "factores": sel_info.factores.detalle}}
     pid = conn.execute("""
         INSERT INTO predicciones (partido_id, version_id, origen, creada_en, info_hasta, lambda_local, lambda_visitante,
-            rho, ajuste_local, ajuste_visitante, matriz, masa_truncada, lambda_mercado_local, lambda_mercado_visitante,
+            rho, ajuste_local, ajuste_visitante, matriz, masa_truncada, lambda_mercado_local, lambda_mercado_visitante, lote_cuotas,
             cr_scores, crs_completo, crs_alerta, crs_version, crs_modo_ajuste)
-        VALUES (%s,%s,'produccion',%s,%s,%s,%s,%s,0,0,%s,%s,%s,%s,%s,false,'INSUFICIENTE',%s,%s)
+        VALUES (%s,%s,'produccion',%s,%s,%s,%s,%s,0,0,%s,%s,%s,%s,%s,%s,false,'INSUFICIENTE',%s,%s)
         RETURNING id
     """, (partido["id"], version_id, ahora, ahora, lam_l, lam_v, m.rho, mat_guardar.aplanada(),
-          mat_guardar.masa_truncada, m.lambda_local, m.lambda_visitante, _j(crs_json),
+          mat_guardar.masa_truncada, m.lambda_local, m.lambda_visitante, _lote_referencia(cuotas, {*p_mk, *q_push}, sust, cfg), _j(crs_json),
           cfg["crs"]["version"], cfg["crs"]["ajuste_favorito"]["modo"])).fetchone()["id"]
     with conn.cursor() as cur:
         cur.executemany("""
@@ -335,7 +349,7 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
     base = modelo.matriz(kl, kv, gmax=gmax)
     m = modelo.matriz(kl, kv, gmax=gmax, ajuste_local=(1 + aj_l) * fl - 1, ajuste_visitante=(1 + aj_v) * fv - 1)
 
-    cuotas = repo.cuotas_vigentes(conn, partido["id"])
+    cuotas = repo.cuotas_vigentes(conn, partido["id"], ahora)
     p_mk, sust, q_push = probs_mercado(cuotas, cfg)
     mmk = matriz_mercado(p_mk, modelo.rho, gmax=gmax) if p_mk else None
     mm = mmk.matriz if (mmk and mmk.usable) else None
@@ -394,7 +408,7 @@ def construir(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, part
         RETURNING id
     """, (partido["id"], version_id, ahora, ahora, m.lambda_local, m.lambda_visitante, m.rho, aj_l, aj_v,
           m.aplanada(), m.masa_truncada,
-          mm.lambda_local if mm else None, mm.lambda_visitante if mm else None, None,
+          mm.lambda_local if mm else None, mm.lambda_visitante if mm else None, _lote_referencia(cuotas, {*p_mk, *q_push}, sust, cfg),
           _j({k: v for k, v in res.a_json()["componentes"].items()} | {"_bajas": {"local": det_l, "visitante": det_v}}),
           res.total, res.puntos_brutos, res.maximo_disponible, res.completo, res.alerta, fav,
           probabilidad(m, sfav) if sfav else None, p_mk.get(sfav) if sfav else None,
@@ -733,14 +747,20 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
             if a.tipo == "simple":
                 c, s = cand[a.id]
                 f = c.sel[s["seleccion"]]
-                conn.execute("""
-                    INSERT INTO picks (prediccion_id, seleccion, partido_id, origen, cuota_id, casa_id, cuota_sugerida,
-                        p_modelo, p_mercado, p_adj, ev, umbral_edge, kelly_completo, stake_u, config_hash,
-                        crs_total, crs_alerta)
-                    VALUES (%s,%s,%s,'paper',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                """, (c.prediccion_id, s["seleccion"], c.partido["id"], s["cuota_id"], s["casa_id"], s["cuota"],
-                      f["p_modelo"], f["p_mercado"], f["p_adj"], s["ev"], s["umbral"], s["kelly"], a.stake_final_u,
-                      ch, c.crs.total, c.crs.alerta))
+                try:
+                    with conn.transaction():             # SAVEPOINT por pick: si la base rechaza uno, lo demás se guarda
+                        conn.execute("""
+                            INSERT INTO picks (prediccion_id, seleccion, partido_id, origen, cuota_id, casa_id, cuota_sugerida,
+                                p_modelo, p_mercado, p_adj, ev, umbral_edge, kelly_completo, stake_u, config_hash,
+                                crs_total, crs_alerta)
+                            VALUES (%s,%s,%s,'paper',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                        """, (c.prediccion_id, s["seleccion"], c.partido["id"], s["cuota_id"], s["casa_id"], s["cuota"],
+                              f["p_modelo"], f["p_mercado"], f["p_adj"], s["ev"], s["umbral"], s["kelly"], a.stake_final_u,
+                              ch, c.crs.total, c.crs.alerta))
+                except (IntegrityError, RaiseException):
+                    log.exception("Recálculo: la base rechazó el pick %s del partido %s", s["seleccion"], c.partido["id"])
+                    resumen["avisos"].append(f"Partido {c.partido['id']} · {s['seleccion']}: la base rechazó el pick; no se guardó.")
+                    continue
                 resumen["picks_nuevos"] += 1
                 cierres.add(c.partido["id"])
         if not cfg["cierre"]["solo_partidos_con_picks"]:

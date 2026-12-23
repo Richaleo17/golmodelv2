@@ -128,3 +128,21 @@ def test_cierre_se_recupera_en_un_reintento(dsn, conn):  # noqa: F811
     procesar_pendientes(conn, cargar(), cadenas, AHORA)
     assert procesar_pendientes(conn, cargar(), cadenas, AHORA + timedelta(minutes=1))["ok"] == 1
     assert _estado(dsn, partidos) == [("ok", 2)]
+
+
+def test_un_cierre_tardio_se_guarda_y_el_de_un_partido_que_ya_empezo_no(dsn, conn):  # noqa: F811
+    """El proceso trabaja hasta un minuto después del inicio. Si mientras consulta le guardan al partido una hora ya pasada, la base rechaza
+    ese cierre y los demás siguen."""
+    partidos = _programar(conn, 3)
+
+    def responder(ext):
+        if ext == partidos[1]["odds_api_id"]:
+            with db.conectar(dsn) as otra:
+                otra.execute("UPDATE partidos SET inicio = %s WHERE odds_api_id = %s", (INICIO - timedelta(minutes=30), ext))
+        return [_cuota(ext)]
+
+    tarde = INICIO + timedelta(seconds=59)
+    assert procesar_pendientes(conn, cargar(), _cadenas(responder), tarde) == {"ok": 2, "fallido": 0, "reintentar": 1}
+    assert _estado(dsn, partidos) == [("ok", 1), ("pendiente", 1), ("ok", 1)]
+    assert _con_cuota_de_cierre(dsn, partidos) == [1, 0, 1]
+    assert procesar_pendientes(conn, cargar(), _cadenas(responder), tarde) == {"ok": 0, "fallido": 0, "reintentar": 0}       # ya no se pide

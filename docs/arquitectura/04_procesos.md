@@ -165,13 +165,20 @@ en el momento. Si la base no está, espera en memoria, y solo por eso:
 
 ### R31 · «Previo» se decide por hora
 Con `inicio <= ahora`, un partido ya no tiene cuota vigente, predicción nueva ni pick, sin importar lo que diga su
-columna `estado`. Un cierre nunca es posterior al inicio. **(objetivo)** Lo aplica el código y lo defiende la base.
+columna `estado`. Un cierre nunca es posterior al inicio. Lo aplica el código y lo defiende la base.
 - La regla es `repositorio.py::ya_empezo`. Cuenta la hora que hoy tiene el partido: uno que se retrasó vuelve a ser previa
   en cuanto se guarda su nueva hora, y uno que se adelantó deja de serlo.
-- **Se cumple hoy: en parte.** La etapa de cuotas consulta igual, pero no guarda los precios de un partido empezado (los
+- **Se cumple hoy: sí.** La etapa de cuotas consulta igual, pero no guarda los precios de un partido empezado (los
   cuenta en `en_vivo`); `cuotas_vigentes` ignora los que ya estaban guardados; el recálculo toma su hora al empezar, no la
-  del arranque de la corrida; y el panel muestra «en juego» al partido empezado y no lo recomienda. Falta la defensa en la
-  base. Una cuota escrita a mano con el partido empezado se guarda, pero no está vigente.
+  del arranque de la corrida; y el panel muestra «en juego» al partido empezado y no lo recomienda. La captura a mano de un
+  partido empezado no se guarda y dice por qué, y su combinada no se calcula.
+- **La base rechaza**, solo en filas nuevas (`027_defensa_anticipacion.sql`): la predicción anterior a la captura que dice
+  haber usado (`lote_cuotas`), o cuya captura no existe o es de otro partido; el pick que no coincide en partido, casa,
+  selección o precio con su cuota y su predicción, o cuya cuota es posterior a esa predicción, de la hora del inicio o
+  después; y el cierre capturado más de un minuto después del inicio, el margen con que trabaja `jobs/cierre.py`. Los
+  cierres del archivo de football-data no se juzgan: no traen hora de captura y llevan la de inicio que dice el archivo.
+- **Un rechazo solo pierde esa fila.** El partido queda en `omitidos`, el pick en los avisos de la corrida y el cierre se
+  reintenta; lo demás se guarda.
 
 ## Salud y supervisión **(objetivo)**
 Cada trabajo de fondo anota un latido en la base; el proceso de cierre lo relanza un supervisor si termina; el estado de

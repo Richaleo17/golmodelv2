@@ -874,3 +874,16 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Umbrales con prueba:** `tests/test_umbrales.py` compara U1–U11 con `docs/v3_umbrales_prerregistro.md` y prueba cada corte por los dos lados.
   Cambiar un umbral pide cambiar el documento, el YAML y la prueba en el mismo commit.
 * **Datos ya guardados:** no se tocan. A las filas anteriores les faltan esas dos claves.
+
+### 2026-12-22 (j) · La base también comprueba la hora de lo que se guarda
+
+* **Motivo:** hasta ahora solo el código cuidaba que nada se decidiera con información posterior. Un error futuro se guardaría sin que nadie lo note.
+* **Qué comprueba:** cada predicción guarda qué captura de cuotas usó (`lote_cuotas`) y no puede ser anterior a ella. Un pick coincide con su cuota y su
+  predicción, y su cuota es de antes del partido. Un cierre se captura a más tardar un minuto después del inicio.
+* **`escrita_en`** es la hora del servidor al escribir la predicción, diga lo que diga la app. En las que ya estaban queda vacía: así se distinguen.
+* **Si la base rechaza algo,** se pierde solo esa fila y se avisa; la corrida termina y guarda lo demás.
+* **El recálculo usa las cuotas que había al empezar.** Una que llega mientras corre entra en el siguiente.
+* **Captura a mano:** la cuota de un partido que ya empezó no se guarda, y la pantalla dice por qué. Las jugadas de córners y jugadores tampoco
+  proponen partidos empezados, y la combinada de un partido empezado no se calcula.
+* **Datos ya guardados:** no se tocan ni se revisan.
+* **Para quitarla:** otra migración que borre los tres triggers (`trg_cuotas_cierre`, `trg_predicciones_defensa` y `trg_picks_coherencia`).

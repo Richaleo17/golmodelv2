@@ -137,8 +137,8 @@ def test_panel_detalle_y_picks_coinciden_en_umbral_y_valor(corrida, monkeypatch)
     fuente = {p["id"]: ("pinnacle", "consenso", "mixta")[k % 3] for k, p in enumerate(partidos)}
     reales = repo.cuotas_vigentes
 
-    def cuotas(c, pid):
-        df = reales(c, pid)
+    def cuotas(c, pid, *hasta):
+        df = reales(c, pid, *hasta)
         ref, goles = df["casa"] == "pinnacle", df["seleccion"].str.startswith("OU:")
         sin_ref = ref & (goles if fuente[pid] == "mixta" else fuente[pid] == "consenso")
         df.loc[(df["casa"] == "bet365") & df["seleccion"].isin(["1X2:2", "OU:2.5:over"]), "cuota"] *= paga(1.16)

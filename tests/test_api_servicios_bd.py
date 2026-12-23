@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+from datetime import timedelta
 
 import psycopg
 import pytest
@@ -54,6 +55,28 @@ def test_cuota_de_dos_selecciones_se_encuentra_en_cualquier_orden(adm, api_bd, d
         assert (r.status_code, r.json()) == (201, {"tipo": "sgp", "selecciones": ["1X2:1", "OU:2.5:over"], "cuota": cuota})
     vigentes = repo.cuotas_sgp_vigentes(c, datos["partido"], repo.casa_id(c, "manual"))
     assert {k: v[0] for k, v in vigentes.items()} == {("1X2:1", "OU:2.5:over"): 3.2}
+
+
+def test_la_cuota_de_dos_selecciones_vigente_es_de_antes_del_inicio(api_bd, datos):  # noqa: F811
+    """Como en `cuotas_vigentes`: la guardada con el partido empezado no cuenta, y manda la hora que hoy tiene el partido."""
+    _, c = api_bd
+    casa, inicio = repo.casa_id(c, "manual"), repo.inicio_y_estado(c, datos["partido"])["inicio"]
+    for minutos, cuota in ((-10, 3.1), (0, 2.0), (40, 1.5)):
+        repo.insertar_cuota_sgp(c, datos["partido"], casa, "1X2:1", "OU:2.5:over", cuota, "manual", inicio + timedelta(minutes=minutos))
+    vigentes = lambda: [v[0] for v in repo.cuotas_sgp_vigentes(c, datos["partido"], casa).values()]              # noqa: E731
+    assert vigentes() == [3.1]
+    c.execute("UPDATE partidos SET inicio = inicio - interval '1 hour' WHERE id = %s", (datos["partido"],))
+    assert vigentes() == []
+
+
+@pytest.mark.parametrize("inicio, estado", [("now() - interval '1 second'", "programado"), ("now() + interval '20 minutes'", "en_juego")],
+                         ids=["sigue_programado", "empezo_antes"])
+def test_la_combinada_de_un_partido_que_ya_empezo_no_se_calcula(adm, api_bd, mundo_admin, inicio, estado):  # noqa: F811
+    _, c = api_bd
+    c.execute(f"UPDATE partidos SET inicio = {inicio}, estado = %s WHERE id = %s", (estado, mundo_admin["partido"]))
+    c.commit()
+    r = adm.post("/sgp/probabilidad", json={"partido_id": mundo_admin["partido"], "selecciones": ["1X2:1", "OU:2.5:over"]})
+    assert r.status_code == 409 and "ya empezó" in r.json()["detail"]
 
 
 def test_resolver_un_alias_aparta_su_fila_y_no_confirma(api_bd, datos):  # noqa: F811

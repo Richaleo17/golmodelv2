@@ -144,8 +144,8 @@ Son **promesas del producto, no el estado del código**: ninguna tarea las debil
 parte» u «(objetivo)». Lo marcado «precisión» aclara la promesa original.
 
 1. **No mirar el futuro.** Ningún ajuste, predicción, calibración o backtest usa datos posteriores al instante de decisión.
-   *(objetivo):* «previo» se decide siempre por hora y lo defiende también la base (R31), y las probabilidades de córners
-   y tarjetas, que hoy se calculan al leer, se registran antes del inicio. El ajuste y el backtest usan solo resultados
+   «Previo» se decide siempre por hora y lo defiende también la base (R31). *(objetivo):* las probabilidades de córners y
+   tarjetas, que hoy se calculan al leer, se registran antes del inicio. El ajuste y el backtest usan solo resultados
    conocidos en su fecha de corte, y cada versión del modelo guarda la huella de sus datos (T81).
 2. **Inmutabilidad.** Predicciones, picks y cuotas registrados no se modifican (R9; ahí está la única excepción).
 3. **SGP.** En los mercados de goles se calcula sumando celdas de la matriz de marcadores, nunca multiplicando

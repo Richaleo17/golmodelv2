@@ -96,13 +96,14 @@ def buscar_partido(conn, liga_id: int, local_id: int, visitante_id: int, inicio:
           inicio)).fetchone()
 
 
-def existe_partido(conn, partido_id: int) -> bool:
-    return conn.execute("SELECT 1 FROM partidos WHERE id = %s", (partido_id,)).fetchone() is not None
+def inicio_y_estado(conn, partido_id: int) -> dict | None:
+    return conn.execute("SELECT inicio, estado FROM partidos WHERE id = %s", (partido_id,)).fetchone()
 
 
-def programados(conn, ids: Iterable[int]) -> set[int]:
-    """Los de `ids` que existen y siguen en estado `programado`. Si ya empezaron por hora lo dice `ya_empezo`."""
-    return {r["id"] for r in conn.execute("SELECT id FROM partidos WHERE id = ANY(%s) AND estado = 'programado'", (list(ids),))}
+def programados(conn, ids: Iterable[int], ahora: datetime) -> set[int]:
+    """Los de `ids` que existen, siguen en estado `programado` y no han empezado en `ahora` (ver `ya_empezo`)."""
+    return {r["id"] for r in conn.execute("SELECT id, inicio FROM partidos WHERE id = ANY(%s) AND estado = 'programado'", (list(ids),))
+            if not ya_empezo(r["inicio"], ahora)}
 
 
 def ya_empezo(inicio: datetime, cuando: datetime, estado: str = "programado") -> bool:
@@ -471,16 +472,19 @@ def insertar_cuotas(conn, partido_id: int, casa: int, filas: list[tuple[str, flo
     return lote
 
 
-def cuotas_vigentes(conn, partido_id: int) -> pd.DataFrame:
+def cuotas_vigentes(conn, partido_id: int, hasta: datetime | None = None) -> pd.DataFrame:
     """Última cuota de antes del inicio por casa y selección (tipos apertura/actual), con la clave de la casa. `v_cuota_vigente` no sirve
-    aquí: no mira la hora del partido, y hay cuotas guardadas con el partido empezado."""
+    aquí: no mira la hora del partido, y hay cuotas guardadas con el partido empezado.
+
+    hasta: solo las capturadas hasta esa hora. Lo pide quien va a guardar una decisión: una captura puede llegar mientras corre."""
     filas = conn.execute("""
         SELECT DISTINCT ON (q.casa_id, q.seleccion) q.id, q.partido_id, q.casa_id, q.seleccion, q.cuota, q.tipo, q.fuente, q.capturada_en,
                q.lote, c.clave AS casa
         FROM cuotas q JOIN partidos p ON p.id = q.partido_id JOIN casas_apuestas c ON c.id = q.casa_id
         WHERE q.partido_id = %s AND q.tipo IN ('apertura','actual') AND q.capturada_en < p.inicio
+          AND (%s::timestamptz IS NULL OR q.capturada_en <= %s)
         ORDER BY q.casa_id, q.seleccion, q.capturada_en DESC
-    """, (partido_id,)).fetchall()
+    """, (partido_id, hasta, hasta)).fetchall()
     df = pd.DataFrame(filas)
     if not df.empty:
         df["cuota"] = df["cuota"].astype(float)
@@ -508,10 +512,12 @@ def insertar_cuota_sgp(conn, partido_id: int, casa: int, seleccion_a: str, selec
 
 
 def cuotas_sgp_vigentes(conn, partido_id: int, casa: int) -> dict[tuple[str, str], tuple[float, int, datetime]]:
+    """La última de antes del inicio de cada par de selecciones, como en `cuotas_vigentes`."""
     filas = conn.execute("""
-        SELECT DISTINCT ON (seleccion_a, seleccion_b) id, seleccion_a, seleccion_b, cuota, capturada_en
-        FROM cuotas_sgp WHERE partido_id = %s AND casa_id = %s
-        ORDER BY seleccion_a, seleccion_b, capturada_en DESC
+        SELECT DISTINCT ON (q.seleccion_a, q.seleccion_b) q.id, q.seleccion_a, q.seleccion_b, q.cuota, q.capturada_en
+        FROM cuotas_sgp q JOIN partidos p ON p.id = q.partido_id
+        WHERE q.partido_id = %s AND q.casa_id = %s AND q.capturada_en < p.inicio
+        ORDER BY q.seleccion_a, q.seleccion_b, q.capturada_en DESC
     """, (partido_id, casa)).fetchall()
     return {(r["seleccion_a"], r["seleccion_b"]): (float(r["cuota"]), r["id"], r["capturada_en"]) for r in filas}
 

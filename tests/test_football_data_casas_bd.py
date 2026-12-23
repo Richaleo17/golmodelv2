@@ -51,6 +51,15 @@ def test_la_reingesta_agrega_solo_las_casas_nuevas_y_es_idempotente(conn):
     assert n_part == 2                                                                 # los partidos tampoco se duplican
 
 
+def test_la_reingesta_no_se_detiene_si_el_partido_tiene_otra_hora(conn):
+    """Otra fuente corrigió la hora y el archivo trae la suya, más tarde: sus cuotas de cierre entran igual (llevan la hora del archivo)."""
+    _cargar(conn, _csv(cierre=False))
+    conn.execute("UPDATE partidos SET inicio = inicio - interval '90 minutes'")
+    assert _cargar(conn, _csv())["partidos"] == 2
+    assert conn.execute("""SELECT count(*) AS n FROM cuotas q JOIN partidos p ON p.id = q.partido_id
+                           WHERE q.tipo = 'cierre' AND q.capturada_en > p.inicio""").fetchone()["n"] > 0
+
+
 def _mercado(conn, partido, seleccion, tipo="prepartido"):
     grupo = set(GRUPOS[GRUPO_DE[seleccion]])
     cuotas: dict = {}
