@@ -220,6 +220,7 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   Falta el dato crítico de lesiones: no está en esta fuente y es donde un modelo podría adelantarse a la línea.
 
 ### 2026-11-20 (b) · Ligas menores fuera, alineaciones con ESPN, correcciones del PSG/Espanyol, NBA «mercado primero»
+> Cambiada en parte el 2026-12-23 (e): Championship, Turquía, Argentina y Arabia Saudí regresaron.
 * **Ligas menores fuera**: `ligas_excluidas_patrones` (config) desactiva las competiciones solo-mercado cuya clave de The Odds API contenga
   efl_champ, bundesliga2, ligue_two, serie_b, segunda, spl, turkey, argentina, saudi o japan, y salen de `competiciones_mercado.patrones`
   (ya no se descubren ni gastan créditos). Quedan Champions, Europa, Conference, selecciones, copas, Libertadores, Sudamericana y Concacaf.
@@ -1104,3 +1105,25 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   nombre en pantalla sigue siendo `mercado.casa_manual_nombre`.
 * **Un solo lugar:** la clave `manual` como casa solo se escribe en `casas.py`, y `tests/test_arquitectura.py` lo comprueba sin excepciones.
 * **La API solo agrega campos** a `/estado`: `casa_activa` y `casa_identificada`.
+
+### 2026-12-23 (f) · Regresan cuatro ligas, solo con el mercado
+
+Decisión del responsable, para abrir el panorama. Cambia la del 2026-11-20 (b) solo para Arabia Saudí, Championship, Turquía y Argentina; las demás ligas
+menores siguen fuera.
+
+* **Solo mercado:** la probabilidad es la de las casas sin margen y llevan su etiqueta. No generan picks, montos ni Ticket V3, y no cambian los de las otras
+  ligas. Sí pueden entrar a «Qué meter», las soñadoras y los boletos del día, que mezclan todas: ahí la selección del día puede ser otra.
+* **Resultados y alineaciones:** ESPN (`ksa.1`, `eng.2`, `tur.1`, `arg.1`), comprobado con lo jugado desde agosto. Bajas: FotMob (536, 48, 71 y 112),
+  comprobado en la página de cada liga.
+* **Clubes:** nadie se une por parecido. Cada liga declara su país. Los de la Championship que estaban en la base por la Premier con otro nombre van en
+  `config/alias_equipos.yaml`: Norwich, West Ham y Wolves. Si en noviembre quedaron repetidos, se unen solos al arrancar; es la misma unión que hace
+  `scripts/corregir_catalogo.py`, que después ya no los lista.
+* **«Argentina» no se agrega a los países de la Libertadores y la Sudamericana:** ese dato sirve para unir con clubes de una liga con modelo, y no hay
+  ninguna argentina. Entre competiciones solo mercado, un club es el mismo si las casas lo escriben idéntico, así que un homónimo de otro país en una copa
+  compartiría nombre y escudo. No cambia ninguna probabilidad: cada partido usa sus propias cuotas.
+* **Partidos del 20 al 23 de noviembre:** vuelven a contar. Los que siguen sin marcador no gastan créditos y salen en una sola alerta, «partidos jugados sin
+  resultado», hasta correr `scripts/cerrar_pendientes_solo_mercado.py`. Los que ya tenían marcador regresan al Dashboard.
+* **Gasto,** simulado con las reglas de actualización y el calendario de enero: +2,200 créditos en el mes (Championship 380, Arabia 700, Turquía 540 y
+  Argentina 310 por separado; dos de ellas juegan solo parte del mes) y +800 en una semana con las cuatro completas, unos 3,200 en un mes así. Una cuarta
+  parte es indirecta: hay más horas con un partido cerca y todas las ligas se consultan más seguido. Los topes no cambian.
+* **Límite conocido:** ESPN marca distinto los partidos que terminan en prórroga o penales (liguilla argentina) y ese marcador no se toma de ahí.
