@@ -27,7 +27,7 @@ Si Understat escribe un equipo distinto que football-data, el nombre queda en **
 ## 4. Uso diario
 1. **Actualizar datos**: una vez al día. Corre resultados, liquidación y CLV, reajuste del modelo (calibración semanal si pasaron 7 días), lesiones, alineaciones, cuotas y recálculo. En la nube corre sola a las 07:10 y la calibración semanal va aparte, de madrugada; lo que falle se repite a los 15 minutos. Cuesta unos 12–20 requests de API-Football y ~2 créditos de cuotas por liga.
 2. **Actualizar solo cuotas**: cerca de los partidos. Cuesta ~2 créditos por liga.
-3. **Captura manual**: BTTS, "equipo anota", doble oportunidad y SGP no vienen en las APIs gratis. Captura la cuota de tu casa y luego pulsa "Actualizar solo cuotas".
+3. **Captura manual**: BTTS, "equipo anota", doble oportunidad y SGP no vienen en las APIs gratis. Captura la cuota de tu casa y luego pulsa **Datos → Recalcular con mis cuotas**, que no gasta consultas. "Actualizar solo cuotas" también sirve, pero si no llegan cuotas nuevas no recalcula.
 
 ## 5. Antes de verificar las llaves (primer día)
 Revisa los puntos marcados `# VERIFICAR EN DOCUMENTACIÓN` contra la respuesta real:
@@ -176,6 +176,8 @@ Pestaña **Capturar cuotas**:
 Abre **Partidos → Cobertura por liga**: dice, por liga, cuántos partidos de histórico hay, cuántos próximos y por qué falta alguno.
 - **Sin histórico:** carga con `scripts/cargar_historico.py --ligas ...` (el panel te da el comando).
 - **Nombres por revisar:** pestaña Datos.
+- **Sin base suficiente:** la liga casi no tiene partidos en los últimos 12 meses (`modelo.densidad_min`, partidos por equipo) y el modelo no la predice.
+  No se vuelve a pedir su histórico cada día: las fuentes de hoy no lo tienen. Regresa sola, en el siguiente ajuste, cuando junte partidos.
 - **Sin partidos próximos:** puede ser receso de la liga. El calendario viene de API-Football, football-data.org, The Odds API y TheSportsDB, en ese orden de respaldo.
 
 ## 11. Ligas y créditos
@@ -250,7 +252,18 @@ Notas: el plan `starter` y el de la base son de pago pero ya los tienes; el grat
 
 **Qué se une solo y qué no.** Solo el nombre idéntico o el de la tabla. «Norwich City» y «Norwich» son el mismo club, pero «Botafogo-SP» y «Botafogo» no, y el programa no sabe distinguirlos: los dos casos esperan a que elijas el equipo. Mientras un nombre espera, los partidos y cuotas de esa liga que lo traen no entran, así que revísalo pronto, sobre todo al empezar la temporada (ascendidos). «visto 3×» cuenta corridas, no partidos. Un club femenil no se puede unir con el varonil, ni a mano.
 
-**Competiciones solo mercado** (`competiciones_mercado` en la config). Champions, Europa League, Conference, selecciones (Nations League, amistosos, eliminatorias), Championship, Segunda, Serie B, Bundesliga 2, Ligue 2, Escocia, Turquía, Argentina, Arabia Saudí, Japón, Libertadores… Se descubren con `GET /v4/sports` (gratis); solo se piden cuotas (2 créditos) de las que tienen partidos en la ventana y hasta un tope (`max_creditos_por_actualizacion`, 16 por defecto). No hay histórico ni modelo propio: la probabilidad es la del **mercado sin margen** (Pinnacle o consenso de ≥3 casas) y los mercados derivados (BTTS, Más/Menos, hándicap) salen de la matriz implícita del mercado. Es coherente con lo medido: en 1X2 el modelo no mejora al mercado (α=0). No generan picks, ni CRS, ni aviso de «rompe parlays»; llevan la etiqueta **SOLO MERCADO** y su confianza es menor. Se activan con **Actualizar datos** o **Actualizar solo cuotas**.
+**Competiciones solo mercado** (`competiciones_mercado` en la config). Champions, Europa League, Conference, selecciones (Nations League, amistosos, eliminatorias), copas (Copa del Rey, Libertadores, Sudamericana, Concacaf) y, desde el 23-dic-2026, cuatro ligas nacionales: Arabia Saudí, Championship, Turquía y Argentina. Segunda, Serie B, Bundesliga 2, Ligue 2, Escocia y Japón siguen fuera (`ligas_excluidas_patrones`). Se descubren con `GET /v4/sports` (gratis); solo se piden cuotas (2 créditos) de las que tienen partidos en la ventana y hasta un tope (`max_creditos_por_actualizacion`, 60). No hay histórico ni modelo propio: la probabilidad es la del **mercado sin margen** (Pinnacle o consenso de ≥3 casas) y los mercados derivados (BTTS, Más/Menos, hándicap) salen de la matriz implícita del mercado. Es coherente con lo medido: en 1X2 el modelo no mejora al mercado (α=0). No generan picks, ni CRS, ni aviso de «rompe parlays»; llevan la etiqueta **SOLO MERCADO** y su confianza es menor. Se activan con **Actualizar datos** o **Actualizar solo cuotas**.
+
+Sus resultados y alineaciones salen de ESPN, sin llave ni créditos; no usan API-Football. No se guarda su cuota de cierre: la última es la de la previa, unos 50 minutos antes.
+
+**Sumar otra liga solo mercado.** Siempre las mismas piezas, con la clave exacta que publica The Odds API:
+1. `config/config.yaml`: quitar su texto de `ligas_excluidas_patrones`, si está, y agregar la clave completa sin `soccer_` al final de `competiciones_mercado.patrones`. Solo el país dejaría entrar otras divisiones y copas.
+2. `ingesta/proveedores/espn.py` (`CLAVES_MERCADO_ESPN`): su nombre en ESPN, comprobado con una jornada ya jugada. `ingesta/proveedores/fotmob.py` (`CLAVES_MERCADO_FOTMOB`): su número, el de la dirección de su página, para las bajas. Sin comprobar no se ponen.
+3. `ingesta/competiciones.py` (`PAISES_CLUBES`): el país de sus clubes, escrito como en `ligas.pais`.
+4. `config/alias_equipos.yaml`: solo si alguno de sus clubes ya está en la base con otro nombre, en una sección con el código de la liga (`"MK:soccer_…"`).
+5. `tests/test_ligas_solo_mercado.py`: una línea en `LIGAS_NUEVAS` y sus clubes en `CLUBES`.
+
+Una liga cuesta entre 550 y 800 créditos en un mes con jornadas completas: más si juega a horas en que no hay otra, porque cada previa consulta todas las competiciones solo mercado con partidos en los próximos días.
 
 **Pantalla.** Se quitó la barra lateral: arriba eliges el día; «🔄 ACTUALIZAR · CONSUMO · ESTADO» abre los botones de actualizar, el consumo de APIs y el estado técnico.
 

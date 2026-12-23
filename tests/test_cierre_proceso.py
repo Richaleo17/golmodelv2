@@ -19,7 +19,7 @@ import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
 
-from golmodel import db, migraciones
+from golmodel import db, migraciones, repositorio as repo
 from golmodel.config import cargar
 from golmodel.ingesta.proveedores.base import ErrorTransitorio
 from golmodel.ingesta.proveedores.cadena import Eslabon
@@ -372,3 +372,58 @@ def test_al_apagarse_no_espera_para_siempre_al_proveedor(dsn, conn):  # noqa: F8
         assert p.returncode in (1, -signal.SIGTERM), registro               # el segundo: un aviso llegó cuando ya había terminado su trabajo
         assert "sin esperar a que conteste el proveedor" in registro and "/x, costo 2" in registro
     assert _estado(dsn, partidos) == [("pendiente", 1), ("pendiente", 0)] and _candado_libre(dsn)
+
+
+# ------------------------------------------------------------------ memoria
+_AL_ARRANCAR = """
+import os, sys
+from datetime import datetime
+from golmodel import db, repositorio as repo
+from golmodel.ingesta.proveedores.odds_api import OddsApi
+from golmodel.ingesta.tipos import CuotaExterna
+from golmodel.jobs import cierre as job
+
+dsn, ahora = sys.argv[1], datetime.fromisoformat(sys.argv[2])
+pesados = lambda: sorted({"pandas", "numpy", "scipy"} & sys.modules.keys())
+"""
+
+
+def _en_otro_proceso(dsn, codigo: str) -> list[str]:  # noqa: F811
+    """Corre `codigo` en un Python recién abierto: en este ya está todo cargado. Devuelve lo que imprimió."""
+    r = subprocess.run([sys.executable, "-c", _AL_ARRANCAR + codigo, dsn, AHORA.isoformat()], cwd=RAIZ, capture_output=True, text=True,
+                       timeout=TOPE_S, env=os.environ | {"PYTHONPATH": str(RAIZ / "src"), "DATABASE_URL": dsn, "ODDS_API_KEY": "x"})
+    assert r.returncode == 0, r.stderr[-3000:]
+    return r.stdout.splitlines()
+
+
+def test_las_vueltas_de_cierre_no_cargan_pandas(dsn, conn):  # noqa: F811
+    """Con las cadenas de verdad y cuotas guardadas, no solo al importar."""
+    partidos = _programar(conn, 2)
+    assert _en_otro_proceso(dsn, """
+OddsApi.obtener = lambda self, s: [CuotaExterna("odds_api", "pinnacle", "1X2:1", 2.1, "cierre", ahora, "Local", "Visita", ahora,
+                                                id_partido_externo=s.ids_partido["odds_api"])]
+p = job.preparar()
+p = job.Proceso(p.cfg, p.cadenas, p.registrador, dsn, lambda: ahora)
+print([job.un_ciclo(p)["ok"] for _ in range(3)], pesados())
+job._despedirse(p.registrador)
+""") == ["[2, 0, 0] []"]
+    assert _con_cuota_de_cierre(dsn, partidos) == [1, 1]
+
+
+@pytest.mark.parametrize("llamada,sale", [
+    ("repo.historial(c)[['goles_local', 'inicio']].dtypes.astype(str).tolist()", "['float64', 'datetime64[us, UTC]']"),
+    ("repo.historial(c, ahora.replace(year=1990)).shape", "(0, 12)"),
+    ("repo.cuotas_vigentes(c, pid)['cuota'].tolist()", "[2.0]"), ("repo.cuotas_vigentes(c, 0).empty", "True"),
+    ("repo.cuotas_cierre(c, pid)['cuota'].tolist()", "[1.9]"), ("repo.cuotas_cierre(c, 0).empty", "True")])
+def test_las_consultas_que_dan_una_tabla_cargan_lo_suyo(dsn, conn, llamada, sale):  # noqa: F811
+    """Cada una es la primera en usarlo dentro de su proceso."""
+    [p] = _programar(conn, 1)
+    for cuota, tipo in ((2.0, "actual"), (1.9, "cierre")):
+        repo.insertar_cuotas(conn, p["id"], repo.casa_id(conn, "pinnacle"), [("1X2:1", cuota)], tipo, "odds_api", AHORA)
+    conn.commit()
+    assert _en_otro_proceso(dsn, f"""
+pid = {p["id"]}
+print(pesados())
+with db.conectar(dsn) as c:
+    print({llamada})
+""") == ["[]", sale]

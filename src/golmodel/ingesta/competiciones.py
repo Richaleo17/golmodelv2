@@ -24,7 +24,8 @@ PAISES_CLUBES = {
         ("soccer_epl", "Inglaterra"), ("soccer_efl_", "Inglaterra"), ("soccer_england_", "Inglaterra"), ("soccer_fa_cup", "Inglaterra"),
         ("soccer_spain_", "España"), ("soccer_italy_", "Italia"), ("soccer_france_", "Francia"), ("soccer_germany_", "Alemania"),
         ("soccer_netherlands_", "Países Bajos"), ("soccer_belgium_", "Bélgica"), ("soccer_portugal_", "Portugal"), ("soccer_mexico_", "México"),
-        ("soccer_usa_", "EE. UU."), ("soccer_brazil_", "Brasil"))},
+        ("soccer_usa_", "EE. UU."), ("soccer_brazil_", "Brasil"), ("soccer_saudi_arabia_", "Arabia Saudí"), ("soccer_turkey_", "Turquía"),
+        ("soccer_argentina_", "Argentina"))},
 }
 
 

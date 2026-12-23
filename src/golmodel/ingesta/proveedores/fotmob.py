@@ -14,7 +14,8 @@ from golmodel.ingesta.proveedores.http import ClienteHTTP
 BASE = "https://www.fotmob.com"
 LIGAS_FOTMOB = {"EPL": 47, "LL": 87, "SA": 55, "L1": 53, "POR": 61, "MX1": 230, "MLS": 130, "BR1": 268}
 CLAVES_MERCADO_FOTMOB = {"soccer_uefa_champs_league": 42, "soccer_uefa_europa_league": 73,
-                         "soccer_uefa_europa_conference_league": 10216, "soccer_spain_copa_del_rey": 138}
+                         "soccer_uefa_europa_conference_league": 10216, "soccer_spain_copa_del_rey": 138, "soccer_efl_champ": 48,
+                         "soccer_saudi_arabia_pro_league": 536, "soccer_turkey_super_league": 71, "soccer_argentina_primera_division": 112}
 TIPOS = {"injury": "lesión", "suspension": "sanción", "internationalDuty": "con su selección", "illness": "enfermedad"}
 
 

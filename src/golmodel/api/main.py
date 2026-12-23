@@ -22,6 +22,7 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from golmodel import acceso, db, limites, migraciones, repositorio as repo, usuarios
 from golmodel.api import lector, rutas, seguridad
+from golmodel.casas import FILA_MANUAL
 from golmodel.config import cargar_v3, config
 from golmodel.ingesta.pipeline import ETAPAS
 from golmodel.jobs import automatico, trabajos
@@ -454,15 +455,15 @@ def post_cuota_manual(c: CuotaManual, request: Request, s: Servicio = Depends(se
         raise HTTPException(404, "partido no encontrado")
     if repo.ya_empezo(p["inicio"], ahora, p["estado"]):
         raise HTTPException(409, "Ese partido ya empezó: su cuota ya no se guarda.")
-    casa = repo.casa_id(conn, "manual")
+    casa = repo.casa_id(conn, FILA_MANUAL)
     if c.seleccion_b:
         a, b = sorted((c.seleccion, c.seleccion_b))
         if a == b:
             raise HTTPException(422, "un SGP necesita dos selecciones distintas")
-        repo.insertar_cuota_sgp(conn, c.partido_id, casa, a, b, c.cuota, "manual", ahora)
+        repo.insertar_cuota_sgp(conn, c.partido_id, casa, a, b, c.cuota, fuente="manual", capturada_en=ahora)
         _anotar(request, conn, "cuota_manual", f"partido:{c.partido_id}", None, {"selecciones": [a, b], "cuota": c.cuota, "capturada_en": ahora})
         return {"tipo": "sgp", "selecciones": [a, b], "cuota": c.cuota}
-    repo.insertar_cuotas(conn, c.partido_id, casa, [(c.seleccion, c.cuota)], "actual", "manual", ahora)
+    repo.insertar_cuotas(conn, c.partido_id, casa, [(c.seleccion, c.cuota)], "actual", fuente="manual", capturada_en=ahora)
     _anotar(request, conn, "cuota_manual", f"partido:{c.partido_id}", None, {"selecciones": [c.seleccion], "cuota": c.cuota, "capturada_en": ahora})
     return {"tipo": "simple", "seleccion": c.seleccion, "cuota": c.cuota,
             "nota": "Presiona «Recalcular con mis cuotas» para actualizar los picks."}

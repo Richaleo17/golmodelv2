@@ -49,16 +49,17 @@ def _resolver_para(conn, cache: dict, solo_mercado: bool) -> ResolverEquipos:
 
 
 @contextlib.contextmanager
-def _aparte(conn, p: dict, rechazados: dict[str, str]) -> Iterator[None]:
-    """Lo de un partido entra completo o no entra. Si la base lo rechaza queda en `rechazados` y los demás siguen; un corte de la base sí sale."""
+def _aparte(conn, clave: str, rechazados: dict[str, str]) -> Iterator[None]:
+    """Lo de un partido o un equipo (`clave`) entra completo o no entra. Si la base lo rechaza queda en `rechazados` y los demás
+    siguen; un corte de la base sí sale."""
     try:
         with conn.transaction():
             yield
     except psycopg.OperationalError:
         raise
     except Exception as e:                                               # noqa: BLE001
-        log.exception("partido %s: no se pudo guardar lo suyo", p["id"])
-        rechazados[f"{p['codigo']} #{p['id']}"] = type(e).__name__
+        log.exception("%s: no se pudo guardar lo suyo", clave)
+        rechazados[clave] = type(e).__name__
 
 
 def sincronizar(conn, fuente, ahora: datetime, *, ventana_min: float = 100, horizonte_h: float = 36,
@@ -113,7 +114,7 @@ def sincronizar(conn, fuente, ahora: datetime, *, ventana_min: float = 100, hori
             continue
         if not lados:
             continue                                                     # aún no la publican
-        with _aparte(conn, p, res["rechazados"]):
+        with _aparte(conn, f"{p['codigo']} #{p['id']}", res["rechazados"]):
             for clave_lado, eq in (("local", p["local_id"]), ("visitante", p["visitante_id"])):
                 lado = lados[clave_lado]
                 for j in lado.jugadores:
@@ -136,7 +137,7 @@ def sincronizar(conn, fuente, ahora: datetime, *, ventana_min: float = 100, hori
             continue
         if not jugadores:
             continue                                                     # ESPN sin plantilla de ese equipo: no cuenta como refrescada
-        with conn.transaction():
+        with _aparte(conn, f"plantilla {tid}", res["rechazados"]):
             for j in jugadores:
                 conn.execute("""INSERT INTO plantilla_jugadores (equipo_id, jugador_externo, nombre, posicion, apariciones, titularidades,
                                                                   goles, asistencias, tiros_arco, rojas, amarillas, estado, actualizado_en)
@@ -148,7 +149,7 @@ def sincronizar(conn, fuente, ahora: datetime, *, ventana_min: float = 100, hori
                                   estado = EXCLUDED.estado, actualizado_en = EXCLUDED.actualizado_en""",
                              (eq, j.id, j.nombre, j.posicion or None, j.apariciones, j.titularidades, j.goles, j.asistencias,
                               j.tiros_arco, j.rojas, j.amarillas, j.estado, ahora))
-        res["plantillas"] += 1
+            res["plantillas"] += 1
     res["participaciones"] = _participaciones(conn, fuente, equipos_espn, ahora, refresco_plantilla_h, res)
     return res
 
@@ -175,13 +176,13 @@ def _participaciones(conn, fuente, equipos_espn: dict, ahora: datetime, refresco
             except Exception:                                            # noqa: BLE001
                 res["errores"] += 1
                 continue
-            with conn.transaction():
+            with _aparte(conn, f"partido jugado {evento}", res["rechazados"]):
                 for equipo_ext, jugadores in partes.items():
                     for jid, j in jugadores.items():
                         conn.execute("""INSERT INTO participaciones_espn (evento_id, equipo_externo, jugador_externo, nombre, titular, jugo, roja, fecha)
                                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
                                      (evento, equipo_ext, jid, j["nombre"], j["titular"], j["jugo"], j["roja"], fecha))
-            nuevos += 1
+                nuevos += 1
         conn.execute("UPDATE equipos_espn SET calendario_en = %s WHERE equipo_id = %s", (ahora, eq))
     return nuevos
 
@@ -256,7 +257,7 @@ def sincronizar_fotmob(conn, fuente, ahora: datetime, *, horizonte_h: float = 48
             llego = reloj() if reloj else ahora
             if b is None or repo.ya_empezo(p["inicio"], llego):
                 continue
-            with _aparte(conn, p, res["rechazados"]):
+            with _aparte(conn, f"{p['codigo']} #{p['id']}", res["rechazados"]):
                 n = _guardar_bajas(conn, p["id"], b, llego)
                 repo.marcar_bajas_revisadas(conn, p["id"], llego)
                 res["bajas"] += n

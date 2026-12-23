@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from golmodel import repositorio as repo
+from golmodel.casas import FILA_MANUAL
 from golmodel.ingesta.normalizacion import clave
 
 SEPARADOR = re.compile(r"\s+(?:vs\.?|v|-|–|—)\s+", re.I)
@@ -128,7 +129,7 @@ def _nombres(conn, partidos: list[dict]) -> dict[int, set[str]]:
 def procesar_texto(conn, dia: date, texto: str, *, guardar: bool, ahora: datetime) -> list[Linea]:
     partidos = repo.partidos_de_dias(conn, [dia])
     nombres = _nombres(conn, partidos) if partidos else {}
-    casa = repo.casa_id(conn, "manual")
+    casa, fuente = repo.casa_id(conn, FILA_MANUAL), "manual"            # en qué fila se guarda y de dónde salió el dato
     vistos: set[int] = set()
     salida: list[Linea] = []
     for crudo in texto.splitlines():
@@ -148,17 +149,17 @@ def procesar_texto(conn, dia: date, texto: str, *, guardar: bool, ahora: datetim
                 vistos.add(p["id"])
                 ln.ok = True
         if ln.ok and guardar:
-            repo.insertar_cuotas(conn, ln.partido_id, casa, list(ln.valores.items()), "actual", "manual", ahora)
+            repo.insertar_cuotas(conn, ln.partido_id, casa, list(ln.valores.items()), "actual", fuente, ahora)
         salida.append(ln)
     return salida
 
 
 def guardar_lote(conn, items: list[tuple[int, str, float]], ahora: datetime) -> int:
     """items: (partido_id, seleccion, cuota). Agrupa por partido; devuelve cuántas cuotas guardó."""
-    casa = repo.casa_id(conn, "manual")
+    casa, fuente = repo.casa_id(conn, FILA_MANUAL), "manual"            # en qué fila se guarda y de dónde salió el dato
     por_partido: dict[int, list[tuple[str, float]]] = {}
     for pid, sel, cuota in items:
         por_partido.setdefault(pid, []).append((sel, cuota))
     for pid, filas in por_partido.items():
-        repo.insertar_cuotas(conn, pid, casa, filas, "actual", "manual", ahora)
+        repo.insertar_cuotas(conn, pid, casa, filas, "actual", fuente, ahora)
     return sum(len(f) for f in por_partido.values())

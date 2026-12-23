@@ -16,7 +16,7 @@ import pytest
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from golmodel import db  # noqa: E402
+from golmodel import db, repositorio as repo  # noqa: E402
 from golmodel.api import main  # noqa: E402
 from golmodel.servicios import calibracion_kpi, prediccion, sugerencias, vistas  # noqa: E402
 from golmodel.servicios.liquidacion import liquidar  # noqa: E402
@@ -527,3 +527,12 @@ def test_vale_la_pena_es_lo_que_dice_el_servicio(entorno, monkeypatch, caso):  #
     at = nav.set_value(nav.options[0]).run(timeout=60)
     tarjeta = next(m.value for m in at.markdown if "JUGADA DE PRUEBA" in m.value)
     assert ("2.00</b> (estimada)" in tarjeta) is campos["cuota_min_estimada"]
+
+
+def test_el_analisis_dice_que_la_prediccion_es_la_anterior(entorno, monkeypatch):  # noqa: F811
+    pid = next(p["partido_id"] for p in _get("dia") if p["prediccion"])
+    monkeypatch.setattr(repo, "con_prediccion_vieja", lambda conn, ahora: {pid})
+    item = next(p for p in _get("dia") if p["partido_id"] == pid)
+    assert item["prediccion_vieja"] and item["mejor"] is None
+    avisos = [m.value for m in _abrir(2).markdown if "no se recomienda nada con ella" in m.value]
+    assert len(avisos) == 1 and item["prediccion_texto"] in avisos[0]

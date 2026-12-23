@@ -57,6 +57,23 @@ def test_cuota_de_dos_selecciones_se_encuentra_en_cualquier_orden(adm, api_bd, d
     assert {k: v[0] for k, v in vigentes.items()} == {("1X2:1", "OU:2.5:over"): 3.2}
 
 
+def test_elegir_la_casa_no_cambia_donde_se_guarda_la_captura(adm, api_bd, datos, monkeypatch):  # noqa: F811
+    """La casa elegida todavía no tiene su propia fila en la base: lo capturado va a la de siempre y no nace ninguna casa."""
+    _, c = api_bd
+    casas = c.execute("SELECT * FROM casas_apuestas ORDER BY id").fetchall()
+    monkeypatch.setenv("GOLMODEL_CASA", "draftea")
+    pid = datos["partido"]
+    for ruta, cuerpo in (("/cuotas/manual", {"partido_id": pid, "seleccion": "1X2:1", "cuota": 2.5}),
+                         ("/cuotas/manual", {"partido_id": pid, "seleccion": "1X2:1", "seleccion_b": "OU:2.5:over", "cuota": 4.1}),
+                         ("/cuotas/manual/lote", {"items": [{"partido_id": pid, "seleccion": "1X2:X", "cuota": 3.3}]})):
+        assert adm.post(ruta, json=cuerpo).status_code == 201
+    assert c.execute("SELECT * FROM casas_apuestas ORDER BY id").fetchall() == casas
+    for tabla, n in (("cuotas", 2), ("cuotas_sgp", 1)):
+        guardadas = c.execute(f"""SELECT h.clave, q.fuente, count(*) AS n FROM {tabla} q JOIN casas_apuestas h ON h.id = q.casa_id
+                                  WHERE q.partido_id = %s AND q.fuente = 'manual' GROUP BY 1, 2""", (pid,)).fetchall()
+        assert guardadas == [{"clave": "manual", "fuente": "manual", "n": n}]
+
+
 def test_la_cuota_de_dos_selecciones_vigente_es_de_antes_del_inicio(api_bd, datos):  # noqa: F811
     """Como en `cuotas_vigentes`: la guardada con el partido empezado no cuenta, y manda la hora que hoy tiene el partido."""
     _, c = api_bd

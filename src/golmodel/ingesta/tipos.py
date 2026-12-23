@@ -39,6 +39,7 @@ class Solicitud:
     temporada: str | None = None
     desde: date | None = None
     hasta: date | None = None
+    fin: datetime | None = None                # el instante en que termina `hasta` en la zona de la app; sin él, cada proveedor usa su propio día
     # Identificadores del partido en cada fuente: {'api_football': '123', 'odds_api': 'abc'}
     ids_partido: dict[str, str] = field(default_factory=dict)
     para_cierre: bool = False                  # permite usar la reserva de presupuesto de cierres

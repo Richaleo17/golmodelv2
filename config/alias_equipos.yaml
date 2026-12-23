@@ -22,6 +22,11 @@ EPL:
   "Nott'm Forest": [Nottingham Forest FC, Nottingham Forest]
   Sunderland: [Sunderland AFC]
   Tottenham: [Tottenham Hotspur FC, Tottenham Hotspur]
+# Solo mercado: clubes que ya están en la base por la Premier. Los demás de la Championship no cambian de nombre o no la han jugado desde 2021.
+"MK:soccer_efl_champ":
+  Norwich: [Norwich City]
+  West Ham: [West Ham United]
+  Wolves: [Wolverhampton Wanderers]
 LL:
   Alaves: [Deportivo Alavés, Alavés]
   Ath Bilbao: [Athletic Club, Athletic Bilbao]
