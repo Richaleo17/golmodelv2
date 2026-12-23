@@ -5,15 +5,18 @@ import uuid
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 
-from golmodel import db
+from golmodel import db, migraciones
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Estado, Pipeline, cargar_historico
 from golmodel.ingesta.tipos import CuotaExterna, PartidoExterno
 from golmodel.servicios import sugerencias
+from golmodel.servicios.modelo import cargar_modelo
+from golmodel.servicios.prediccion import recalcular
 from tests.mundo_multiliga import LIGAS, Mundo, cadenas, configuracion
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -60,6 +63,7 @@ def corrida(admin_dsn):
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")
         c.execute((RAIZ / "db/seed.sql").read_text())
+        migraciones.aplicar(c)
     mundo = Mundo()
     cfg = configuracion(cargar())
     conn = db.conectar(dsn)
@@ -107,6 +111,30 @@ def test_la_prediccion_es_el_mercado_sin_margen_y_no_hay_picks(corrida):
     assert d["BTTS:si"]["p_adj"] is None and d["BTTS:si"]["p_modelo"] > 0   # derivado de la matriz implícita
     assert conn.execute("""SELECT count(*) AS n FROM picks k JOIN partidos p ON p.id = k.partido_id
                            JOIN ligas l ON l.id = p.liga_id WHERE l.solo_mercado""").fetchone()["n"] == 0
+
+
+def test_solo_mercado_con_equipo_con_historial_no_genera_picks(corrida):
+    """Dos equipos con modelo y una cuota con valor: en su liga hay pick; el mismo cruce en una competición «solo mercado», no."""
+    mundo, cfg, conn, *_ = corrida
+    vid, modelo, hp = cargar_modelo(conn)
+    con_valor = conn.execute("""SELECT p.*, l.codigo FROM picks k JOIN partidos p ON p.id = k.partido_id JOIN ligas l ON l.id = p.liga_id
+                                ORDER BY k.id LIMIT 1""").fetchone()
+    propia, mercado = con_valor["codigo"], f"MK:{UCL}"
+    inicio = con_valor["inicio"] + timedelta(days=1)                       # otro día: su tope diario está libre
+    picks, predicciones = {}, {}
+    for codigo in (propia, mercado):
+        pid = conn.execute("""INSERT INTO partidos (liga_id, temporada, inicio, local_id, visitante_id)
+                              SELECT id, %s, %s, %s, %s FROM ligas WHERE codigo = %s RETURNING id""",
+                           (con_valor["temporada"], inicio, con_valor["local_id"], con_valor["visitante_id"], codigo)).fetchone()["id"]
+        conn.execute("""INSERT INTO cuotas (partido_id, casa_id, seleccion, cuota, tipo, fuente, capturada_en, lote)
+                        SELECT %s, casa_id, seleccion, cuota, tipo, fuente, capturada_en, lote FROM cuotas WHERE partido_id = %s""", (pid, con_valor["id"]))
+        r = recalcular(conn, cfg, modelo, vid, hp, [inicio.astimezone(ZoneInfo(cfg["zona_horaria"])).date()], mundo.ahora)
+        assert r["omitidos"] == []
+        for guardado, tabla in ((picks, "picks"), (predicciones, "predicciones")):
+            guardado[codigo] = conn.execute(f"SELECT count(*) AS n FROM {tabla} WHERE partido_id = %s", (pid,)).fetchone()["n"]
+        conn.rollback()
+    assert predicciones == {propia: 1, mercado: 1}
+    assert picks[propia] >= 1 and picks[mercado] == 0
 
 
 def test_el_panel_las_muestra_como_solo_mercado(corrida):

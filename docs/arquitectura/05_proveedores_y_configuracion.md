@@ -35,7 +35,17 @@ usa `ClienteHTTP`. Así toda llamada tiene tiempo límite, reintentos y fila en 
 ### R28 · La puerta no entrega secretos
 1. Ninguna llave, contraseña ni token aparece en un registro, en un mensaje de error ni en `llamadas_api`.
 2. Una redirección a otro dominio nunca lleva credenciales.
-3. Lo comprueba una prueba unitaria de `ClienteHTTP`.
+3. Lo comprueba una prueba unitaria de `ClienteHTTP` (`tests/test_http_secretos.py`).
+
+Cómo se usa la puerta:
+- Reconoce sola la llave que va en una cabecera o en un parámetro, por su nombre (`key`, `token`, `auth`, `secret`,
+  `passw`). La que va en otra parte se declara al construir el cliente: `ClienteHTTP(…, secretos=(llave,))`.
+- Con una llave en la petición solo se siguen redirecciones al mismo servidor (con o sin `www.`) y sin bajar de https a
+  http. Las demás son un `ErrorPermanente` y la cadena pasa al respaldo. Sin llave se siguen todas.
+- El texto de un error de librería o de la respuesta de un proveedor con llave no se copia. El mensaje se arma con lo
+  nuestro: el proveedor, el estado HTTP, la ruta y el tipo de error, como `[odds_api] red: ConnectError (gaierror)`.
+  API-Football dice sus errores por nombre, y solo los de `ERRORES` en `api_football.py`; los demás salen como «otro».
+- `httpx` y `httpcore` solo registran avisos, con cualquier nivel de log. Lo que se pidió se consulta en `llamadas_api`.
 
 Estado: reservado. Cómo se vigila: [reglas reservadas en la prueba](09_proceso_de_cambio.md#reglas-reservadas-en-la-prueba).
 

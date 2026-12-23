@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -226,3 +227,21 @@ def test_registro_de_parlays_guarda_una_vez_y_es_inmutable(bd):
     assert fila["n"] == 3 and [x["partido_id"] for x in fila["piernas"]] == [1, 2, 3] and "detalle" not in fila["piernas"][0]
     with pytest.raises(psycopg.errors.RestrictViolation):
         bd.execute("UPDATE parlays_registro SET p = 0.9")
+
+
+def test_un_parlay_guardado_sin_rastro_se_queda_como_esta(bd):
+    """Las filas anteriores no dicen con qué umbral se auditaron. Volver a ver ese parlay no las cambia ni las repite; las nuevas sí lo llevan."""
+    import json
+    from golmodel.servicios import parlays_usuario as pu
+    vieja = {"partido_id": 1, "liga": "LL", "partido": "A vs B", "inicio": "t", "tipo": "ganador", "jugada": "Gana A", "p": 0.8, "c2": "confirmada", "p_c2": 0.79}
+    dia = _t(12).date()
+    firma = hashlib.sha1(json.dumps([("1", "Gana A")]).encode()).hexdigest()[:16]
+    bd.execute("""INSERT INTO parlays_registro (dia, capturado_en, disparado_por, seccion, titulo, n, p, piernas, firma)
+                  VALUES (%s, %s, 'actualizar_todo', 'que_meter', 'Opción A', 1, 0.8, %s::jsonb, %s)""", (dia, _t(7, 15), json.dumps([vieja]), firma))
+    antes = bd.execute("SELECT * FROM parlays_registro").fetchone()
+    armado = {"que_meter": [{"titulo": "Opción A", "n": 1, "p": 0.8, "piernas": [{**vieja, "c2": {"estado": "confirmada", "p": 0.79, "casas": 5}}]}]}
+    assert pu.registrar(bd, CFG, dia, _t(13, 10), "previa_partido", armado=armado) == 0
+    assert bd.execute("SELECT * FROM parlays_registro").fetchall() == [antes] and antes["piernas"] == [vieja]
+    assert pu.registrar(bd, CFG, dia + timedelta(days=1), _t(13, 10), "previa_partido", armado=armado) == 1
+    nueva = bd.execute("SELECT piernas FROM parlays_registro ORDER BY id DESC LIMIT 1").fetchone()["piernas"][0]
+    assert {k: nueva[k] for k in vieja} == vieja and nueva["casas_c2"] == 5 and nueva["auditor"]["veto_pp"] == 0.08

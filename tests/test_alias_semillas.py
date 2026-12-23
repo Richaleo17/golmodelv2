@@ -5,7 +5,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from golmodel import db
+from golmodel import db, migraciones
 from golmodel.ingesta.normalizacion import ResolverEquipos, clave, semillas
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -34,6 +34,7 @@ def conn(admin_dsn):
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")
         c.execute((RAIZ / "db/seed.sql").read_text())
+        migraciones.aplicar(c)
     cn = db.conectar(dsn)
     yield cn
     cn.close()

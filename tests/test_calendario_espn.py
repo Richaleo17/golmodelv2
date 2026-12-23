@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -182,6 +183,39 @@ def test_dos_eventos_reales_del_mismo_cruce_no_se_tocan_como_duplicados(bd):
         assert _p(bd, ids["pachuca_chivas"])["estado"] == "finalizado"
     finally:
         FX.pop("20261201")
+
+
+FRONTERA_6H = [pytest.param(s * m, d, id=f"{s * m:+d} min") for s in (1, -1) for m, d in ((359, True), (360, True), (361, False))]
+
+
+@pytest.mark.parametrize("minutos, el_mismo", FRONTERA_6H)
+def test_un_duplicado_se_cancela_solo_a_mas_de_6_horas(bd, minutos, el_mismo):
+    ids = _montar(bd)
+    juego = _mx(29, 21) if minutos > 0 else _mx(30, 2)                       # el otro partido cae en otro día: no puede haber dos el mismo
+    bd.execute("UPDATE partidos SET inicio = %s WHERE id = %s", (juego, ids["cruz_azul_leon"]))
+    otro = bd.execute("""INSERT INTO partidos (liga_id, temporada, inicio, local_id, visitante_id)
+                         SELECT liga_id, temporada, %s, local_id, visitante_id FROM partidos WHERE id = %s RETURNING id""",
+                      (juego + timedelta(minutes=minutos), ids["cruz_azul_leon"])).fetchone()["id"]
+
+    class Mueve(FuenteFalsa):
+        def eventos(self, liga, fecha):
+            return [replace(ev, inicio=juego) if ev.local == "Cruz Azul" else ev for ev in super().eventos(liga, fecha)]
+    C.conciliar(bd, Mueve(), CFG, AHORA)
+    assert _p(bd, ids["cruz_azul_leon"])["espn_id"] and _p(bd, ids["cruz_azul_leon"])["inicio"] == juego       # el evento es suyo
+    assert _p(bd, otro)["estado"] == ("programado" if el_mismo else "cancelado")
+
+
+@pytest.mark.parametrize("minutos, el_mismo", FRONTERA_6H)
+def test_un_aplazado_cuenta_solo_hasta_6_horas_de_nuestra_fecha(bd, minutos, el_mismo):
+    ids = _montar(bd)
+
+    class Aplaza(FuenteFalsa):
+        def eventos(self, liga, fecha):
+            return [replace(ev, estado="pospuesto", inicio=_mx(28, 19) + timedelta(minutes=minutos)) if ev.local == "Atlas" else ev
+                    for ev in super().eventos(liga, fecha)]
+    C.conciliar(bd, Aplaza(), CFG, AHORA)
+    p = _p(bd, ids["atlas_toluca"])
+    assert p["espn_id"] and p["estado"] == ("pospuesto" if el_mismo else "programado")
 
 
 def test_el_dia_de_espn_es_el_de_nueva_york():

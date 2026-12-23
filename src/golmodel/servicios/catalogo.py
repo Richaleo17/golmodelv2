@@ -17,6 +17,7 @@ import unicodedata
 
 import psycopg
 
+from golmodel import db
 from golmodel.ingesta.normalizacion import RamaDistinta, cerrar_pendiente, clave, corregir_alias, crear_alias, crear_equipo
 from golmodel.ingesta.tipos import es_nombre_femenil
 from golmodel.servicios import captura, selecciones
@@ -108,7 +109,7 @@ def emparejar_flexible(local: str, visitante: str, partidos: list[dict], nombres
 
 # ------------------------------------------------------------------ catálogo (lectura y alias manuales)
 def listar(conn, *, q: str = "", limite: int = 60) -> list[dict]:
-    """Equipos con sus alias por fuente, sus ligas y sus abreviaturas derivadas. `q` filtra por nombre, alias o abreviatura."""
+    """Equipos con sus alias por fuente (o por liga, los que solo valen en una), sus ligas y sus abreviaturas derivadas. `q` filtra por nombre, alias o abreviatura."""
     limite = max(1, min(int(limite), 200))
     filas = conn.execute("""
         SELECT e.id, e.nombre, e.pais,
@@ -118,8 +119,9 @@ def listar(conn, *, q: str = "", limite: int = 60) -> list[dict]:
         LEFT JOIN ligas l ON l.id = p.liga_id
         GROUP BY e.id ORDER BY e.nombre""").fetchall()
     alias: dict[int, dict[str, list[str]]] = {}
-    for r in conn.execute("SELECT equipo_id, fuente, nombre_externo FROM equipo_alias ORDER BY fuente, nombre_externo"):
-        alias.setdefault(r["equipo_id"], {}).setdefault(r["fuente"], []).append(r["nombre_externo"])
+    for r in conn.execute("""SELECT a.equipo_id, coalesce(a.fuente, l.codigo) AS origen, a.nombre_externo FROM equipo_alias a
+                             LEFT JOIN ligas l ON l.id = a.liga_id ORDER BY a.fuente, l.codigo, a.nombre_externo"""):
+        alias.setdefault(r["equipo_id"], {}).setdefault(r["origen"], []).append(r["nombre_externo"])
     qn = _limpio(q)
     qc = str(q or "").strip().upper()
     out = []
@@ -153,9 +155,9 @@ def pendientes(conn) -> list[dict]:
 
 def resolver_alias(conn, pendiente_id: int, equipo_id: int | None, crear_nuevo: bool) -> dict:
     """Una persona dice de qué equipo es un nombre pendiente: uno que ya existe (`equipo_id`) o uno nuevo (`crear_nuevo`, p. ej. un ascendido).
-    Devuelve cómo estaba (`antes`) y cómo quedó (`despues`)."""
-    a = conn.execute("SELECT a.*, l.pais FROM alias_pendientes a JOIN ligas l ON l.id = a.liga_id WHERE a.id = %s FOR UPDATE OF a",
-                     (pendiente_id,)).fetchone()
+    Devuelve cómo estaba (`antes`) y cómo quedó (`despues`): `solo_en_liga` si el alias vale solo en ella, `equipo_fundido` si juntó a un duplicado."""
+    a = conn.execute("""SELECT a.*, l.codigo, l.pais, l.solo_mercado FROM alias_pendientes a JOIN ligas l ON l.id = a.liga_id
+                        WHERE a.id = %s FOR UPDATE OF a""", (pendiente_id,)).fetchone()
     if a is None:
         raise ErrorCatalogo("alias no encontrado", 404)
     if (equipo_id is None) == (not crear_nuevo):
@@ -167,14 +169,18 @@ def resolver_alias(conn, pendiente_id: int, equipo_id: int | None, crear_nuevo: 
         if equipo_id is None:
             raise ErrorCatalogo(f"Ya existe el equipo «{a['nombre_externo']}» en ese país: elígelo en lugar de crearlo.", 409)
     try:
-        previo = corregir_alias(conn, equipo_id, a["fuente"], a["nombre_externo"])
+        c = corregir_alias(conn, equipo_id, a["fuente"], a["nombre_externo"],
+                           {"id": a["liga_id"], "codigo": a["codigo"], "pais": a["pais"], "solo_mercado": a["solo_mercado"]})
     except psycopg.errors.ForeignKeyViolation:
         raise ErrorCatalogo("Ese equipo no existe.", 404)
     except RamaDistinta as e:
         raise ErrorCatalogo(str(e))
+    except db.Ocupado:
+        raise ErrorCatalogo("Hay una actualización en curso y este nombre junta dos equipos. Inténtalo de nuevo cuando termine.", 409)
     cerrar_pendiente(conn, pendiente_id)
-    return {"antes": {**previo, "resuelto": a["resuelto"]},
-            "despues": {"equipo_id": equipo_id, "equipo_nuevo": crear_nuevo, "fuente": a["fuente"], "nombre_externo": a["nombre_externo"]}}
+    return {"antes": {"equipo_id": c["equipo_id"], "resuelto": a["resuelto"]},
+            "despues": {"equipo_id": equipo_id, "equipo_nuevo": crear_nuevo, "fuente": a["fuente"], "nombre_externo": a["nombre_externo"],
+                        **{k: c[k] for k in ("solo_en_liga", "equipo_fundido") if c[k] is not None}}}
 
 
 def agregar_alias(conn, equipo_id: int, alias: str) -> dict:

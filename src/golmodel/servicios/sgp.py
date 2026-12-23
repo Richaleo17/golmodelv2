@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
+from golmodel import repositorio as repo
 from golmodel.config import cargar_v3
 from golmodel.integracion import mercados_extendidos
 from golmodel.modelos.incertidumbre import FactorSamplerJerarquico
@@ -26,6 +27,9 @@ def probabilidad(conn, cfg: dict, partido_id: int, selecciones: list[str], ahora
         raise ErrorSGP("partido no encontrado", 404)
     if m["partido_ext"] is None:
         raise ErrorSGP(" ".join(m["avisos"]) or "sin predicción", 409)
+    p = repo.inicio_y_estado(conn, partido_id)
+    if repo.ya_empezo(p["inicio"], ahora, p["estado"]):
+        raise ErrorSGP("Ese partido ya empezó: su combinada ya no se calcula.", 409)
     cfg_v3 = {**cargar_v3(), "mercados_extendidos": {**cfg["mercados_extendidos"], "spearman_goles_corners": m.get("spearman", 0.0)}}
     try:
         r, marg = dm.probabilidad_conjunta([m["partido_ext"]], [dm.PiernaExt(partido_id, x) for x in selecciones],

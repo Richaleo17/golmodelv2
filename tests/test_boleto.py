@@ -570,7 +570,7 @@ def _clonar_a_mercado(con, p, n):
     def cols(tabla, excluir):
         return [r["column_name"] for r in con.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = %s ORDER BY ordinal_position", (tabla,))
                 if r["column_name"] not in excluir]
-    c1 = ", ".join(cols("predicciones", {"id", "partido_id"}))
+    c1 = ", ".join(cols("predicciones", {"id", "partido_id", "lote_cuotas"}))
     fuente = con.execute("SELECT id FROM predicciones WHERE partido_id = %s AND origen = 'produccion' ORDER BY creada_en DESC, id DESC LIMIT 1", (p["id"],)).fetchone()["id"]
     nuevo = con.execute(f"INSERT INTO predicciones (partido_id, {c1}) SELECT %s, {c1} FROM predicciones WHERE id = %s RETURNING id", (pid, fuente)).fetchone()["id"]
     c2 = ", ".join(cols("predicciones_seleccion", {"prediccion_id"}))

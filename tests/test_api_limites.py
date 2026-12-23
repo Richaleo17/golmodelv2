@@ -9,6 +9,7 @@ import base64
 import copy
 import json
 import logging
+import re
 from pathlib import Path
 from typing import get_args, get_type_hints
 
@@ -331,6 +332,27 @@ def test_la_cuota_minima_que_se_puede_guardar_entra(adm, datos):
     sel = {"partido_id": datos["partido"], "seleccion": "1X2:1"}
     assert adm.post("/cuotas/manual", json={**sel, "cuota": 1.001}).status_code == 201
     assert adm.post("/cuotas/manual", json={**sel, "cuota": 1.95}).status_code == 201
+
+
+@pytest.mark.parametrize("inicio, estado", [("now() - interval '1 second'", "programado"), ("now() + interval '20 minutes'", "en_juego")],
+                         ids=["sigue_programado", "empezo_antes"])
+def test_una_cuota_de_un_partido_que_ya_empezo_no_se_guarda(adm, datos, api_bd, inicio, estado):  # noqa: F811
+    """Ninguna de las tres capturas la guarda, y las tres dicen por qué. En la lista, las demás líneas siguen."""
+    _, c = api_bd
+    dia = c.execute(f"UPDATE partidos SET inicio = {inicio}, estado = %s WHERE id = %s RETURNING dia_mx(inicio) AS dia",
+                    (estado, datos["partido"])).fetchone()["dia"]
+    c.commit()
+    sel = {"partido_id": datos["partido"], "seleccion": "1X2:1", "cuota": 1.95}
+    lista = {"fecha": str(dia), "texto": "Equipo Uno - Equipo Dos 1.95 3.40 4.10"}
+    for r, codigo in ((adm.post("/cuotas/manual", json=sel), 409), (adm.post("/cuotas/manual", json={**sel, "seleccion_b": "OU:2.5:over"}), 409),
+                      (adm.post("/cuotas/manual/lote", json={"items": [sel]}), 404)):
+        assert r.status_code == codigo and re.search("ya empez(ó|ados)", r.json()["detail"])
+    for guardar in (False, True):
+        r = adm.post("/cuotas/manual/texto", json={**lista, "guardar": guardar}).json()
+        assert r["guardadas"] == 0 and [ln["ok"] for ln in r["lineas"]] == [False]
+        assert re.search("ya empezó", r["lineas"][0]["error"]) or estado == "en_juego"      # ese ya no sale entre los del día: «no encontré»
+    assert c.execute("""SELECT (SELECT count(*) FROM cuotas WHERE partido_id = %(p)s) + (SELECT count(*) FROM cuotas_sgp WHERE partido_id = %(p)s) AS n""",
+                     {"p": datos["partido"]}).fetchone()["n"] == 0
 
 
 def test_crear_dos_veces_el_mismo_equipo_da_409_y_no_cambia_nada(adm, datos, api_bd):  # noqa: F811

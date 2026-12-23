@@ -47,8 +47,9 @@ def con(antes):
 
 
 def _migrar(dsn: str) -> list[str]:
+    """Aplica las que falten, como un despliegue. Devuelve cuáles, sin las posteriores a la 026."""
     with contextlib.closing(db.conectar(dsn)) as c:
-        return list(migraciones.aplicar(c))
+        return [m for m in migraciones.aplicar(c) if m < "027"]
 
 
 def _abrir(c, tipo: str, *, por: str = "usuario", hace: str = "0 minutes", etapas: bool = False) -> int:

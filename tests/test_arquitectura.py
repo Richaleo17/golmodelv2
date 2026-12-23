@@ -110,8 +110,8 @@ PREFIJO_DEPORTE = {"motor_nfl": "nfl_", "motor_nba": "nba_", "motor_tenis": "ten
 
 # R13 · Contrato de deporte (06_deportes.md).
 CONTRATO_DEPORTE = ("actualizar", "semana", "dashboard", "piernas_parlay")
-DEPORTE_PUEDE_IMPORTAR = {"golmodel.ingesta.proveedores.http", "golmodel.modelos.devig", "golmodel.motor.valor", "golmodel.motor.bankroll",
-                          "golmodel.momios", "golmodel.config", "golmodel.casas"}
+DEPORTE_PUEDE_IMPORTAR = {"golmodel.ingesta.proveedores.http", "golmodel.modelos.devig", "golmodel.modelos.lineas", "golmodel.motor.valor",
+                          "golmodel.motor.bankroll", "golmodel.momios", "golmodel.config", "golmodel.casas"}
 MEZCLA_DEPORTES = "servicios/parlays_usuario.py"                         # el único punto fuera de las entradas que los conoce
 
 # R14 · Estado en memoria permitido: arranque, caché recalculable o freno. Crece con su fila en 04_procesos.md, sin ADR.
@@ -123,6 +123,7 @@ INVENTARIO_MEMORIA = {
     "integracion/mercados_extendidos.py: _CACHE_CORNERS", "integracion/mercados_extendidos.py: _CACHE_TARJETAS",
     "modelos/elo_clubes.py: _CACHE", "motor_nfl/servicio.py: _CACHE_ESTADO", "motor_nfl/servicio.py: _CACHE_SIM",
     "motor_tenis/servicio.py: _CACHE",
+    "repositorio.py: _REGISTRADORES",
 }
 
 # R15 · Quién lee YAML y quién lee variables de entorno.
@@ -201,7 +202,7 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
     },
     "R16": set(),
     "R18": {
-        "api/main.py: rutas": 34,
+        "api/main.py: rutas": 31,
     },
     "R19": {
         "número repetido: 004_cerebro2.sql, 004_liga_mx_femenil.sql",

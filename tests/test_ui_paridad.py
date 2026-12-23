@@ -284,7 +284,11 @@ def test_la_serie_de_clv_tiene_un_solo_orden(entorno, sin_guardar):  # noqa: F81
     copia = [f["column_name"] for f in c.execute("""SELECT column_name FROM information_schema.columns
              WHERE table_schema = 'golmodel' AND table_name = 'picks' ORDER BY ordinal_position""")]
     cambia = {"id": "nextval('picks_id_seq')", "prediccion_id": "pr.id", "partido_id": "pr.partido_id", "seleccion": "'OU:2.5:over'",
-              "crs_total": "pr.crs_total", "crs_alerta": "pr.crs_alerta"}
+              "crs_total": "pr.crs_total", "crs_alerta": "pr.crs_alerta",
+              "cuota_id": "(SELECT max(q.id) FROM cuotas q WHERE q.partido_id = pr.partido_id AND q.seleccion = 'OU:2.5:over')"}
+    c.execute("""INSERT INTO cuotas (partido_id, casa_id, seleccion, cuota, tipo, fuente, capturada_en, lote)
+                 SELECT pr.partido_id, k.casa_id, 'OU:2.5:over', k.cuota_sugerida, 'actual', 'odds_api', pr.info_hasta - interval '1 second', gen_random_uuid()
+                 FROM predicciones pr CROSS JOIN (SELECT * FROM picks ORDER BY id LIMIT 1) k""")
     c.execute(f"""INSERT INTO picks ({', '.join(copia)}) SELECT {', '.join(cambia.get(x, f'k.{x}') for x in copia)}
                   FROM predicciones pr CROSS JOIN (SELECT * FROM picks ORDER BY id LIMIT 1) k
                   WHERE NOT EXISTS (SELECT 1 FROM picks o WHERE o.partido_id = pr.partido_id) ORDER BY pr.partido_id DESC""")

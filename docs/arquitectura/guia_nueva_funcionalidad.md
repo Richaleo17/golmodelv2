@@ -73,7 +73,7 @@ Un ADR lo acepta **el dueño del proyecto**, por escrito, en el propio ADR. Una 
 | 2 | `db/migraciones/NNN_<x>.sql` | Tablas `<x>_*`; si hay proveedor nuevo, ampliar el `CHECK` de `llamadas_api.proveedor` |
 | 3 | `config/config.yaml` | Bloque `<x>:` con `activo`; `parlays_usuario.incluir_<x>` |
 | 4 | `tests/test_arquitectura.py` | Capa, deporte y prefijo de tablas |
-| 5 | `api/rutas/` | Tres rutas: semana, dashboard y actualizar |
+| 5 | `api/rutas/deportes.py` | Su línea en `DEPORTES`: de ahí salen sus rutas actualizar, semana y dashboard |
 | 6 | `jobs/deportes.py` | Su trabajo, que corre con `jobs/trabajos.py`. Su candado va en `db.py::CANDADOS` y en [04](04_procesos.md); su tipo, en una migración al `CHECK` de `ejecuciones` |
 | 7 | `servicios/parlays_usuario.py` | Prefijo, fuente y nota |
 | 8 | `web/index.html`, `web/app.js` | Botón del deporte, vistas y dashboard |

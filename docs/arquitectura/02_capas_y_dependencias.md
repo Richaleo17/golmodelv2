@@ -43,7 +43,7 @@ La tabla exacta está en la prueba (`PUEDE_IMPORTAR`). En resumen:
 | `casas` | `config` |
 | `modelos`, `motor`, `backtest` | entre ellas; `config`, `momios`, `casas` |
 | `ingesta`, `repositorio` | entre ellas; `modelos`; base |
-| `motor_<x>` | a sí mismo; `ingesta.proveedores.http`, `modelos.devig`, `motor.valor`, `motor.bankroll`, `momios`, `config`, `casas`. Cuando exista (objetivo): `modelos.lineas` |
+| `motor_<x>` | a sí mismo; `ingesta.proveedores.http`, `modelos.devig`, `modelos.lineas`, `motor.valor`, `motor.bankroll`, `momios`, `config`, `casas` |
 | `cerebro2` | cálculo; base |
 | `integracion` | `cerebro2`, `repositorio`, cálculo; base |
 | `servicios` | `integracion`, `cerebro2`, datos, cálculo, deportes; base |
@@ -107,7 +107,7 @@ baja:
 | `jobs/automatico.py` | 8 | 0: la agenda pasa a `servicios/agenda.py` y las escrituras a `repositorio.py` |
 | `jobs/cierre.py` | 3 | 0: la lógica pasa a `servicios/cierre.py` |
 
-`api/main.py` tiene 34 rutas y ese es su tope; las demás se mueven a su tema al tocarlas. **Las rutas nuevas van en
+`api/main.py` tiene 31 rutas y ese es su tope; las demás se mueven a su tema al tocarlas. **Las rutas nuevas van en
 `api/rutas/<tema>.py`**: el archivo define `agregar(ruta, servicio, conexion)`, y
 `api/rutas/__init__.py::registrar_todas` registra los temas de su lista `TEMAS`. `ruta` es el router de la propia app, así que lo declarado queda en `app.routes` como cualquier otra ruta y lo
 recorren las pruebas del candado, del contrato con la PWA y de los límites. No se usa `include_router`: esas pruebas no

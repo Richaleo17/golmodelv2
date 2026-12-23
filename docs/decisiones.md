@@ -860,3 +860,48 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Huella:** al cambiar las claves cambia el `config_hash` de los picks y versiones nuevos, aunque las reglas son las mismas.
 * **Un archivo viejo no carga** y el mensaje dice qué claves sobran.
 * **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 (i) · Cada parlay guarda con qué umbral se auditó
+
+* **Motivo:** `parlays_registro` decía si Cerebro 2 confirmó una pierna, pero no con qué umbral. Al mover uno no se podía saber qué parlays se
+  armaron con el anterior.
+* **Qué se agrega a cada pierna** (columna `piernas`, sin migración): `casas_c2`, las casas del consenso contra el que se comparó (`p_c2` ya
+  estaba), y `auditor`: su versión, `aviso_pp`, `veto_pp`, `frescura_aviso_h` y `config`, la huella de `parlays_usuario.cerebro2` más
+  `cerebro2.consenso_mercado`. Una pierna sin auditar (NBA, NFL, tenis, o Cerebro 2 apagado) lleva `auditor` vacío.
+* **No cambia** qué piernas entran, sus probabilidades ni la firma. El mismo parlay visto otra vez en el día no se repite: queda el rastro de la
+  primera vez.
+* **Las piernas vetadas siguen sin guardarse:** se registra lo que se mostró.
+* **Umbrales con prueba:** `tests/test_umbrales.py` compara U1–U11 con `docs/v3_umbrales_prerregistro.md` y prueba cada corte por los dos lados.
+  Cambiar un umbral pide cambiar el documento, el YAML y la prueba en el mismo commit.
+* **Datos ya guardados:** no se tocan. A las filas anteriores les faltan esas dos claves.
+
+### 2026-12-22 (j) · La base también comprueba la hora de lo que se guarda
+
+* **Motivo:** hasta ahora solo el código cuidaba que nada se decidiera con información posterior. Un error futuro se guardaría sin que nadie lo note.
+* **Qué comprueba:** cada predicción guarda qué captura de cuotas usó (`lote_cuotas`) y no puede ser anterior a ella. Un pick coincide con su cuota y su
+  predicción, y su cuota es de antes del partido. Un cierre se captura a más tardar un minuto después del inicio.
+* **`escrita_en`** es la hora del servidor al escribir la predicción, diga lo que diga la app. En las que ya estaban queda vacía: así se distinguen.
+* **Si la base rechaza algo,** se pierde solo esa fila y se avisa; la corrida termina y guarda lo demás.
+* **El recálculo usa las cuotas que había al empezar.** Una que llega mientras corre entra en el siguiente.
+* **Captura a mano:** la cuota de un partido que ya empezó no se guarda, y la pantalla dice por qué. Las jugadas de córners y jugadores tampoco
+  proponen partidos empezados, y la combinada de un partido empezado no se calcula.
+* **Datos ya guardados:** no se tocan ni se revisan.
+* **Para quitarla:** otra migración que borre los tres triggers (`trg_cuotas_cierre`, `trg_predicciones_defensa` y `trg_picks_coherencia`).
+
+### 2026-12-22 (k) · Un alias de equipo puede valer solo en una liga
+
+* **Problema:** cada fuente tenía un solo equipo por nombre. «Santos» es Santos Laguna en la Liga MX y otro club en Brasil, y cada liga
+  le cambiaba el alias a la otra en su turno.
+* **Regla:** si la fuente ya llama así a un club de otro país, se guarda otro alias que vale solo en esta liga, para todas las fuentes. El de la otra
+  liga no cambia. Si aquí nadie se llama así, va a «Nombres por revisar», y lo que decide la persona también vale solo en esta liga.
+* **Migración 028:** agrega `equipo_alias.liga_id`. Los alias que ya hay quedan igual. La llave (fuente, nombre) se conserva porque la versión
+  anterior de la app la nombra al guardar; así se puede volver a ella con la migración puesta. Si encuentra alias repetidos, no cambia nada y dice
+  cuáles son.
+* **Fundir dos equipos no pierde filas.** Las tablas de ESPN (`equipos_espn` y `plantilla_jugadores`) se borraban con el duplicado; ahora pasan al otro
+  equipo. Lo que el otro ya tiene se queda en el duplicado, que entonces no se borra.
+* **Resolver un nombre a mano** también funde el duplicado que había creado una copa, si consta que es el mismo club: así la copa conserva su
+  partido y la corrida siguiente no crea otro. Mientras haya una actualización en curso responde que se intente más tarde.
+* **Tabla:** en la Liga MX, «Santos» es Santos Laguna. El Mundial de Clubes entra a `PAISES_CLUBES`.
+* **Datos ya guardados:** un partido que ya está repetido en una copa se queda así, porque sus cuotas y predicciones no se mueven. Un alias que hoy
+  apunta al club de otro país se queda para esa otra liga; la liga afectada recibe el suyo en la corrida siguiente, o lo pide en «Nombres por
+  revisar».

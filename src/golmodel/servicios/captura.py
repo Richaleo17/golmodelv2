@@ -139,6 +139,8 @@ def procesar_texto(conn, dia: date, texto: str, *, guardar: bool, ahora: datetim
             p, err = emparejar(ln.local, ln.visitante, partidos, nombres)
             if err:
                 ln.error = err
+            elif repo.ya_empezo(p["inicio"], ahora):
+                ln.error = f"{p['local']} vs {p['visitante']} ya empezó: su cuota ya no se guarda."
             elif p["id"] in vistos:
                 ln.error = "Este partido ya aparece en otra línea."
             else:
