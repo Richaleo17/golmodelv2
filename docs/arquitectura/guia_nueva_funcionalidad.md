@@ -75,7 +75,7 @@ Un ADR lo acepta **el dueño del proyecto**, por escrito, en el propio ADR. Una 
 | 3 | `config/config.yaml` | Bloque `<x>:` con `activo`; `parlays_usuario.incluir_<x>` |
 | 4 | `tests/test_arquitectura.py` | Capa, deporte y prefijo de tablas |
 | 5 | `api/rutas/` | Tres rutas: semana, dashboard y actualizar |
-| 6 | `jobs/` | Su trabajo, con candado propio anotado en [04](04_procesos.md) |
+| 6 | `jobs/deportes.py` | Su trabajo, que corre con `jobs/trabajos.py`. Su candado va en `db.py::CANDADOS` y en [04](04_procesos.md); su tipo, en una migración al `CHECK` de `ejecuciones` |
 | 7 | `servicios/parlays_usuario.py` | Prefijo, fuente y nota |
 | 8 | `web/index.html`, `web/app.js` | Botón del deporte, vistas y dashboard |
 | 9 | `tests/test_<x>.py` | Como `tests/test_nfl.py` |

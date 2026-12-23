@@ -21,8 +21,15 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, time as dtime, timedelta
+from functools import partial
 from zoneinfo import ZoneInfo
+
+import psycopg
+
+from golmodel import db
+from golmodel.jobs import deportes, trabajos
 
 log = logging.getLogger("golmodel.automatico")
 
@@ -87,8 +94,8 @@ def decidir(conn, cfg: dict, ahora: datetime) -> str | None:
     a = cfg.get("auto") or {}
     if not a.get("activo", False):
         return None
-    if conn.execute("SELECT 1 FROM ejecuciones WHERE estado = 'en_curso' AND iniciada_en > %s LIMIT 1",
-                    (ahora - timedelta(hours=3),)).fetchone():
+    if conn.execute("SELECT 1 FROM ejecuciones WHERE estado = 'en_curso' AND iniciada_en > %s AND tipo = ANY(%s) LIMIT 1",
+                    (ahora - timedelta(hours=3), list(db.TIPOS_FUTBOL))).fetchone():
         return None
     zona = ZoneInfo(cfg["zona_horaria"])
     local = ahora.astimezone(zona)
@@ -112,90 +119,48 @@ def decidir(conn, cfg: dict, ahora: datetime) -> str | None:
     return None
 
 
-def _otros_deportes(s, cfg: dict, ahora: datetime) -> None:
-    from golmodel import db
-    kw = {"registrar": s.registrador} if s.registrador else {}
-    if (cfg.get("nfl") or {}).get("activo"):
-        from golmodel.motor_nfl import servicio as nfl
-        from golmodel.motor_nfl.datos import FuenteNFL
-        c = db.conectar(s.dsn)
-        try:
-            nfl.actualizar(c, FuenteNFL(os.environ.get("ODDS_API_KEY"), cfg, **kw), cfg, ahora)
-        except Exception:                                   # noqa: BLE001
-            c.rollback()
-            log.exception("auto: NFL falló")
-        finally:
-            c.close()
-    if (cfg.get("tenis") or {}).get("activo"):
-        from golmodel.motor_tenis import servicio as tenis
-        from golmodel.motor_tenis.datos import FuenteTenis
-        c = db.conectar(s.dsn)
-        try:
-            tenis.actualizar(c, FuenteTenis(os.environ.get("ODDS_API_KEY"), cfg, **kw), cfg, ahora)
-        except Exception:                                   # noqa: BLE001
-            c.rollback()
-            log.exception("auto: tenis falló")
-        finally:
-            c.close()
+def _correr(s, tipo: str, fn: Callable[[psycopg.Connection], dict | None]) -> None:
+    """Un trabajo de los que siguen al fútbol. Si falla o ya lo corre alguien más, los otros siguen."""
+    try:
+        if trabajos.correr(s, tipo, fn) is None:
+            log.warning("auto: %s no corrió: ya hay uno en curso", tipo)
+    except Exception:                                       # noqa: BLE001
+        log.exception("auto: %s falló", tipo)
 
 
-def _tenis_calendario(s, cfg: dict) -> None:
+def _otros_deportes(s) -> None:
+    if (s.cfg.get("nfl") or {}).get("activo"):
+        _correr(s, "nfl", partial(deportes.nfl, s))
+    if (s.cfg.get("tenis") or {}).get("activo"):
+        _correr(s, "tenis", partial(deportes.tenis, s))
+
+
+def _tenis_calendario(s) -> None:
     """Tenis sin The Odds API (ESPN + LiveScore, gratis): resultados y partidos nuevos con cada actualización de cuotas. Los momios de
     tenis (con créditos) siguen solo en la diaria."""
-    if not (cfg.get("tenis") or {}).get("activo"):
-        return
-    from golmodel import db
-    from golmodel.motor_tenis import servicio as tenis
-    from golmodel.motor_tenis.datos import FuenteTenis
-    kw = {"registrar": s.registrador} if s.registrador else {}
-    c = db.conectar(s.dsn)
-    try:
-        tenis.actualizar(c, FuenteTenis(None, cfg, **kw), cfg, s.reloj(), momios=False)
-    except Exception:                                       # noqa: BLE001
-        c.rollback()
-        log.exception("auto: calendario de tenis falló")
-    finally:
-        c.close()
+    if (s.cfg.get("tenis") or {}).get("activo"):
+        _correr(s, "tenis_calendario", partial(deportes.tenis_calendario, s))
 
 
-def _nba(s, cfg: dict) -> None:
+def _nba(s) -> None:
     """NBA (ESPN, gratis): calendario, líneas, resultados y lesiones. Se corre con cada actualización porque las líneas y las bajas se mueven."""
-    if not (cfg.get("nba") or {}).get("activo"):
-        return
-    from golmodel import db
-    from golmodel.motor_nba import servicio as nba
-    from golmodel.motor_nba.datos import FuenteNBA
-    kw = {"registrar": s.registrador} if s.registrador else {}
-    c = db.conectar(s.dsn)
-    try:
-        nba.actualizar(c, FuenteNBA(**kw), cfg, s.reloj())
-        c.commit()
-    except Exception:                                       # noqa: BLE001
-        c.rollback()
-        log.exception("auto: NBA falló")
-    finally:
-        c.close()
+    if (s.cfg.get("nba") or {}).get("activo"):
+        _correr(s, "nba", partial(deportes.nba, s))
 
 
 def _registrar_parlays(s, tipo: str) -> None:
     """Guarda lo que muestra hoy la sección de parlays (después de la completa y de cada previa) para medir su efectividad."""
-    from golmodel import db
     from golmodel.servicios import parlays_usuario
-    c = db.conectar(s.dsn)
-    try:
+
+    def registrar(conn) -> dict:
         ahora = s.reloj()
-        parlays_usuario.registrar(c, s.cfg, ahora.astimezone(ZoneInfo(s.cfg["zona_horaria"])).date(), ahora, tipo)
-        c.commit()
-    except Exception:                                       # noqa: BLE001 — el registro nunca tumba la actualización
-        c.rollback()
-        log.exception("auto: registro de parlays falló")
-    finally:
-        c.close()
+        return {"registrados": parlays_usuario.registrar(conn, s.cfg, ahora.astimezone(ZoneInfo(s.cfg["zona_horaria"])).date(), ahora, tipo)}
+    _correr(s, "parlays_registro", registrar)
 
 
 def un_paso(s) -> str | None:
     """Revisa y, si toca, corre UNA actualización (bloqueante). Devuelve el tipo corrido."""
-    from golmodel import db, repositorio as repo
+    from golmodel import repositorio as repo
     from golmodel.ingesta.pipeline import ETAPAS
     ahora = s.reloj()
     conn = db.conectar(s.dsn)
@@ -218,13 +183,13 @@ def un_paso(s) -> str | None:
         c.commit()
         c.close()
     if tipo == "actualizar_todo" and (s.cfg.get("auto") or {}).get("otros_deportes", True):
-        _otros_deportes(s, s.cfg, s.reloj())
+        _otros_deportes(s)
     if tipo in ("actualizar_todo", "previa_partido"):
         _registrar_parlays(s, tipo)
     if tipo in ("actualizar_todo", "solo_cuotas") and (s.cfg.get("auto") or {}).get("otros_deportes", True):
-        _nba(s, s.cfg)
+        _nba(s)
     if tipo == "solo_cuotas" and (s.cfg.get("auto") or {}).get("otros_deportes", True):
-        _tenis_calendario(s, s.cfg)
+        _tenis_calendario(s)
     return tipo
 
 

@@ -42,10 +42,10 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 
 | Grupo | Tabla | Dueño (escribe) | Otros escritores hoy (excepciones conocidas) |
 |---|---|---|---|
-| Partidos | `partidos` | `repositorio.py` | `api/main.py`, `ingesta/pipeline.py`, `servicios/alineaciones.py`, `servicios/calendario_espn.py` |
-| | `conflictos_datos` | `repositorio.py` | `api/main.py` |
+| Partidos | `partidos` | `repositorio.py` | — |
+| | `conflictos_datos` | `repositorio.py` | — |
 | | `ligas` | `repositorio.py` | — |
-| | `equipos`, `equipo_alias`, `equipo_temporada` | `repositorio.py` e `ingesta/normalizacion.py` | `api/main.py` (`equipos`, `equipo_alias`), `servicios/catalogo.py` (`equipo_alias`), `ingesta/historico_api.py` (`equipo_temporada`) |
+| | `equipos`, `equipo_alias`, `equipo_temporada` | `repositorio.py` e `ingesta/normalizacion.py` | `api/main.py` (`equipos`) |
 | | `alias_pendientes` | `ingesta/normalizacion.py` | `api/main.py` |
 | | `estadisticas_partido` | `ingesta/estadisticas.py` | — |
 | | `calendario_equipos`, `calendario_cobertura`, `jugadores`, `jugador_produccion`, `contexto_lesiones` | `ingesta/pipeline.py` | — |
@@ -65,12 +65,12 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `dashboard_registro` | `servicios/aciertos.py` | — |
 | | `parlays_sugeridos`, `parlay_bloques`, `parlay_eventos`, `backtest_runs` | **sin escritor** en el repo | — |
 | Usuarios | `usuarios_app`, `accesos_app`, `acciones_admin` | `usuarios.py` | — |
-| Operación | `ejecuciones`, `ejecucion_etapas` | `repositorio.py` | `api/main.py`, `ingesta/pipeline.py`, `jobs/automatico.py` (`ejecuciones`), `servicios/vistas.py` (las dos) |
+| Operación | `ejecuciones`, `ejecucion_etapas` | `repositorio.py` | `ingesta/pipeline.py`, `jobs/automatico.py` (`ejecuciones`) |
 | | `llamadas_api` | `repositorio.py` | — |
 | | `migraciones` | `migraciones.py` | — |
 | Otros deportes | `nfl_*`, `nba_*`, `tenis_*` | el `servicio.py` de su paquete `motor_<x>/` (R13) | — |
 
-**Se cumple hoy: en parte**: 17 escrituras ajenas en 10 tablas. **(objetivo)** Todas pasan por funciones del dueño.
+**Se cumple hoy: en parte**: 6 escrituras ajenas en 5 tablas. **(objetivo)** Todas pasan por funciones del dueño.
 
 **(objetivo)** Las tablas nuevas de la remodelación y su dueño están en el
 [ADR 0018](adr/0018-tablas-nuevas-de-la-remodelacion.md). Cada una entra a la tabla de arriba en el cambio que la crea.
@@ -78,14 +78,17 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 ### R10b · El resultado de un partido lo decide una sola función
 R10 dice quién ejecuta el SQL; R10b dice quién **decide**. Del resultado dependen la liquidación y los aciertos.
 
-- **Hoy** el marcador, la confirmación y el cancelado los escriben tres archivos, cada uno con su propia regla:
-  `repositorio.py::upsert_partido`, `servicios/calendario_espn.py` (`_aplicar` y `_actualizar`) y la ruta
-  `api/main.py::post_conflicto`. Los demás escritores de `partidos` solo guardan identificadores de proveedor y marcas
-  de captura.
+- El marcador y su confirmación los decide `repositorio.py::aplicar_resultado`. La llaman `upsert_partido` (proveedores),
+  `servicios/calendario_espn.py` (ESPN) y `resolver_conflicto` (una persona). Nunca pisa un marcador distinto: registra el
+  conflicto; solo una persona lo cambia.
+- El estado lo ponen `marcar_estado` y `cancelar_duplicado`, del mismo archivo. Un partido terminado conserva el suyo.
+- Las tres deciden con la fila como está al escribir, no como se leyó antes: si dos procesos escriben el mismo partido a la
+  vez, el segundo espera al primero y respeta lo que dejó.
+- Los identificadores de proveedor los guarda `repositorio.py::fijar_id_externo`.
 - La fase del partido (`partidos.fase`) la escribe solo el dueño: al crearlo, `repositorio.py::upsert_partido`; después,
   `repositorio.py::fijar_fase`, que también llama `servicios/calendario_espn.py`.
-- **(objetivo)** `repositorio.py` tiene una función única, `aplicar_resultado`, con una sola política de confirmación:
-  la de la invariante 8 ([07_decision.md](07_decision.md)). Nadie más escribe `resultado_confirmado` ni `cancelado`.
+- **Se cumple hoy: en parte.** `POLITICA_CONFIRMACION` tiene un renglón por tipo de escritor. **(objetivo)** Una sola
+  política: la de la invariante 8 ([07_decision.md](07_decision.md)).
 
 Notas:
 - **Bitácora del administrador.** Quien cambia algo a nombre del administrador (una ruta de `api/` o un guion de `scripts/`)
@@ -107,6 +110,7 @@ Notas:
 |---|---|---|
 | Petición de la API | una por petición (`api/main.py::conexion`) | la entrada, al terminar bien |
 | Pipeline | una de trabajo y una dedicada al candado (`db.py::bloqueo`) | el orquestador, tras cada etapa; deshace la etapa que falla y sigue. En el recálculo, cada partido va en su propio punto de guardado |
+| Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NFL y tenis todavía confirman por etapas (excepción conocida) |
 | Proceso de cierre | una por ciclo | la entrada, al terminar el ciclo. Cada partido va en su propio punto de guardado: si uno falla, se deshace solo ese |
 | Registrador de llamadas | una por proceso, en `autocommit` | cada inserción sola |
 | Diagnóstico | una por petición | reservado (regla 4) |

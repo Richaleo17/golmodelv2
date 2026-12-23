@@ -9,6 +9,8 @@ import pytest
 
 from golmodel import db
 from golmodel.modelos import incertidumbre as inc
+from golmodel.modelos.matriz import matriz_marcadores
+from golmodel.modelos.mercados import probabilidad
 from golmodel.motor import dependencia as dep
 from golmodel.servicios import boleto as bo
 from golmodel.servicios import catalogo as cat
@@ -191,7 +193,7 @@ def _piernas_ref(con, ps_ids, sels, ahora, v3):
         p = con.execute("SELECT p.*, l.codigo AS liga FROM partidos p JOIN ligas l ON l.id = p.liga_id WHERE p.id = %s", (pid,)).fetchone()
         pred = cd._prediccion(con, p["id"], ahora)
         pesos = cd._pesos(con, pred["version_id"], [p["local_id"], p["visitante_id"]])
-        out.append(dep.Pierna(p["id"], p["liga"], float(pred["lambda_local"]), float(pred["lambda_visitante"]), float(pred["rho"]), (sel,),
+        out.append(dep.Pierna(p["id"], p["liga"], float(pred["lambda_mercado_local"]), float(pred["lambda_mercado_visitante"]), float(pred["rho"]), (sel,),
                               inc.tau_idiosincratico(ver.c_global, pesos[p["local_id"]]), inc.tau_idiosincratico(ver.c_global, pesos[p["visitante_id"]])))
     return out, inc.FactorSamplerJerarquico(sigma_g=float(ver.sigma_g), sigma_liga=ver.sigma_liga)
 
@@ -210,8 +212,16 @@ def test_sugerencias_de_bajar_la_linea_coinciden_con_el_motor_y_estan_ordenadas(
     piernas, sampler = _piernas_ref(con, [f["partido_id"] for f in r["piernas"]], ["OU:2.5:over"] * 4, ahora, v3)
     piernas[i] = dep.Pierna(*(getattr(piernas[i], k) for k in ("partido_id", "liga", "lambda_local", "lambda_visitante", "rho")), ("OU:1.5:over",), piernas[i].tau_local, piernas[i].tau_visit)
     ref = dep.probabilidad_conjunta(piernas, sampler, v3, int(ahora.strftime("%Y%m%d")))
-    assert s["p_conservadora_despues"] == ref.p_conservadora                                          # bit a bit con el motor
-    assert s["sube_x"] == pytest.approx(ref.p_conservadora / r["conjunta"]["p_conservadora"])
+    k = 1.0                                                                                           # del nivel de las λ del mercado al de la p de decisión
+    for j, x in enumerate(piernas):
+        f = con.execute("""SELECT ps.p_adj, ps.alpha, ps.p_modelo FROM predicciones_seleccion ps WHERE ps.seleccion = %s AND ps.prediccion_id =
+                           (SELECT id FROM predicciones WHERE partido_id = %s ORDER BY creada_en DESC, id DESC LIMIT 1)""", (x.selecciones[0], x.partido_id)).fetchone()
+        mk = probabilidad(matriz_marcadores(x.lambda_local, x.lambda_visitante, x.rho), *x.selecciones)
+        p = f["p_adj"] if f["p_adj"] is not None else f["alpha"] * f["p_modelo"] + (1 - f["alpha"]) * mk
+        assert p == pytest.approx(s["p_pierna_despues"] if j == i else r["piernas"][j]["p_mostrar"])
+        k *= p / mk
+    assert s["p_conservadora_despues"] == pytest.approx(ref.p_conservadora * k, rel=1e-12)
+    assert s["sube_x"] == pytest.approx(ref.p_conservadora * k / r["conjunta"]["p_conservadora"])
     assert s["cuota_justa_nueva"] == pytest.approx(1 / s["p_pierna_despues"]) and s["p_pierna_despues"] > 0.5
 
 

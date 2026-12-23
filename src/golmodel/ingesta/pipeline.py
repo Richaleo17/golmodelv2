@@ -42,6 +42,9 @@ ETAPAS = {
 }
 
 
+DIAS_SCORES = 3                                   # lo más atrás que llega /scores de The Odds API
+
+
 def ahora_utc() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -66,6 +69,14 @@ class Estado:
 
     def dias(self) -> list[date]:
         return [self.hoy() + timedelta(days=k) for k in self.cfg["recalculo"]["dias"]]
+
+
+def _avisar_pendientes(res: dict) -> None:
+    """El aviso de resultados pendientes va en los de la etapa de cuotas: uno en los de `mercado` significa que faltó revisar una competición
+    (`prediccion._copas_a_la_vista`)."""
+    if n := (res["mercado"].get("resultados") or {}).get("pendientes"):
+        res["avisos"].append("1 partido de «solo mercado» ya jugado sigue sin resultado." if n == 1 else
+                             f"{n} partidos de «solo mercado» ya jugados siguen sin resultado.")
 
 
 class Pipeline:
@@ -141,8 +152,7 @@ class Pipeline:
                 if ejecucion_id is None:
                     ejecucion_id = repo.nueva_ejecucion(conn, tipo, etapas, self.costo_estimado(tipo))
                     conn.commit()
-                if self.registrador is not None:
-                    self.registrador.estado["ejecucion"] = ejecucion_id
+                repo.EJECUCION_ACTUAL.set(ejecucion_id)
                 st = Estado(conn, self.cfg, self.reloj(), ResolverEquipos(
                     conn, similitud_min=self.cfg["normalizacion"]["similitud_min"],
                     margen_min=self.cfg["normalizacion"]["margen_min"]), repo.ligas(conn))
@@ -169,8 +179,7 @@ class Pipeline:
                 conn.commit()
                 raise
             finally:
-                if self.registrador is not None:
-                    self.registrador.estado["ejecucion"] = None
+                repo.EJECUCION_ACTUAL.set(None)
                 conn.close()
         return ejecucion_id
 
@@ -415,6 +424,7 @@ class Pipeline:
             res = self._etapa_cuotas(st, partidos=[p for p in proximos if not p.get("solo_mercado")])
             if any(p.get("solo_mercado") for p in proximos):     # Champions y demás competiciones solo-mercado
                 res["mercado"] = self._competiciones_mercado(st)
+                _avisar_pendientes(res)
             res["partidos_previa"] = len(proximos)
             return res
         res = {"cuotas": 0, "sin_partido": 0, "avisos": [], "calidad": {}}
@@ -451,15 +461,14 @@ class Pipeline:
                         detalle.append(resumen)                         # visible en el resumen de la etapa: qué eventos no encontraron su partido
                     continue
                 if q.id_partido_externo and r.proveedor == "odds_api" and not p["odds_api_id"]:
-                    st.conn.execute("""UPDATE partidos SET odds_api_id = %s WHERE id = %s
-                                       AND NOT EXISTS (SELECT 1 FROM partidos WHERE odds_api_id = %s)""",
-                                    (q.id_partido_externo, p["id"], q.id_partido_externo))
+                    repo.fijar_id_externo(st.conn, p["id"], "odds_api", q.id_partido_externo)
                 grupos[(p["id"], q.casa, q.capturada_en)].append((q.seleccion, q.cuota))
             for (pid, casa, capt), filas in grupos.items():
                 repo.insertar_cuotas(st.conn, pid, repo.casa_id(st.conn, casa), filas, tipo, r.proveedor, capt)
                 res["cuotas"] += len(filas)
         if partidos is None and tipo == "actual" and cap is Capacidad.CUOTAS:
             res["mercado"] = self._competiciones_mercado(st)
+            _avisar_pendientes(res)
         return res
 
     def _competiciones_mercado(self, st: Estado) -> dict:
@@ -513,43 +522,49 @@ class Pipeline:
         res["resultados"] = self._resultados_selecciones(st, prov, deportes, cm, cache)
         return res
 
-    def _resultados_selecciones(self, st: Estado, prov, deportes: list[dict], cm: dict, cache: dict) -> int:
-        """Resultados de los últimos 3 días de las competiciones de SELECCIONES (2 créditos c/u, con su propio tope):
-        sin esto los partidos quedaban «programado» para siempre y el modelo de selecciones no veía un 7-0 o un 5-0."""
+    def _resultados_selecciones(self, st: Estado, prov, deportes: list[dict], cm: dict, cache: dict) -> dict:
+        """Marcadores de /scores (2 créditos por consulta, con su propio tope) de las competiciones «solo mercado» con partidos jugados sin
+        resultado y de las de SELECCIONES activas. Una competición que cerró su fase deja de salir en `deportes`: si tiene pendientes se
+        consulta igual. /scores solo trae los últimos `DIAS_SCORES` días: lo más viejo no se paga aquí, lo busca `calendario_espn` donde ESPN
+        cubre la competición.
+
+        sin_consultar: claves con pendientes por las que no se preguntó (por viejos o por el tope)."""
         from golmodel.servicios.pronostico_selecciones import PATRONES_SELECCIONES
+
+        def de_selecciones(clave: str) -> bool:
+            return any(x in clave.lower() for x in PATRONES_SELECCIONES)
+
+        def pendientes() -> list[dict]:
+            return repo.jugados_sin_resultado(st.conn, st.ahora - timedelta(hours=2), solo_mercado=True)
+
         tope = int(cm.get("max_creditos_resultados", 16))
-        gastado, n = 0, 0
-        # TODAS las competiciones solo-mercado con partidos de los últimos 3 días que siguen sin resultado (Serie B, Segunda,
-        # Copa del Rey, selecciones…): sin esto nunca se cerraban y el Dashboard solo evaluaba una parte del Diario.
-        try:
-            with st.conn.transaction():
-                pendientes = {r["clave"] for r in st.conn.execute("""
-                    SELECT DISTINCT l.odds_api_sport_key AS clave FROM partidos p JOIN ligas l ON l.id = p.liga_id
-                    WHERE l.activa AND l.solo_mercado AND l.odds_api_sport_key IS NOT NULL AND p.estado = 'programado'
-                      AND p.inicio < now() - interval '2 hours' AND p.inicio > now() - interval '3 days'""").fetchall()}
-        except Exception:                                         # noqa: BLE001
-            pendientes = set()
-        orden = sorted(deportes, key=lambda d: (d["key"] not in pendientes,
-                                                not any(x in str(d["key"]).lower() for x in PATRONES_SELECCIONES)))
-        for d in orden:
-            k = str(d["key"]).lower()
-            relevante = d["key"] in pendientes or any(x in k for x in PATRONES_SELECCIONES)
-            if not relevante or ("women" in k and d["key"] not in pendientes) or gastado + 2 > tope:
-                continue
+        titulos = {d["key"]: d.get("title") or d["key"] for d in deportes}
+        por_cerrar = {p["clave"] for p in pendientes() if p["clave"] and p["inicio"] > st.ahora - timedelta(days=DIAS_SCORES)}
+        relevantes = por_cerrar | {k for k in titulos if de_selecciones(k) and "women" not in k.lower()}
+        gastado, consultadas = 0, set()
+        res = {"guardados": 0, "pendientes": 0, "sin_consultar": [], "errores": []}
+        for k in sorted(relevantes, key=lambda k: (k not in por_cerrar, not de_selecciones(k), k)):
+            if gastado + 2 > tope:
+                break
+            gastado += 2                                          # también si falla: el proveedor pudo cobrarla
+            consultadas.add(k)
             try:
-                partidos = prov.resultados_deporte(d["key"], 3)
-            except Exception:                                     # noqa: BLE001 — opcional
+                partidos = prov.resultados_deporte(k, DIAS_SCORES)
+            except Exception as e:                                # noqa: BLE001 — opcional: una competición no tumba las demás
+                res["errores"].append(f"{k}: {type(e).__name__}")
                 continue
-            gastado += 2
             if not partidos:
                 continue
-            liga = repo.asegurar_liga_mercado(st.conn, d["key"], d.get("title") or d["key"])
+            liga = repo.asegurar_liga_mercado(st.conn, k, titulos.get(k, k))
             for p in partidos:
                 lid = repo.equipo_mercado(st.conn, liga["id"], p.local, cache)
                 vid = repo.equipo_mercado(st.conn, liga["id"], p.visitante, cache)
                 _, accion = repo.upsert_partido(st.conn, liga, p, lid, vid)
-                n += accion in ("resultado", "nuevo")
-        return n
+                res["guardados"] += accion in ("resultado", "nuevo")
+        quedan = pendientes()
+        res["pendientes"] = len(quedan)
+        res["sin_consultar"] = sorted({p["clave"] or p["codigo"] for p in quedan} - consultadas)
+        return res
 
     def _cierre_dashboard(self, st: Estado) -> int | str:
         """Guarda lo que mostró la app y si se cumplió (dashboard_registro), desde dashboard.desde (arranque de la app).

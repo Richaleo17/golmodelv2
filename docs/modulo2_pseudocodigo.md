@@ -39,7 +39,7 @@ PARA cada partido del día (America/Mexico_City):
     INSERTAR predicción inmutable (matriz, CRS completo, versión, info_hasta)
 ```
 
-Umbral efectivo = 0.04 (simple) o 0.08 (SGP; 0.12 si no hay matriz de mercado), +0.02 si α no está calibrado y +0.02 si falta la casa de referencia.
+Umbral efectivo = 0.04, +0.02 si α no está calibrado y +0.02 si falta la casa de referencia.
 
 ## 2. Módulo 2: generador de parlays
 

@@ -147,8 +147,6 @@ def construir(args) -> dict:
             "cuota_justa": _r(cuota_justa(p_sgp_adj if p_sgp_adj else ev_sgp.p_conjunta), 3),
             "cuota_casa": None, "ev": None,
             "estado": "valido, requiere capturar la cuota SGP real de la casa" if ev_sgp.valido else ev_sgp.motivo,
-            "umbral_edge_sgp": umbral_efectivo(cfg, sgp=True, sgp_con_mercado=p_sgp_mercado is not None,
-                                               alpha_calibrado=False).valor,
         },
     }
 

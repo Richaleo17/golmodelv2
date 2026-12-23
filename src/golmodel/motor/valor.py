@@ -4,7 +4,7 @@ Con dinero se decide con lo neto (ADR 0016): `ev_neto` y `cuota_minima` reciben 
 aritmética sin impuestos.
 
 Cuanto menos confiable es la probabilidad (α sin calibrar, casa de
-referencia sustituta, SGP), más alto es el umbral para declarar valor.
+referencia sustituta), más alto es el umbral para declarar valor.
 """
 from __future__ import annotations
 
@@ -28,6 +28,12 @@ def cuota_bruta(neta: float, perfil: PerfilImpuestos) -> float:
     if not 0.0 < neta < math.inf:
         raise ValueError(f"cuota neta={neta} inválida")
     return neta / perfil.factor if perfil.base == "pago_bruto" else 1.0 + (neta - 1.0) / perfil.factor
+
+
+def ganancia_neta(cuota: float, perfil: PerfilImpuestos) -> float:
+    """Lo que se gana por unidad si sale: lo que se cobra menos lo apostado. A 4.00 con 7 % sobre el pago bruto, 2.72. En un parlay, la
+    cuota del boleto completo. Negativa cuando ni ganando se recupera lo apostado."""
+    return cuota_neta(cuota, perfil) - 1.0
 
 
 def ev_neto(p_gana: float, cuota: float, perfil: PerfilImpuestos, *, p_pierde: float | None = None) -> float:
@@ -76,14 +82,9 @@ class Umbral:
     razones: tuple[str, ...]
 
 
-def umbral_efectivo(cfg: dict, *, sgp: bool = False, sgp_con_mercado: bool = True,
-                    alpha_calibrado: bool = True, referencia_sustituta: bool = False) -> Umbral:
-    v, m = cfg["valor"], cfg["mercado"]
-    if sgp:
-        base = v["umbral_edge_sgp"] if sgp_con_mercado else v["umbral_edge_sgp_sin_mercado"]
-        razones = ["SGP" if sgp_con_mercado else "SGP sin matriz de mercado"]
-    else:
-        base, razones = v["umbral_edge"], []
+def umbral_efectivo(cfg: dict, *, alpha_calibrado: bool = True, referencia_sustituta: bool = False) -> Umbral:
+    m = cfg["mercado"]
+    base, razones = cfg["valor"]["umbral_edge"], []
     if not alpha_calibrado:
         base += m["umbral_extra_no_calibrado"]
         razones.append("α no calibrado")

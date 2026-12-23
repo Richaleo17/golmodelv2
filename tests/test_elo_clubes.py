@@ -84,3 +84,20 @@ def test_ensamble_no_se_activa_si_no_mejora():
     ens = ec.calibrar_ensamble(df, pred, {**CFG, "elo_clubes": {**CFG["elo_clubes"], "min_partidos": 50, "min_partidos_liga": 20}})
     assert not ens["activo"] and ens["ligas_activas"] == [] and "motivo" in ens
     assert ec.aplicar_a_pred(pred, df, ens, CFG) is pred or ec.aplicar_a_pred(pred, df, ens, CFG).equals(pred)
+
+
+def test_elo_la_diferencia_previa_no_ve_el_resultado_del_partido():
+    df, _ = _liga(n_temp=1)
+    df["inicio"] += pd.to_timedelta(df["partido_id"] % 8, unit="h")            # cada partido a su hora: el orden es uno solo
+    d1 = ec.recorrer(df, CFG)[2]
+    otro = df.copy()
+    otro.loc[otro["partido_id"] >= 100, ["goles_local", "goles_visitante"]] = [0.0, 7.0]
+    d2 = ec.recorrer(otro, CFG)[2]
+    assert np.allclose(d1.loc[:100], d2.loc[:100])                             # el 100 cambió, pero su diferencia es la de antes
+    assert not np.allclose(d1.loc[101:], d2.loc[101:])
+    # A mano, dos partidos: 1500 contra 1500 más 60 de ventaja; gana el local 1-0 y la vuelta parte de lo que movió ese gol
+    cfg = {"elo_clubes": {"parametros": {"k": 20.0, "hfa_inicial": 60.0, "hfa_memoria": 1e12, "inicial": 1500.0}}}
+    dos = pd.DataFrame({"partido_id": [1, 2], "inicio": pd.to_datetime(["2025-08-01", "2025-08-08"], utc=True), "liga": "L",
+                        "local": ["A", "B"], "visitante": ["B", "A"], "goles_local": [1.0, 0.0], "goles_visitante": [0.0, 0.0]})
+    delta = 20 * np.log(2) * (1 - 1 / (1 + 10 ** (-60 / 400)))
+    assert ec.recorrer(dos, cfg)[2].to_dict() == pytest.approx({1: 60.0, 2: 60.0 - 2 * delta}, abs=1e-6)

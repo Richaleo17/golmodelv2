@@ -182,7 +182,7 @@ ESQUEMA: dict[str, Any] = {
         "superficies": Mapa(_uno_de("Clay", "Grass", "Hard")),
         "modelo": {"elo_inicial": POSITIVO, "k0": POSITIVO, "k_offset": NO_NEG, "k_shape": NO_NEG, "w_superficie": {"atp": PROB, "wta": PROB},
                    "escala": POSITIVO, "ajuste_cinco_sets": SINO}},
-    "valor": {k: _num(sobre=0, maximo=1) for k in ("umbral_edge", "umbral_edge_sgp", "umbral_edge_sgp_sin_mercado")},
+    "valor": {"umbral_edge": _num(sobre=0, maximo=0.12)},                      # más de 12 % es un error de captura: ningún piso ha sido mayor
     "parlays": {"bloques_min": _num(3, 5, entero=True), "bloques_max": _num(3, 5, entero=True), "p_min_bloque?": PROB, "cuota_min_bloque": CUOTA,
                 "cuota_max_bloque": CUOTA, "p_min_parlay?": PROB, "max_selecciones_sgp?": CUENTA, "redundancia_ratio": PROB, "top_n_partidos?": CUENTA,
                 "alternativas?": CUENTA0},
@@ -213,7 +213,8 @@ ESQUEMA: dict[str, Any] = {
         "boletos?": Lista({"titulo": TEXTO, "p_min": PROB, "p_max": PROB}), "boleto_piernas?": CUENTA},
     "dashboard": {"dias": CUENTA, "desde": FECHA, "linea_base": Mapa(PROB)},
     "calibracion_kpi": {"modo": MODO, "min_n": CUENTA, "frac_prueba": _num(sobre=0, maximo=0.9), "l2": NO_NEG, "mejora_min": NO_NEG, "z": NO_NEG},
-    "calendario_espn": {"activo": SINO, "dias_atras": CUENTA0, "dias_adelante": CUENTA0, "ventana_dias": CUENTA0, "refresco_h": NO_NEG},
+    "calendario_espn": {"activo": SINO, "dias_atras": CUENTA0, "dias_atras_solo_mercado": _num(0, 30, entero=True), "dias_adelante": CUENTA0,
+                        "ventana_dias": CUENTA0, "refresco_h": NO_NEG},
     "alineaciones": {"espn": {"activo": SINO, "ventana_min": POSITIVO, "horizonte_h": POSITIVO},
                      "fotmob": {"activo": SINO, "horizonte_h": POSITIVO, "refresco_min": NO_NEG, "refresco_cerca_min": NO_NEG}},
     "nba": {"activo": SINO, "dias": CUENTA, "max_jugadores": CUENTA0},
@@ -359,13 +360,11 @@ def cargar(ruta: Path | str = RUTA_DEFECTO) -> dict[str, Any]:
     """Carga config/config.yaml y lo revisa contra ESQUEMA. ValueError, con todas las fallas juntas, si algo no cuadra."""
     archivo = "config/config.yaml"
     cfg = _cargar(ruta, archivo, ESQUEMA)
-    v, p, c, pu = (cfg[k] for k in ("valor", "parlays", "crs", "parlays_usuario"))
+    p, c, pu = (cfg[k] for k in ("parlays", "crs", "parlays_usuario"))
     af, oa = cfg["fuentes"]["api_football"], cfg["fuentes"]["odds_api"]
     cruzadas = sorted(set(cfg["ligas_activas"]) & set(cfg["ligas_excluidas"]))
     rho = cfg["modelo"]["rho_limites"]
     _exigir(archivo, [falla for falla, mal in (
-        ("valor.umbral_edge: se requiere umbral_edge <= umbral_edge_sgp <= umbral_edge_sgp_sin_mercado.",
-         not v["umbral_edge"] <= v["umbral_edge_sgp"] <= v["umbral_edge_sgp_sin_mercado"]),
         ("parlays.bloques_min: no puede pasar de parlays.bloques_max.", p["bloques_min"] > p["bloques_max"]),
         ("parlays.cuota_min_bloque: debe ser menor que parlays.cuota_max_bloque.", p["cuota_min_bloque"] >= p["cuota_max_bloque"]),
         ("crs.pesos: los 5 parámetros deben sumar 100.", sum(c["pesos"].values()) != 100),

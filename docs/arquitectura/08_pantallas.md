@@ -54,8 +54,8 @@ Una ruta de la API que ninguna pantalla usa se conecta o se retira.
    comparte con la API: `golmodel.acceso` y `golmodel.api.seguridad`. **Se cumple hoy: sí.**
 2. **No calcula probabilidades, cuotas ni dinero.** Todo número llega calculado de la API; la pantalla da formato, ordena
    y filtra. Lo único que puede multiplicar es el monto que escribe la persona por el pago por unidad que mandó la API.
-   **Se cumple hoy: en parte.** `web/app.js` todavía deriva cuotas justas, ganancias y promedios (objetivo: que lleguen
-   hechos). La prueba no lee JavaScript; se revisa a mano.
+   **Se cumple hoy: en parte.** `web/app.js` todavía deriva cuotas justas y promedios (objetivo: que lleguen hechos).
+   Los parlays ya cumplen: lo comprueba `tests/test_pwa_no_calcula.py`. Las demás vistas se revisan a mano.
    - Si una jugada vale la pena lo dice el servicio (`valor`), y si su cuota mínima es estimada, también
      (`cuota_min_estimada`). La pantalla no compara la cuota de la casa con la mínima para decidirlo.
 3. **Dice de dónde sale cada número.** Un momio «justo» (1/p) se rotula como tal y no se presenta como el que paga la

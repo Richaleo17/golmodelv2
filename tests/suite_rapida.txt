@@ -5,6 +5,7 @@ tests/test_acceso.py
 tests/test_api_advertencia.py
 tests/test_api_contrato.py
 tests/test_api_errores.py
+tests/test_api_parlays.py
 tests/test_api_rutas.py
 tests/test_arquitectura.py
 tests/test_bankroll.py
@@ -23,6 +24,7 @@ tests/test_football_data_casas.py
 tests/test_incertidumbre.py
 tests/test_liquidar_flujo.py
 tests/test_modelo.py
+tests/test_modelo_a_mano.py
 tests/test_momios.py
 tests/test_momios_americanos.py
 tests/test_muestreo_estratificado.py
@@ -32,6 +34,7 @@ tests/test_parsers.py
 tests/test_presupuestos_sin_consumo.py
 tests/test_prior_ascendidos.py
 tests/test_pruebas_tickets.py
+tests/test_pwa_no_calcula.py
 tests/test_selecciones_modelo.py
 tests/test_simples.py
 tests/test_sugerencias.py

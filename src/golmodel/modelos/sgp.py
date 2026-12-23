@@ -2,6 +2,10 @@
 
 Está prohibido multiplicar probabilidades de selecciones del mismo partido:
 P_SGP es la suma de las celdas donde se cumplen TODAS las condiciones.
+
+EJEMPLO: este módulo solo lo usan `scripts/fase3_ejemplo.py` y sus pruebas. La aplicación calcula la conjunta con
+`modelos/mercados.probabilidad`, `motor/dependencia.py` y `motor/dependencia_mercados.py`; los filtros de aquí
+(redundante, imposible, mismo mercado) no se aplican por ese camino.
 """
 from __future__ import annotations
 

@@ -237,8 +237,11 @@ nav button{font-size:10px}
 .dtk-cab{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;align-items:end;text-align:center;padding:0 0 10px;margin:0 0 4px;border-bottom:1px dashed var(--line-3)}
 .dtk-cab span{display:block;font-size:11px;color:var(--muted);text-transform:none;letter-spacing:normal}
 .dtk-cab b{font-size:16px}
-.dtk-gan{color:var(--hi)}
-.dtk-monto{width:100%;max-width:90px;margin:2px auto 0;display:block;text-align:center;background:var(--inset);border:1px solid var(--line-3);border-radius:8px;padding:6px 4px;min-height:36px}
+.dtk-min{margin:0 0 6px;font-size:13px;font-weight:700;text-align:center}
+.dtk-pago{text-align:center;padding:0 0 8px;font-size:13px}
+.dtk-pago b{font-size:16px}
+.dtk-pago p{margin:3px 0 0}
+.dtk-monto,.dtk-momio{width:100%;max-width:90px;margin:2px auto 0;display:block;text-align:center;background:var(--inset);border:1px solid var(--line-3);border-radius:8px;padding:6px 4px;min-height:36px}
 .dtk-p{padding:9px 0;border-top:1px solid var(--line)}
 .dtk-p:first-of-type{border-top:0}
 .dtk-est{font-size:11px;color:var(--muted);margin:0 0 3px}

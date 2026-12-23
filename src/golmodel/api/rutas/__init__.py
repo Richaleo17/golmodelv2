@@ -11,9 +11,9 @@ from collections.abc import Callable
 from fastapi import FastAPI
 
 from golmodel import limites
-from golmodel.api.rutas import personas
+from golmodel.api.rutas import parlays, personas
 
-TEMAS: tuple = (personas,)
+TEMAS: tuple = (parlays, personas)
 
 
 def registrar_todas(app: FastAPI, servicio: Callable, conexion: Callable) -> None:

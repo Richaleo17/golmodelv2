@@ -227,7 +227,6 @@
     "cuota_justa": 2.907,
     "cuota_casa": null,
     "ev": null,
-    "estado": "valido, requiere capturar la cuota SGP real de la casa",
-    "umbral_edge_sgp": 0.1
+    "estado": "valido, requiere capturar la cuota SGP real de la casa"
   }
 }
