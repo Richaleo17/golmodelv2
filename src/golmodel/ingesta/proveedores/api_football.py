@@ -78,8 +78,13 @@ def _parse_iso(s: str) -> datetime:
     return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
+# Los errores que se dicen por su nombre: los del servicio y los parámetros que se le mandan.
+ERRORES = frozenset({"ratelimit", "requests", "plan", "token", "access", "subscription",
+                     "league", "season", "date", "from", "to", "timezone", "fixture"})
+
+
 def revisar_errores(nombre: str, cuerpo: Any) -> None:
-    """API-Football responde 200 con un campo 'errors' cuando algo falla."""
+    """API-Football responde 200 con un campo 'errors' cuando algo falla. Se dice cuál; el texto que manda no se copia (R28)."""
     if not isinstance(cuerpo, dict) or "response" not in cuerpo:
         raise ErrorFormato(nombre, "respuesta sin campo 'response'")
     errores = cuerpo.get("errors") or {}
@@ -88,9 +93,9 @@ def revisar_errores(nombre: str, cuerpo: Any) -> None:
     if not errores:
         return
     claves = {k.lower() for k in errores}
-    texto = "; ".join(f"{k}: {v}" for k, v in errores.items())
+    texto = "respondió con errores: " + ", ".join(sorted({k if k in ERRORES else "otro" for k in claves}))
     if claves & {"ratelimit", "requests"}:
-        if "day" in texto.lower() or "requests" in claves:
+        if "requests" in claves or any("day" in f"{k}: {v}".lower() for k, v in errores.items()):
             raise SinPresupuesto(nombre, texto)
         raise ErrorTransitorio(nombre, texto)
     if claves & {"plan", "token", "access", "subscription"}:

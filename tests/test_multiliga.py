@@ -9,7 +9,7 @@ import pandas as pd
 import psycopg
 import pytest
 
-from golmodel import db
+from golmodel import db, migraciones
 from golmodel import repositorio as repo
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Pipeline, cargar_historico
@@ -33,6 +33,7 @@ def dsn(admin_dsn):
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")
         c.execute((RAIZ / "db/seed.sql").read_text())
+        migraciones.aplicar(c)
     yield dsn
     admin.execute(f"DROP DATABASE {nombre} WITH (FORCE)")
     admin.close()
@@ -137,8 +138,8 @@ def test_panel_detalle_y_picks_coinciden_en_umbral_y_valor(corrida, monkeypatch)
     fuente = {p["id"]: ("pinnacle", "consenso", "mixta")[k % 3] for k, p in enumerate(partidos)}
     reales = repo.cuotas_vigentes
 
-    def cuotas(c, pid):
-        df = reales(c, pid)
+    def cuotas(c, pid, *hasta):
+        df = reales(c, pid, *hasta)
         ref, goles = df["casa"] == "pinnacle", df["seleccion"].str.startswith("OU:")
         sin_ref = ref & (goles if fuente[pid] == "mixta" else fuente[pid] == "consenso")
         df.loc[(df["casa"] == "bet365") & df["seleccion"].isin(["1X2:2", "OU:2.5:over"]), "cuota"] *= paga(1.16)

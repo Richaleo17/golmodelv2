@@ -18,7 +18,9 @@
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from functools import cache
 from zoneinfo import ZoneInfo
 
 from golmodel.casas import PerfilImpuestos, perfil_activo
@@ -352,16 +354,34 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
 CAMPOS_PIERNA = ("partido_id", "liga", "partido", "inicio", "tipo", "jugada", "p")
 
 
+def _regla_del_auditor(cfg: dict) -> dict:
+    """Con qué auditó Cerebro 2 las piernas: su versión, sus umbrales y la huella de todo lo que lo configura (también el consenso de casas)."""
+    from golmodel.cerebro2 import parlays as c2
+    from golmodel.config import cargar_v3, hash_config
+    cp = cfg["parlays_usuario"]["cerebro2"]
+    consenso = cargar_v3()["cerebro2"]["consenso_mercado"]
+    return {"version": c2.VERSION, "aviso_pp": cp["aviso_pp"], "veto_pp": cp["veto_pp"], "frescura_aviso_h": cp["frescura_aviso_h"],
+            "config": hash_config({"parlays_usuario.cerebro2": cp, "cerebro2.consenso_mercado": consenso})}
+
+
+def _pierna_registrada(pi: dict, regla: Callable[[], dict]) -> dict:
+    """La pierna como se guarda. `casas_c2` = casas del consenso; `auditor` = la regla con que se auditó, o None si no se auditó."""
+    c2 = pi.get("c2") or {}
+    auditada = c2.get("estado") not in (None, "sin_auditar")
+    return {**{k: pi.get(k) for k in CAMPOS_PIERNA}, "c2": c2.get("estado"), "p_c2": c2.get("p"), "casas_c2": c2.get("casas"),
+            "auditor": regla() if auditada else None}
+
+
 def registrar(conn, cfg: dict, dia: date, ahora: datetime, disparado_por: str, *, armado: dict | None = None) -> int:
     """Guarda lo que muestra la sección (parlays_registro) para medir su efectividad real. Mismas piernas el mismo día = una fila."""
     import hashlib
     import json
     r = armado if armado is not None else armar(conn, cfg, dia, ahora)
+    regla = cache(lambda: _regla_del_auditor(cfg))               # una vez por corrida, y solo si hubo auditoría
     n = 0
     for seccion in ("que_meter", "sonadoras", "boletos"):
         for x in r.get(seccion) or []:
-            piernas = [{**{k: pi.get(k) for k in CAMPOS_PIERNA}, "c2": (pi.get("c2") or {}).get("estado"), "p_c2": (pi.get("c2") or {}).get("p")}
-                       for pi in x["piernas"]]
+            piernas = [_pierna_registrada(pi, regla) for pi in x["piernas"]]
             firma = hashlib.sha1(json.dumps(sorted((str(pi["partido_id"]), pi["jugada"]) for pi in piernas)).encode()).hexdigest()[:16]
             cur = conn.execute("""INSERT INTO parlays_registro (dia, capturado_en, disparado_por, seccion, titulo, n, p, piernas, firma)
                                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s) ON CONFLICT (dia, seccion, firma) DO NOTHING""",

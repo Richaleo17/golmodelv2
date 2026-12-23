@@ -116,7 +116,8 @@ def calibracion(conn) -> dict | None:
             "n_eval": hp.get("n_eval"), "motivo": hp.get("motivo"), "filas": filas}
 
 
-def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) -> dict:
+def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
+           registrador: repo.RegistradorApi | None = None) -> dict:
     zona = ZoneInfo(cfg["zona_horaria"])
     interrumpidas = limpiar_huerfanas(conn)
     fres = {r["etapa"]: r["ultima_ok"] for r in conn.execute("SELECT * FROM v_frescura")}
@@ -146,8 +147,13 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) 
     # Con un día de margen: el marcador de los de hoy todavía puede llegar en la siguiente actualización.
     if n := len(repo.jugados_sin_resultado(conn, ahora - timedelta(days=1))):
         alertas.append(f"{n} partido{'s jugados' if n > 1 else ' jugado'} sin resultado.")
+    if n := registrador.atrasadas() if registrador else 0:
+        alertas.append(f"{n} llamada{'s' if n > 1 else ''} a proveedores sin anotar en la base: ya cuenta{'n' if n > 1 else ''} en el gasto y se "
+                       "reintenta cada minuto.")
+    if n := registrador.rechazadas if registrador else 0:
+        alertas.append(f"La base rechazó {n} registro{'s' if n > 1 else ''} de llamadas a proveedores; el detalle está en el registro del servidor.")
     f = cfg["fuentes"]
-    consumo = repo.consumo_actual(conn)
+    consumo = repo.consumo_actual(conn, registrador)
     limites = {"api_football": ("dia", f["api_football"]["limite_diario"]),
                "odds_api": ("mes", f["odds_api"]["creditos_mensuales"])}
     cons = {p: {"periodo": per, "limite": lim,

@@ -125,6 +125,23 @@ Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
 | `config()`, `semillas()` | `config.py`, `ingesta/normalizacion.py` | caché del YAML |
 | Respuestas de proveedor | `ingesta/proveedores/thesportsdb.py`, `understat.py`, `clima.py` | caché |
 | `Presupuesto` | `ingesta/proveedores/presupuesto.py` | caché: la cuenta que vale es la de la base (R17) |
+| `_REGISTRADORES` | `repositorio.py` | conexión y cola de espera de las llamadas sin anotar; ver abajo |
+
+**La cola de llamadas sin anotar** (`repositorio.py::RegistradorApi`). Cada llamada a un proveedor se escribe en `llamadas_api`
+en el momento. Si la base no está, espera en memoria, y solo por eso:
+- **Quién la vacía:** la siguiente llamada, la vuelta de cada minuto del hilo automático o del proceso de cierre, y el
+  proceso al terminar bien. Tras un intento fallido se esperan 15 s; mientras tanto las llamadas solo se forman.
+- **Nadie espera a otro:** la conexión es de un hilo a la vez y los demás dejan su fila y siguen. El que escribe tiene un
+  plazo de 3 s en cada paso (conectar, escribir).
+- **Una sola vez:** el id se aparta antes de escribir y se repite con el mismo, así que un corte a la mitad no duplica la
+  fila. La hora y la corrida son las de la llamada, no las de cuando volvió la base.
+- **El gasto:** `consumo_actual` suma la cola a lo que dice la base; de ahí lo toman el presupuesto y `/estado`, que avisa
+  cuántas esperan.
+- **El tope** es de 500. Al llenarse, se juntan en una fila por proveedor y día UTC: se pierde el detalle, no el costo.
+- **Si el proceso muere con filas en la cola, se pierden** de la base. Las que tenían costo quedan en el registro del
+  servidor.
+- Una fila que la base rechaza (por ejemplo, un proveedor sin alta) no detiene a las demás: queda en el registro del
+  servidor y `/estado` lo avisa.
 
 **Deuda** (excepciones conocidas; solo se encoge, y agregar una línea exige ADR):
 
@@ -148,13 +165,20 @@ Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
 
 ### R31 · «Previo» se decide por hora
 Con `inicio <= ahora`, un partido ya no tiene cuota vigente, predicción nueva ni pick, sin importar lo que diga su
-columna `estado`. Un cierre nunca es posterior al inicio. **(objetivo)** Lo aplica el código y lo defiende la base.
+columna `estado`. Un cierre nunca es posterior al inicio. Lo aplica el código y lo defiende la base.
 - La regla es `repositorio.py::ya_empezo`. Cuenta la hora que hoy tiene el partido: uno que se retrasó vuelve a ser previa
   en cuanto se guarda su nueva hora, y uno que se adelantó deja de serlo.
-- **Se cumple hoy: en parte.** La etapa de cuotas consulta igual, pero no guarda los precios de un partido empezado (los
+- **Se cumple hoy: sí.** La etapa de cuotas consulta igual, pero no guarda los precios de un partido empezado (los
   cuenta en `en_vivo`); `cuotas_vigentes` ignora los que ya estaban guardados; el recálculo toma su hora al empezar, no la
-  del arranque de la corrida; y el panel muestra «en juego» al partido empezado y no lo recomienda. Falta la defensa en la
-  base. Una cuota escrita a mano con el partido empezado se guarda, pero no está vigente.
+  del arranque de la corrida; y el panel muestra «en juego» al partido empezado y no lo recomienda. La captura a mano de un
+  partido empezado no se guarda y dice por qué, y su combinada no se calcula.
+- **La base rechaza**, solo en filas nuevas (`027_defensa_anticipacion.sql`): la predicción anterior a la captura que dice
+  haber usado (`lote_cuotas`), o cuya captura no existe o es de otro partido; el pick que no coincide en partido, casa,
+  selección o precio con su cuota y su predicción, o cuya cuota es posterior a esa predicción, de la hora del inicio o
+  después; y el cierre capturado más de un minuto después del inicio, el margen con que trabaja `jobs/cierre.py`. Los
+  cierres del archivo de football-data no se juzgan: no traen hora de captura y llevan la de inicio que dice el archivo.
+- **Un rechazo solo pierde esa fila.** El partido queda en `omitidos`, el pick en los avisos de la corrida y el cierre se
+  reintenta; lo demás se guarda.
 
 ## Salud y supervisión **(objetivo)**
 Cada trabajo de fondo anota un latido en la base; el proceso de cierre lo relanza un supervisor si termina; el estado de

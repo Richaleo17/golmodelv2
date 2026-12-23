@@ -52,8 +52,10 @@ class Servicio:
             log.warning("No se pudieron sincronizar las ligas ni fundir los equipos duplicados: %s", e)
 
     def sincronizar_presupuestos(self, conn) -> None:
-        """El presupuesto en memoria arranca con lo ya gastado hoy/este mes (llamadas_api)."""
-        for prov, c in repo.consumo_actual(conn).items():
+        """El presupuesto en memoria arranca con lo ya gastado hoy/este mes (llamadas_api, y lo que el registrador tiene sin escribir)."""
+        registrador = getattr(self, "registrador", None)
+        consumo = repo.consumo_actual(conn, registrador) if registrador else repo.consumo_actual(conn)
+        for prov, c in consumo.items():
             p = getattr(self, "presupuestos", {}).get(prov)
             if p:
                 p.usado = int((c["hoy_utc"] if p.periodo == "dia" else c["mes_utc"]) or 0)      # NULL (sin consumo hoy/este mes) = 0; antes `or 0` solo cubría el mes

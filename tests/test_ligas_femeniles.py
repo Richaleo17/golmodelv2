@@ -13,7 +13,7 @@ import psycopg
 import pytest
 import yaml
 
-from golmodel import db
+from golmodel import db, migraciones
 from golmodel.config import RUTA_V3, cargar
 from golmodel.ingesta.competiciones import elegir_competiciones
 from golmodel.ingesta.pipeline import Pipeline, cargar_historico
@@ -133,6 +133,7 @@ def _corrida(admin_dsn, ofrecer):
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")
         c.execute((RAIZ / "db/seed.sql").read_text())
+        migraciones.aplicar(c)
     mundo, cfg = Mundo(), configuracion(cargar())
     conn = db.conectar(dsn)
     for liga in LIGAS:

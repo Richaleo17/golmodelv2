@@ -8,9 +8,8 @@ import contextlib
 import logging
 import os
 from pathlib import Path
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from datetime import date
-from functools import partial
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -25,7 +24,7 @@ from golmodel import acceso, db, limites, migraciones, repositorio as repo, usua
 from golmodel.api import lector, rutas, seguridad
 from golmodel.config import cargar_v3, config
 from golmodel.ingesta.pipeline import ETAPAS
-from golmodel.jobs import deportes, trabajos
+from golmodel.jobs import trabajos
 from golmodel.jobs.servicio import Servicio as ServicioBase
 from golmodel.modelos.mercados import CONDICIONES
 from golmodel.servicios import boleto, captura, catalogo, sugerencias, vistas
@@ -256,7 +255,7 @@ def _dia(fecha: str, s: Servicio) -> date:
 
 @app.get("/estado")
 def get_estado(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado())
+    e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado(), s.registrador)
     # Solo si cada llave está presente (nunca su valor)
     e["llaves"] = {k: bool(os.environ.get(k, "").strip())
                    for k in ("API_FOOTBALL_KEY", "ODDS_API_KEY", "FOOTBALL_DATA_ORG_KEY", "ANTHROPIC_API_KEY")}
@@ -413,35 +412,6 @@ def get_sonadoras_analiticas(fecha: str, cuota_min: float | None = None, cuota_m
         raise HTTPException(422, str(e))
 
 
-def _lanzar(s: Servicio, tipo: str, trabajo: Callable, nombre: str) -> dict:
-    """El botón de otro deporte: corre en segundo plano y su avance sale en `actualizacion`."""
-    try:
-        trabajos.lanzar(s, tipo, partial(trabajo, s))
-    except db.Ocupado:
-        raise HTTPException(409, f"Ya hay una actualización {nombre} en curso")
-    return {"estado": "en_curso"}
-
-
-@app.post("/nfl/actualizar", status_code=202)
-def post_nfl_actualizar(s: Servicio = Depends(servicio)):
-    """Descarga calendario y marcadores (nflverse), EPA (play-by-play, solo lo que falta) y cuotas (The Odds API, ≈ 3 créditos).
-    Corre en segundo plano; el avance se ve en GET /nfl/semana → actualizacion."""
-    return _lanzar(s, "nfl", deportes.nfl, "NFL")
-
-
-@app.post("/tenis/actualizar", status_code=202)
-def post_tenis_actualizar(s: Servicio = Depends(servicio)):
-    """Descarga resultados y momios de cierre (tennis-data.co.uk, solo lo que falta) y momios de los torneos activos
-    (The Odds API, ≈ 1 crédito por torneo). Corre en segundo plano; el avance se ve en GET /tenis/semana → actualizacion."""
-    return _lanzar(s, "tenis", deportes.tenis, "de tenis")
-
-
-@app.post("/nba/actualizar", status_code=202)
-def post_nba_actualizar(s: Servicio = Depends(servicio)):
-    """Descarga calendario, líneas, resultados, lesiones y promedios (ESPN, gratis). Corre en segundo plano."""
-    return _lanzar(s, "nba", deportes.nba, "de NBA")
-
-
 @app.get("/tickets/{fecha}")
 def get_tickets(fecha: str, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """Decisión V3 del día (tickets.py + dependencia.py + Cerebro 2): ticket propuesto o ABSTENCIÓN con su motivo.
@@ -474,10 +444,12 @@ class CuotaManual(BaseModel):
 def post_cuota_manual(c: CuotaManual, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     if c.seleccion not in CONDICIONES or (c.seleccion_b and c.seleccion_b not in CONDICIONES):
         raise HTTPException(422, "selección fuera de catálogo")
-    if not repo.existe_partido(conn, c.partido_id):
+    p, ahora = repo.inicio_y_estado(conn, c.partido_id), s.reloj()
+    if p is None:
         raise HTTPException(404, "partido no encontrado")
+    if repo.ya_empezo(p["inicio"], ahora, p["estado"]):
+        raise HTTPException(409, "Ese partido ya empezó: su cuota ya no se guarda.")
     casa = repo.casa_id(conn, "manual")
-    ahora = s.reloj()
     if c.seleccion_b:
         a, b = sorted((c.seleccion, c.seleccion_b))
         if a == b:
@@ -507,11 +479,10 @@ def post_cuotas_lote(lote: LoteCuotas, request: Request, s: Servicio = Depends(s
     for it in lote.items:
         if it.seleccion not in CONDICIONES:
             raise HTTPException(422, "selección fuera de catálogo")
-    ids = {it.partido_id for it in lote.items}
-    hallados = repo.programados(conn, ids)
+    ids, ahora = {it.partido_id for it in lote.items}, s.reloj()
+    hallados = repo.programados(conn, ids, ahora)
     if ids - hallados:
         raise HTTPException(404, f"partidos no encontrados o ya empezados: {sorted(ids - hallados)}")
-    ahora = s.reloj()
     n = captura.guardar_lote(conn, [(i.partido_id, i.seleccion, i.cuota) for i in lote.items], ahora)
     _anotar(request, conn, "cuotas_manuales", "cuotas", None, {"guardadas": n, "partidos": sorted(ids), "capturada_en": ahora})
     return {"guardadas": n, "partidos": len(ids)}

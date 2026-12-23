@@ -1,15 +1,19 @@
 """Un partido que ya empezó no es previa (R31): ni cuota vigente, ni predicción, ni pick. Decide la hora que hoy tiene el partido, no su
-`estado`. Con PostgreSQL real y el mundo simulado de `test_integracion`."""
+`estado`. Y nada se decide con información posterior a su hora; si la base rechaza una fila, lo demás se guarda. Con PostgreSQL real y el
+mundo simulado de `test_integracion`."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pandas as pd
 import pytest
 
 from golmodel import db, repositorio as repo
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Pipeline
-from golmodel.servicios import prediccion, vistas
+from golmodel.integracion.mercados_extendidos import candidatas_dia
+from golmodel.servicios import modelo as svc_modelo, prediccion, vistas
+from tests.impuestos import paga
 from tests.test_integracion import AHORA, JORNADA, Mundo, cadenas, cargado, cfg, correr, dsn, mundo  # noqa: F401  (fixtures de la BD real)
 
 INICIO = JORNADA.to_pydatetime()
@@ -114,3 +118,120 @@ def test_no_hay_prediccion_ni_pick_tras_el_inicio(bd, dsn, cfg):  # noqa: F811
     for pid in ids:                                               # el detalle tampoco ofrece valor en un partido empezado
         assert (dia[pid]["mejor"] is not None) is (pid == retrasado)
         assert {m["cuota_vigente"] for m in dia[pid]["mercados"] if "cuota_vigente" in m} == {pid == retrasado}
+
+
+# ------------------------------------------------------------------ la hora de lo que se guarda
+
+def _recalcular(conn, cfg, ahora) -> dict:  # noqa: F811
+    vid, modelo, hp = svc_modelo.cargar_modelo(conn)
+    return prediccion.recalcular(conn, cfg, modelo, vid, hp, [ahora.date()], ahora)
+
+
+def test_v3_ve_las_cuotas_de_su_corrida(bd, dsn, cfg):  # noqa: F811
+    """La consulta tarda 15 s y el recálculo empieza 5 s después. Las cuotas de la corrida anterior ya vencieron: o usa las nuevas, o nada."""
+    arranque, m = INICIO - 45 * MIN, Mundo()
+    recibidas, m.ahora, m.sobrepago = arranque + timedelta(seconds=15), arranque, False
+    antes = bd.execute("SELECT max(id) AS id FROM predicciones").fetchone()["id"]
+    originales = m.cuotas
+
+    def cuotas(s):
+        m.ahora = arranque + timedelta(seconds=20)
+        return originales(s, ahora=recibidas)
+    m.cuotas = cuotas
+    bd.commit()
+    eid = Pipeline(cfg, cadenas(m, cfg), dsn=dsn, reloj=lambda: m.ahora).ejecutar("solo_cuotas")
+    try:
+        resumen = bd.execute("SELECT resumen FROM ejecucion_etapas WHERE ejecucion_id = %s AND etapa = 'recalculo_modulos'", (eid,)).fetchone()["resumen"]
+        assert resumen["tickets_v3"][0]["n_candidatas"] > 0
+        nuevas = bd.execute("""SELECT pr.id, pr.info_hasta, max(q.capturada_en) AS capturada FROM predicciones pr
+                               LEFT JOIN cuotas q ON q.lote = pr.lote_cuotas AND q.partido_id = pr.partido_id WHERE pr.id > %s GROUP BY pr.id""",
+                            (antes,)).fetchall()
+        assert len(nuevas) == 10 and {(n["capturada"], n["info_hasta"]) for n in nuevas} == {(recibidas, arranque + timedelta(seconds=20))}
+    finally:
+        bd.rollback()
+
+
+def _cuotas(*filas) -> pd.DataFrame:
+    """Filas (casa, selecciones, minuto de la captura): cada una es un lote, que se llama como su casa y su minuto."""
+    return pd.DataFrame([{"casa": casa, "seleccion": s, "cuota": 2.9 if g == "1X2" else 1.95, "capturada_en": INICIO + m * MIN, "lote": f"{casa}{m}"}
+                         for casa, g, m in filas for s in (("1X2:1", "1X2:X", "1X2:2") if g == "1X2" else ("OU:2.5:over", "OU:2.5:under"))])
+
+
+@pytest.mark.parametrize("filas, lote", [
+    ([("pinnacle", "1X2", -30), ("pinnacle", "OU", -20), ("bet365", "1X2", -5), ("manual", "1X2", -1)], "pinnacle-20"),
+    ([("pinnacle", "1X2", -30), ("a", "OU", -9), ("b", "OU", -8), ("c", "OU", -7), ("manual", "OU", -1)], "c-7"),
+    ([("bet365", "1X2", -5), ("manual", "1X2", -1)], None), ([], None)], ids=["pinnacle", "mixta", "sin_mercado", "sin_cuotas"])
+def test_la_prediccion_dice_la_captura_mas_reciente_que_uso(filas, lote):
+    """La de la casa de referencia; donde no cotiza, la de las casas del consenso. La cuota de la persona no da `p_mercado`."""
+    cuotas = _cuotas(*filas) if filas else pd.DataFrame()
+    p_mk, sust, q_push = prediccion.probs_mercado(cuotas, cargar())
+    assert bool(p_mk) is (lote is not None)
+    assert prediccion._lote_referencia(cuotas, {*p_mk, *q_push}, sust, cargar()) == lote
+
+
+def _favoritos(bd, n: int) -> list[dict]:
+    """Los `n` partidos sin pick donde el local tiene más probabilidad: con la de otros ningún precio da valor (piden 0.30)."""
+    filas = bd.execute("""SELECT * FROM (SELECT DISTINCT ON (pr.partido_id) pr.partido_id AS id, s.p_adj AS p FROM predicciones pr
+                              JOIN predicciones_seleccion s ON s.prediccion_id = pr.id AND s.seleccion = '1X2:1' ORDER BY pr.partido_id, pr.id DESC) u
+                          WHERE NOT EXISTS (SELECT 1 FROM picks k WHERE k.partido_id = u.id) ORDER BY p DESC LIMIT %s""", (n,)).fetchall()
+    assert len(filas) == n and all(f["p"] > 0.35 for f in filas)
+    return filas
+
+
+def _capturar(bd, f: dict, paga_de_mas: float, cuando: datetime) -> float:
+    """La persona guarda para el local un precio que paga de más, después de impuestos."""
+    cuota = round(paga(paga_de_mas / f["p"]), 3)
+    repo.insertar_cuotas(bd, f["id"], repo.casa_id(bd, "manual"), [("1X2:1", cuota)], "actual", "manual", cuando)
+    return cuota
+
+
+def test_una_cuota_que_llega_durante_el_recalculo_es_del_siguiente(bd, cfg):  # noqa: F811
+    """La persona captura mientras corre: esa corrida decide con lo que había a su hora."""
+    (f,), ahora = _favoritos(bd, 1), INICIO - 90 * MIN
+    antes = _capturar(bd, f, 1.12, ahora - 10 * MIN)
+    _capturar(bd, f, 1.25, ahora + MIN)
+    r = _recalcular(bd, cfg, ahora)
+    assert r["omitidos"] == [] and not any("rechaz" in a for a in r["avisos"])
+    assert [k["c"] for k in bd.execute("SELECT cuota_sugerida::float8 AS c FROM picks WHERE partido_id = %s", (f["id"],))] == [antes]
+
+
+def test_un_pick_que_la_base_rechaza_no_detiene_a_los_demas(bd, cfg, monkeypatch):  # noqa: F811
+    ahora = INICIO - 80 * MIN
+    filas = _favoritos(bd, 2)
+    for f in filas:
+        _capturar(bd, f, 1.08, ahora)
+    malo, bueno = (f["id"] for f in filas)
+    ajena = bd.execute("SELECT id FROM cuotas WHERE partido_id = %s ORDER BY id DESC LIMIT 1", (bueno,)).fetchone()["id"]
+    originales = prediccion.simples
+
+    def simples(ctx, *a, **k):
+        return [{**s, "cuota_id": ajena} if ctx.partido["id"] == malo else s for s in originales(ctx, *a, **k)]
+    monkeypatch.setattr(prediccion, "simples", simples)
+    previos = bd.execute("SELECT count(*) AS n, max(id) AS id FROM picks").fetchone()
+    r = _recalcular(bd, cfg, ahora)
+    nuevos = bd.execute("SELECT partido_id FROM picks WHERE id > %s", (previos["id"] or 0,)).fetchall()
+    assert [f["partido_id"] for f in nuevos] == [bueno] and r["picks_nuevos"] == 1
+    assert [a for a in r["avisos"] if "rechaz" in a] == [f"Partido {malo} · 1X2:1: la base rechazó el pick; no se guardó."]
+    assert r["predicciones"] == 10 and r["omitidos"] == []
+
+
+def test_un_partido_que_se_adelanta_durante_el_recalculo_se_omite_solo(bd, cfg, monkeypatch):  # noqa: F811
+    """Otra corrida le guarda una hora ya pasada después de que esta leyó sus partidos: la base rechaza su predicción y las demás se guardan."""
+    ahora, adelantado = INICIO - 70 * MIN, _jornada(bd)[2]
+    original = prediccion.construir
+
+    def construir(conn, *a):
+        conn.execute("UPDATE partidos SET inicio = %s WHERE id = %s", (ahora - MIN, adelantado))
+        return original(conn, *a)
+    monkeypatch.setattr(prediccion, "construir", construir)
+    r = _recalcular(bd, cfg, ahora)
+    assert [o["partido_id"] for o in r["omitidos"]] == [adelantado] and r["predicciones"] == 9
+
+
+def test_las_jugadas_de_corners_y_props_son_de_partidos_por_empezar(bd, cfg):  # noqa: F811
+    """El que ya empezó puede seguir «programado» hasta que una fuente lo diga: tampoco se propone."""
+    ids, ahora = _jornada(bd), INICIO - 60 * MIN
+    assert {c.partido_id for c in candidatas_dia(bd, ahora.date(), cfg, ahora)[0]} == set(ids)
+    bd.execute("UPDATE partidos SET inicio = %s WHERE id = %s", (ahora, ids[3]))
+    cands, partidos, _ = candidatas_dia(bd, ahora.date(), cfg, ahora)
+    assert {c.partido_id for c in cands} == {p.partido_id for p in partidos} == set(ids) - {ids[3]}

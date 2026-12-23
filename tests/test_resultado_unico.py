@@ -132,7 +132,7 @@ def _liquida(c, p) -> str | None:
     c.execute("""INSERT INTO predicciones_seleccion (prediccion_id, seleccion, origen, p_modelo, p_modelo_sin_ajuste, p_mercado, metodo_devig, alpha,
                  alpha_calibrado, p_adj) VALUES (%s, '1X2:1', 'produccion', 0.5, 0.5, 0.46, 'shin', 0.4, true, 0.476)""", (n,))
     c.execute("""INSERT INTO cuotas (id, partido_id, casa_id, seleccion, cuota, tipo, fuente, capturada_en, lote)
-                 VALUES (%s, %s, 1, '1X2:1', 2.25, 'actual', 'odds_api', now(), gen_random_uuid())""", (n, p["id"]))
+                 VALUES (%s, %s, 1, '1X2:1', 2.25, 'actual', 'odds_api', %s, gen_random_uuid())""", (n, p["id"], p["inicio"] - 48 * H))
     c.execute("""INSERT INTO picks (id, prediccion_id, seleccion, partido_id, origen, cuota_id, casa_id, cuota_sugerida, p_modelo, p_mercado, p_adj, ev,
                  umbral_edge, kelly_completo, stake_u, config_hash)
                  VALUES (%s, %s, '1X2:1', %s, 'paper', %s, 1, 2.25, 0.5, 0.46, 0.476, 0.071, 0.04, 0.057, 1.43, 'x')""", (n, n, p["id"], n))

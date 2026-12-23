@@ -15,8 +15,8 @@
 
 ## Decisión
 1. Cada deporte es un paquete `motor_<x>/` aislado: no importa a otro deporte, y del núcleo solo lo que es común a todos:
-   `ingesta.proveedores.http`, `modelos.devig`, `motor.valor`, `motor.bankroll`, `momios`, `config`, `casas` y, cuando
-   exista (objetivo), `modelos.lineas`. El fútbol solo lo conoce en las entradas y en `servicios/parlays_usuario.py`.
+   `ingesta.proveedores.http`, `modelos.devig`, `modelos.lineas`, `motor.valor`, `motor.bankroll`, `momios`, `config` y
+   `casas`. El fútbol solo lo conoce en las entradas y en `servicios/parlays_usuario.py`.
 2. El contrato son las cuatro funciones de `servicio.py` y la clase `Fuente<X>` de `datos.py` (firmas en
    `06_deportes.md`).
 3. Cada deporte escribe solo tablas con su prefijo.
@@ -34,8 +34,8 @@
 
 ## Consecuencias
 - Un deporte se puede apagar (`<x>.activo`) o quitar sin tocar el fútbol.
-- Agregar un deporte toca unos 10 archivos mientras no exista un registro de deportes del que salgan rutas, job y
-  parlays.
+- Agregar un deporte toca unos 10 archivos. Sus rutas ya salen de un registro (`api/rutas/deportes.py`); su paso del job y
+  su entrada en parlays, todavía no.
 
 ## Cómo se comprueba
-La prueba del contrato de deporte (R13).
+La prueba del contrato de deporte (R13) y `tests/test_deportes_contrato.py`.

@@ -19,7 +19,7 @@ _NORTE = frozenset(("México", "EE. UU."))
 PAISES_CLUBES = {
     "soccer_uefa_champs": _EUROPA, "soccer_uefa_europa": _EUROPA, "soccer_uefa_conf": _EUROPA,
     "soccer_conmebol_copa_libertadores": frozenset(("Brasil",)), "soccer_conmebol_copa_sudamericana": frozenset(("Brasil",)),
-    "soccer_concacaf_leagues_cup": _NORTE, "soccer_concacaf_champions": _NORTE,
+    "soccer_concacaf_leagues_cup": _NORTE, "soccer_concacaf_champions": _NORTE, "soccer_fifa_club_world_cup": _EUROPA | _NORTE | {"Brasil"},
     **{clave: frozenset((pais,)) for clave, pais in (
         ("soccer_epl", "Inglaterra"), ("soccer_efl_", "Inglaterra"), ("soccer_england_", "Inglaterra"), ("soccer_fa_cup", "Inglaterra"),
         ("soccer_spain_", "España"), ("soccer_italy_", "Italia"), ("soccer_france_", "Francia"), ("soccer_germany_", "Alemania"),

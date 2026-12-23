@@ -318,7 +318,8 @@ def test_tope_diario_no_se_rellena_al_liquidar(dsn, cfg, mundo):
         conn.execute("""UPDATE partidos SET inicio = %s, estado = 'finalizado', goles_local = 2, goles_visitante = 1,
                         resultado_confirmado = true WHERE id = ANY(%s)""", (AHORA - timedelta(hours=2), ids))
         for pid in ids:
-            repo.insertar_cuotas(conn, pid, repo.casa_id(conn, "bet365"), [("1X2:1", 2.0), ("OU:2.5:over", 2.0)], "cierre", "odds_api", AHORA)
+            repo.insertar_cuotas(conn, pid, repo.casa_id(conn, "bet365"), [("1X2:1", 2.0), ("OU:2.5:over", 2.0)], "cierre", "odds_api",
+                                 AHORA - timedelta(hours=2))
         assert liquidar(conn, cfg, ahora)["picks"] == len(picks)
         libres = [r["id"] for r in conn.execute("SELECT id FROM partidos WHERE estado = 'programado' AND inicio = %s",
                                                 (pd.Timestamp(JORNADA).to_pydatetime(),))]
@@ -493,8 +494,7 @@ def test_8_api(dsn, cfg, mundo):
     assert c["partidos_independientes"] > 0 and c["listo_para_dinero_real"] is False   # muy pocos picks aún
     pid = partidos[0]["partido_id"]
     assert cli.post("/cuotas/manual", json={"partido_id": pid, "seleccion": "1X2:9", "cuota": 2.0}).status_code == 422
-    assert cli.post("/cuotas/manual", json={"partido_id": pid, "seleccion": "OU:2.5:over", "seleccion_b": "1X2:1",
-                                            "cuota": 3.1}).json()["selecciones"] == ["1X2:1", "OU:2.5:over"]
+    assert cli.post("/cuotas/manual", json={"partido_id": pid, "seleccion": "OU:2.5:over", "seleccion_b": "1X2:1", "cuota": 3.1}).status_code == 409   # ya se jugó
     al = cli.get("/alias/pendientes").json()[0]
     assert cli.post(f"/alias/pendientes/{al['id']}", json={"crear_nuevo": True}).status_code == 200
     assert cli.get("/alias/pendientes").json() == []
@@ -584,6 +584,8 @@ def test_11_captura_en_lote_y_recalculo_sin_consultas(dsn, cfg, mundo):
     assert n == 3
     r = cli.post("/cuotas/manual/lote", json={"items": [{"partido_id": a["partido_id"], "seleccion": "OU:2.5:over", "cuota": 1.95}]})
     assert r.status_code == 201 and r.json() == {"guardadas": 1, "partidos": 1}
+    assert cli.post("/cuotas/manual", json={"partido_id": a["partido_id"], "seleccion": "OU:2.5:over", "seleccion_b": "1X2:1",
+                                            "cuota": 3.1}).json()["selecciones"] == ["1X2:1", "OU:2.5:over"]
     assert cli.post("/cuotas/manual/lote", json={"items": [{"partido_id": 999999, "seleccion": "1X2:1", "cuota": 2.0}]}).status_code == 404
     assert cli.post("/cuotas/manual/lote", json={"items": [{"partido_id": a["partido_id"], "seleccion": "1X2:9", "cuota": 2.0}]}).status_code == 422
     # La casa se nombra en pantalla: "Draftea"

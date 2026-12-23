@@ -32,6 +32,10 @@ Reglas:
    lista de arriba; si no, la prueba falla. Puede ser mutable la que solo guarda el **último valor** de algo que ya está
    en una tabla inmutable, una preferencia o una señal de vida; lo dice el ADR que la crea.
 4. Archivar o borrar `cuotas` no está permitido.
+   Lo que entra también se comprueba. Los triggers de `db/migraciones/027_defensa_anticipacion.sql` rechazan la fila nueva
+   que usa información posterior o que no coincide con lo que dice usar (la lista, en
+   [04, R31](04_procesos.md#r31--previo-se-decide-por-hora)). No miran lo ya guardado: `predicciones.escrita_en` es la hora
+   del servidor, y `NULL` marca las predicciones de antes de esa migración.
 5. **Son mutables y conviene saberlo:** `partidos`, `dashboard_registro` (se recalcula), `calibracion_kpi`,
    `cierres_programados`, `ejecuciones`, `llamadas_api` y las tablas `nfl_*`, `nba_*` y `tenis_*`.
 
@@ -100,11 +104,14 @@ Notas:
   femenil el sufijo se pone antes de buscar. Un equipo de una competición «solo mercado» es el mismo que el de una liga
   solo si coinciden la rama y el país (`ingesta/competiciones.py::puede_jugar`); una competición que no está en
   `PAISES_CLUBES` no se une con ninguna liga.
-- **Fusión de equipos.** `ingesta/normalizacion.py::fusionar_equipo` reasigna un equipo duplicado en una lista fija de
-  tablas y borra el sobrante en `equipos`. Es la única excepción aceptada a «un dueño por tabla» y la prueba no la ve,
-  porque el nombre de la tabla es una variable. Su lista no puede traer una tabla inmutable, y por eso no toca
-  `parametros_equipo`: si el duplicado ya tiene parámetros en alguna versión del modelo, se quedan como están y él no se
-  borra; todo lo demás sí pasa al otro equipo.
+- **Un alias, dos alcances.** Con `fuente` y sin `liga_id`, así llama esa fuente al equipo en cualquier liga. Con `liga_id` y sin
+  `fuente`, el nombre es de ese equipo solo en esa liga, y manda sobre el otro. El segundo se guarda cuando el nombre ya es de un
+  club de otro país. Un nombre no se repite por fuente ni por liga.
+- **Fusión de equipos.** `ingesta/normalizacion.py::fusionar_equipo` reasigna un equipo duplicado en todas las tablas que
+  apuntan a `equipos` (`TABLAS_EQUIPO`) y borra el sobrante. Es la única excepción aceptada a «un dueño por tabla» y la prueba
+  no la ve, porque el nombre de la tabla es una variable. Una tabla nueva con llave hacia `equipos` va en esa lista o, si es
+  inmutable, en `NO_SE_MUEVEN`; `tests/test_normalizacion.py` falla si falta. No se pierde ninguna fila: lo que el otro equipo
+  ya tiene, y los parámetros de una versión del modelo, se quedan en el duplicado, que entonces no se borra.
 - **Tablas sin lector** (se escriben y ningún código las consulta): `parlays_registro`, `evaluaciones_riesgo`. Antes de
   construir sobre una tabla, comprueba que alguien la lee y alguien la escribe.
 - `dashboard_registro` alimenta el Dashboard; la pantalla de aciertos se calcula al leer (`servicios/aciertos.py`).
@@ -118,7 +125,7 @@ Notas:
 | Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NBA y el registro de parlays quedan completos o no quedan. En NFL y tenis, que bajan datos durante minutos, `jobs/deportes.py` confirma además cada etapa (regla 1) |
 | Registro de accesos (`usuarios.py::Control`) | una por fila, que abre y cierra ahí mismo | su propio `with conn.transaction():` |
 | Proceso de cierre | una por ciclo | la entrada, al terminar el ciclo. Cada partido va en su propio punto de guardado: si uno falla, se deshace solo ese |
-| Registrador de llamadas | una por proceso, en `autocommit` | cada inserción sola |
+| Registrador de llamadas | una por proceso, en `autocommit`, con plazo de 3 s; se abre de nuevo si se corta ([04](04_procesos.md)) | cada inserción sola |
 | Diagnóstico | una por petición | reservado (regla 4) |
 
 Reglas:

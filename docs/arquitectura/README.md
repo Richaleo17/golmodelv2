@@ -57,7 +57,7 @@ y puesto al día con cada cambio que se une después.
 | R3 | Cero ciclos de import al cargar módulos | sí |
 | R6 | El cálculo (`modelos`, `motor`, `backtest`) no toca la base ni la red | sí |
 | R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | no (`.execute(`: 8 en `jobs/automatico.py`, 3 en `jobs/cierre.py`) |
-| R18 | `api/main.py` no crece: tope de 34 rutas; las nuevas van en `api/rutas/<tema>.py` | sí |
+| R18 | `api/main.py` no crece: tope de 31 rutas; las nuevas van en `api/rutas/<tema>.py` | sí |
 | R21 | La lógica no lee el reloj del sistema: recibe `ahora` como parámetro | en parte (3) |
 
 ### Datos ([03](03_datos.md))
@@ -79,7 +79,7 @@ y puesto al día con cada cambio que se une después.
 | R22 | Todo trabajo de fondo deja fila en `ejecuciones` y corre bajo el candado de su tipo | en parte (falta el proceso de cuotas de cierre) |
 | R23 | Una instancia declarada, y todo trabajo es seguro si dos contenedores conviven durante un despliegue | no |
 | R27 | La fecha de negocio se calcula en la zona horaria de la app, nunca en UTC | en parte |
-| R31 | «Previo» se decide por hora: con `inicio <= ahora` no hay cuota vigente, predicción ni pick, y un cierre nunca es posterior al inicio | en parte (lo aplica el código; falta que lo defienda la base) |
+| R31 | «Previo» se decide por hora: con `inicio <= ahora` no hay cuota vigente, predicción ni pick, y un cierre nunca es posterior al inicio | sí |
 
 ### Proveedores y configuración ([05](05_proveedores_y_configuracion.md))
 | # | Regla | Hoy |

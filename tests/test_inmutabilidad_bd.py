@@ -4,10 +4,12 @@ lo que sí se permite (agregar filas, purgar un backtest).
 La lista sale de la norma (docs/arquitectura/03_datos.md, «R9 · Tablas inmutables») y se compara con el catálogo de la base."""
 from __future__ import annotations
 
+import itertools
 import re
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import psycopg
@@ -18,7 +20,9 @@ from golmodel.ingesta.normalizacion import TABLAS_EQUIPO
 
 RAIZ = Path(__file__).resolve().parents[1]
 MIGRACION = "024_inmutables_truncate.sql"
+DEFENSA = "027_defensa_anticipacion.sql"
 Rechazo = psycopg.errors.RestrictViolation
+Incoherente = psycopg.errors.CheckViolation
 
 
 def _de_la_norma() -> frozenset[str]:
@@ -357,3 +361,171 @@ def test_la_migracion_no_estorba_a_una_corrida_que_ya_empezo(crear, sin_la_024, 
         assert migra.result(timeout=20) == [MIGRACION]
     with db.conectar(dsn) as c:
         assert _faltas(c, POSTERIORES) == [] and c.execute("SELECT count(*) AS n FROM versiones_modelo").fetchone()["n"] == 3
+
+
+# ------------------------------------------------------------------ nada guardado usa información posterior (la 027)
+INICIO, INFO = datetime(2026, 11, 9, 2, tzinfo=timezone.utc), datetime(2026, 11, 8, 13, tzinfo=timezone.utc)      # los de `_partidos` y `_poblar`
+SEG, MIN = timedelta(seconds=1), timedelta(minutes=1)
+IDS = itertools.count(1000)                                                  # las filas de `_poblar` traen su id a mano: aquí, aparte
+
+
+def _insertar(c, tabla: str, fila: dict):
+    return c.execute(f"INSERT INTO {tabla} ({', '.join(fila)}) VALUES ({', '.join(['%s'] * len(fila))}) RETURNING *", list(fila.values())).fetchone()
+
+
+def _cuota(c, **cambia) -> dict:
+    """De otra casa que las de `_partidos`."""
+    return _insertar(c, "cuotas", {"id": next(IDS), "partido_id": 1, "casa_id": 3, "seleccion": "1X2:1", "cuota": 2.25, "tipo": "actual",
+                                   "fuente": "odds_api", "capturada_en": INFO, "lote": uuid.uuid4(), **cambia})
+
+
+def _prediccion(c, **cambia) -> dict:
+    """Con su probabilidad de gana local, para poder colgarle un pick."""
+    pr = _insertar(c, "predicciones", {"id": next(IDS), "partido_id": 1, "version_id": 1, "origen": "produccion", "creada_en": INFO,
+                                       "info_hasta": INFO, "lambda_local": 1.4, "lambda_visitante": 1.1, "rho": -0.05, "matriz": [1 / 121] * 121, "masa_truncada": 0,
+                                       **cambia})
+    _insertar(c, "predicciones_seleccion", {"prediccion_id": pr["id"], "seleccion": "1X2:1", "origen": pr["origen"], "p_modelo": 0.5,
+                                            "p_modelo_sin_ajuste": 0.5, "p_mercado": 0.46, "metodo_devig": "shin", "alpha": 0.4,
+                                            "alpha_calibrado": True, "p_adj": 0.476})
+    return pr
+
+
+def _pick(c, pr: dict, q: dict, **cambia) -> dict:
+    return _insertar(c, "picks", {"id": next(IDS), "prediccion_id": pr["id"], "seleccion": "1X2:1", "partido_id": pr["partido_id"],
+                                  "origen": "paper", "cuota_id": q["id"], "casa_id": q["casa_id"], "cuota_sugerida": q["cuota"], "p_modelo": 0.5, "p_mercado": 0.46,
+                                  "p_adj": 0.476, "ev": 0.071, "umbral_edge": 0.04, "kelly_completo": 0.057, "stake_u": 1, "config_hash": "x",
+                                  **cambia})
+
+
+@pytest.mark.parametrize("cuando, pasa", [(-MIN, True), (0 * SEG, True), (SEG, False), (12 * 60 * MIN, False)])
+def test_prediccion_no_puede_ser_anterior_a_sus_cuotas(bd, cuando, pasa):
+    """Dice qué captura usó (`lote_cuotas`): toda ella es de antes de `info_hasta`."""
+    lote = uuid.uuid4()
+    for s in ("1X2:1", "1X2:2"):
+        _cuota(bd, seleccion=s, capturada_en=INFO + cuando, lote=lote)
+    if pasa:
+        assert _prediccion(bd, lote_cuotas=lote)["lote_cuotas"] == lote
+    else:
+        with pytest.raises(Incoherente, match="anterior a sus cuotas"):
+            _prediccion(bd, lote_cuotas=lote)
+
+
+def test_la_captura_de_una_prediccion_es_de_su_partido_y_existe(bd):
+    ajena = _cuota(bd, partido_id=2)["lote"]
+    for lote in (ajena, uuid.uuid4()):
+        with pytest.raises(Incoherente, match="no son de ese partido"), bd.transaction():
+            _prediccion(bd, lote_cuotas=lote)
+    assert _prediccion(bd)["lote_cuotas"] is None                            # sin mercado, o escrita por la versión anterior: no dice cuáles usó
+
+
+@pytest.mark.parametrize("manda", ["nada", None, INFO, INICIO + 900 * 24 * 60 * MIN], ids=["nada", "nulo", "pasado", "futuro"])
+def test_escrita_en_no_la_pone_el_cliente(bd, manda):
+    reloj = lambda: bd.execute("SELECT clock_timestamp() AS t").fetchone()["t"]                  # noqa: E731
+    otros = {} if manda == "nada" else {"escrita_en": manda}
+    antes = reloj()
+    a, b = _prediccion(bd, **otros)["escrita_en"], _prediccion(bd, origen="backtest", version_id=2, **otros)["escrita_en"]
+    assert antes < a < b < reloj()                                           # la hora del servidor en cada fila, no la de la transacción
+
+
+INCOHERENTES = {
+    "cuota de otro partido": ({"partido_id": 2}, {}, {}),
+    "cuota de otra casa": ({"casa_id": 2}, {}, {"casa_id": 3}),
+    "cuota de otra selección": ({"seleccion": "1X2:2"}, {}, {}),
+    "otro precio": ({}, {}, {"cuota_sugerida": 2.251}),
+    "predicción de otro partido": ({}, {"partido_id": 2}, {"partido_id": 1}),
+    "cuota de la hora del inicio": ({"capturada_en": INICIO}, {}, {}),
+    "cuota en vivo": ({"capturada_en": INICIO + 40 * MIN}, {}, {}),
+}
+
+
+@pytest.mark.parametrize("caso", INCOHERENTES)
+def test_pick_incoherente_se_rechaza(bd, caso):
+    cuota, prediccion, pick = INCOHERENTES[caso]
+    with pytest.raises(Incoherente, match="[Ee]l pick"):
+        _pick(bd, _prediccion(bd, **prediccion), _cuota(bd, **cuota), **pick)
+
+
+def test_pick_coherente_se_guarda(bd):
+    q = _cuota(bd, capturada_en=INICIO - SEG, cuota=2.2505)                    # la tabla guarda tres decimales; el pick manda el número que leyó
+    assert _pick(bd, _prediccion(bd), q, cuota_sugerida=float(q["cuota"]))["cuota_id"] == q["id"]
+
+
+def test_la_cuota_del_pick_es_de_antes_de_su_prediccion_si_ella_dice_cuales_uso(bd):
+    """La versión anterior de la app no lo dice y fechaba la predicción antes de bajar las cuotas: a esa no se le exige."""
+    lote, despues = _cuota(bd)["lote"], _cuota(bd, casa_id=2, capturada_en=INFO + SEG)
+    assert _pick(bd, _prediccion(bd), despues)
+    with pytest.raises(Incoherente, match="posterior a la predicción"):
+        _pick(bd, _prediccion(bd, lote_cuotas=lote), despues)
+
+
+@pytest.mark.parametrize("fuente, tipo, cuando, pasa", [
+    ("odds_api", "cierre", -5 * MIN, True), ("odds_api", "cierre", 0 * MIN, True), ("odds_api", "cierre", MIN, True),
+    ("odds_api", "cierre", MIN + SEG, False), ("api_football", "cierre", 120 * MIN, False), ("manual", "cierre", 120 * MIN, False),
+    ("football_data_csv", "cierre", 0 * MIN, True), ("football_data_csv", "cierre", 60 * MIN, True), ("odds_api", "actual", 60 * MIN, True)])
+def test_cierre_despues_del_inicio_no_es_cierre(bd, fuente, tipo, cuando, pasa):
+    """El archivo de football-data no trae la hora de la captura: se le pone la de inicio que dice el archivo, que puede no ser la que hoy
+    tiene el partido."""
+    if pasa:
+        assert _cuota(bd, fuente=fuente, tipo=tipo, capturada_en=INICIO + cuando)["tipo"] == tipo
+    else:
+        with pytest.raises(Incoherente, match="cierre"):
+            _cuota(bd, fuente=fuente, tipo=tipo, capturada_en=INICIO + cuando)
+
+
+@pytest.fixture
+def sin_la_027(tmp_path) -> Path:
+    return _carpeta(tmp_path / "sin_la_027", lambda nombre: nombre < DEFENSA)
+
+
+@pytest.fixture
+def hasta_la_027(tmp_path) -> Path:
+    return _carpeta(tmp_path / "hasta_la_027", lambda nombre: nombre <= DEFENSA)
+
+
+def test_la_027_no_toca_lo_guardado_y_solo_juzga_lo_nuevo(crear, sin_la_027, hasta_la_027):
+    """Lo de antes se queda como está, también lo que hoy se rechazaría, y `escrita_en` en NULL lo distingue. Se puede repetir."""
+    dsn = crear(sin_la_027)
+    with db.conectar(dsn) as c:
+        _partidos(c)
+        _poblar(c)
+        tarde = _cuota(c, capturada_en=INICIO + 40 * MIN)
+        _cuota(c, tipo="cierre", capturada_en=INICIO + 120 * MIN)
+        _pick(c, _prediccion(c, lote_cuotas=tarde["lote"]), tarde)
+
+    def foto():
+        with db.conectar(dsn) as c:
+            filas = {t: c.execute(f"SELECT array_agg((ctid, xmin)::text ORDER BY ctid) AS f FROM {t}").fetchone()["f"] for t in INMUTABLES}
+            return filas, c.execute("SELECT count(*) AS n, count(escrita_en) AS con FROM predicciones").fetchone()
+    with db.conectar(dsn) as c:
+        antes = {t: c.execute(f"SELECT array_agg((ctid, xmin)::text ORDER BY ctid) AS f FROM {t}").fetchone()["f"] for t in INMUTABLES}
+        assert migraciones.aplicar(c, hasta_la_027) == [DEFENSA]
+    assert foto() == (antes, {"n": 7, "con": 0})
+    with db.conectar(dsn) as c:
+        assert _prediccion(c)["escrita_en"] is not None
+        c.execute((migraciones.DIRECTORIO / DEFENSA).read_text(encoding="utf-8"))
+        assert c.execute("SELECT count(*) AS n, count(escrita_en) AS con FROM predicciones").fetchone() == {"n": 8, "con": 1}
+        with pytest.raises(Incoherente):
+            _cuota(c, tipo="cierre", capturada_en=INICIO + 121 * MIN)
+        c.rollback()
+
+
+def test_la_027_espera_a_la_corrida_de_la_version_anterior(crear, sin_la_027, hasta_la_027):
+    """La corrida del contenedor anterior ya escribió predicciones y le faltan los picks: termina, y después entra la migración."""
+    dsn = crear(sin_la_027)
+    with db.conectar(dsn) as c:
+        _partidos(c)
+        _insertar(c, "versiones_modelo", {"id": 9, "origen": "produccion", "tipo_ajuste": "diario", "datos_hasta": INFO, "n_partidos": 1,
+                                          "hiperparametros": "{}", "config": "{}", "config_hash": "x", "codigo_version": "x"})
+    with db.conectar(dsn) as corrida, db.conectar(dsn) as mira, db.conectar(dsn) as otra, ThreadPoolExecutor(1) as hilo:
+        corrida.execute("SET statement_timeout = '5s'")
+        pr = _prediccion(corrida, version_id=9)
+        migra = hilo.submit(migraciones.aplicar, otra, hasta_la_027)
+        limite = time.monotonic() + 8
+        while not mira.execute("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'predicciones'::regclass) AS e").fetchone()["e"]:
+            assert time.monotonic() < limite and not migra.done()
+            mira.rollback()
+            time.sleep(0.05)
+        mira.rollback()
+        _pick(corrida, pr, corrida.execute("SELECT * FROM cuotas WHERE id = 1").fetchone())
+        corrida.commit()
+        assert migra.result(timeout=20) == [DEFENSA]

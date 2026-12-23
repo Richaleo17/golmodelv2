@@ -83,7 +83,8 @@ class TheSportsDb(Proveedor):
         self.cache_s = cache_s                  # FIXTURES y RESULTADOS de la misma corrida no repiten consultas
         self._dormir, self._reloj = dormir, reloj
         self._cache: dict[tuple, tuple[float, Any]] = {}
-        self.http = ClienteHTTP(self.nombre, f"https://www.thesportsdb.com/api/v1/json/{api_key}", **kw)
+        self.http = ClienteHTTP(self.nombre, f"https://www.thesportsdb.com/api/v1/json/{api_key}",
+                                secretos=() if api_key == LLAVE_PUBLICA else (api_key,), **kw)
 
     def _get(self, ruta: str, params: dict) -> Any:
         k = (ruta, tuple(sorted(params.items())))

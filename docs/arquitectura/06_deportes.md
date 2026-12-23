@@ -7,7 +7,7 @@ Regla: R13. Decisión: [ADR 0008](adr/0008-un-paquete-por-deporte.md).
   `predicciones`, `cuotas`, `picks` y la tabla `ejecuciones`.
 - **NFL, NBA y tenis** son tres paquetes paralelos y aislados: `motor_nfl/`, `motor_nba/`, `motor_tenis/`. No hay clase
   base ni `Protocol`: el contrato es una convención de cuatro funciones en `servicio.py`.
-- Del núcleo solo importan hoy `ingesta.proveedores.http`, `momios` y `modelos.devig`. Solo escriben sus propias tablas y, a
+- Del núcleo solo importan hoy `ingesta.proveedores.http`, `momios`, `modelos.devig` y `modelos.lineas`. Solo escriben sus propias tablas y, a
   través del registrador que reciben, `llamadas_api`.
 - El único punto donde los cuatro deportes se mezclan es `servicios/parlays_usuario.py::armar`.
 
@@ -24,8 +24,8 @@ Un deporte `<x>` es un paquete `src/golmodel/motor_<x>/` con:
 
 Reglas del contrato:
 1. Las cuatro funciones existen y reciben `conn` como primer parámetro.
-2. El paquete solo importa del proyecto: `ingesta.proveedores.http`, `modelos.devig`, `motor.valor`, `motor.bankroll`,
-   `momios`, `config` y `casas`; cuando exista (objetivo), también `modelos.lineas`. Es la fila `motor_<x>` de R1
+2. El paquete solo importa del proyecto: `ingesta.proveedores.http`, `modelos.devig`, `modelos.lineas`, `motor.valor`,
+   `motor.bankroll`, `momios`, `config` y `casas`. Es la fila `motor_<x>` de R1
    ([02](02_capas_y_dependencias.md)).
 3. Solo escribe tablas con su prefijo (`<x>_`), creadas por su propia migración, y nadie más las escribe.
 4. Fuera del paquete, un deporte solo se importa desde las entradas (`api`, `jobs`) y desde
@@ -52,6 +52,7 @@ NBA y tenis ya tienen. Un deporte nuevo nace con todas:
 | Transacciones | Confirma quien llama (R16) |
 | Inmutabilidad | Lo mostrado o decidido nace con trigger ([03](03_datos.md)) |
 | Momio, EV y dinero | El paquete del deporte llama a `momios.py`, `motor/valor.py` y `motor/bankroll.py` (R29); no escribe la fórmula |
+| Líneas alternativas | Con `modelos/lineas.py` y las constantes medidas de ese deporte |
 | Auditoría de la pierna | Se decide por deporte y se dice en pantalla |
 
 **Sobre el quitado de margen.** No es igual en todos:
@@ -70,5 +71,7 @@ decisión aparte y no está planeado.
 Hoy son unos 10 archivos: la lista está en [guia_nueva_funcionalidad.md](guia_nueva_funcionalidad.md), «Un deporte
 nuevo». Requiere ADR.
 
-**(objetivo)** Un registro de deportes (`nombre → paquete`) del que salgan las rutas, el paso del job y la entrada de
-parlays, para que agregar un deporte sea escribir su paquete, su migración, su configuración y su vista en la PWA.
+Las tres rutas de cada deporte (actualizar, semana y dashboard) salen del registro `DEPORTES` de `api/rutas/deportes.py`: un
+deporte nuevo agrega ahí su línea. `tests/test_deportes_contrato.py` lo comprueba con un deporte inventado.
+
+**(objetivo)** Que del registro salgan también el paso del job y la entrada de parlays, para que agregar un deporte sea escribir su paquete, su migración, su configuración y su vista en la PWA.

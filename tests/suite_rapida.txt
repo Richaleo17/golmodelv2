@@ -18,9 +18,11 @@ tests/test_casas.py
 tests/test_config.py
 tests/test_config_v3.py
 tests/test_dependencia.py
+tests/test_deportes_contrato.py
 tests/test_elo_clubes.py
 tests/test_fase4.py
 tests/test_football_data_casas.py
+tests/test_http_secretos.py
 tests/test_incertidumbre.py
 tests/test_liquidar_flujo.py
 tests/test_modelo.py
@@ -39,5 +41,6 @@ tests/test_selecciones_modelo.py
 tests/test_simples.py
 tests/test_sugerencias.py
 tests/test_tickets.py
+tests/test_umbrales.py
 tests/test_valor_fronteras.py
 tests/test_valor_neto.py
