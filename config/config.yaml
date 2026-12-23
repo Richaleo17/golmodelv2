@@ -73,6 +73,9 @@ elo_clubes:
 auto:
   activo: true
   todo_hora: "07:10"               # hora CDMX de la actualización completa diaria (resultados, modelo, cuotas, Dashboard)
+  reintento_min: 15                # lo que falló de la completa (o unas cuotas que ni empezaron) se repite 15 min después de que terminó…
+  reintentos_max: 3                # …hasta 3 veces al día. Las cuotas y los deportes de paga que ya se pidieron no se repiten: gastan créditos
+  semanal_hora: "02:00"            # calibración semanal (modelo.calibracion_semanal_dias), sola: tarda ~1 h y con la completa atrasaba lo demás
   hora_inicio: "07:00"
   hora_fin: "23:30"
   cuotas_cada_min: 360             # cuotas cada 6 h…
@@ -95,7 +98,7 @@ auto:
 modelo:
   familia_xg: understat             # cambiarla exige reingerir histórico y recalibrar
   goles_max: 10
-  calibracion_semanal_dias: 7
+  calibracion_semanal_dias: 7       # días de calendario; la hora, en auto.semanal_hora
   decaimiento_xi_inicial: 0.0019    # por día (vida media ≈ 365 d); se recalibra
   w_xg_inicial: 0.5                 # se recalibra en EPL/SA; 0 donde no hay xG
   xg_tiros:                         # respaldo de xG cuando Understat no da (bloquea a Render): xG ≈ a·tiros a puerta + b·tiros fuera
@@ -353,7 +356,7 @@ tenis:
   dias: 3                          # próximos partidos a mostrar
   peso_modelo: 0.3                 # p_final = 0.3·Elo + 0.7·mercado (PROVISIONAL: se mide en el Dashboard contra el cierre de Pinnacle)
   min_partidos_modelo: 15          # con menos partidos en el histórico, el jugador va «solo mercado»
-  aviso: "Tenis v1: Elo por superficie calibrado con 2005-2026 (acierto de prueba ATP 64%, WTA 65%). Los momios de Pinnacle suelen ser más precisos: la probabilidad final mezcla 30% modelo y 70% mercado. Los partidos sin momio (WTA 125, torneos chicos) salen del calendario de ESPN con solo el Elo."
+  aviso: "Tenis v1: Elo por superficie calibrado con 2005-2026 (acierto de prueba ATP 64%, WTA 65%). Los momios de Pinnacle suelen ser más precisos: con momio e historial, la probabilidad final mezcla 30% modelo y 70% mercado; con poco historial es solo el mercado. Los partidos sin momio (WTA 125, torneos chicos) salen del calendario de ESPN con solo el Elo."
   cuotas:
     regiones: [eu]                 # 1 crédito por torneo activo y región
     casas_preferidas: [pinnacle, betfair_ex_eu, marathonbet, williamhill]
@@ -573,3 +576,12 @@ db:
   limites:
     sentencia_s: 120      # lo más que dura una consulta
     candado_s: 10         # lo más que se espera un dato que otro proceso está cambiando. También al fijar el id de un partido en la etapa de cuotas
+
+# Cuándo avisa la app de sí misma (servicios/salud.py). Los avisos salen en el encabezado; ninguno reinicia el servidor.
+salud:
+  umbral_min:             # minutos sin señal de vida. Cada proceso da una por minuto
+    cierre: 5             # cuotas de cierre. También es el margen para decir que una no se tomó a su hora
+    auto: 10              # actualizaciones automáticas
+    auto_en_etapa: 120    # las mismas, a la mitad de una etapa: la calibración semanal pasa una hora en la misma
+  memoria_mb: null        # límite de memoria del servidor. null = el que diga el propio contenedor; si no lo dice, no hay aviso
+  memoria_max_pct: 95     # desde qué parte del límite se avisa

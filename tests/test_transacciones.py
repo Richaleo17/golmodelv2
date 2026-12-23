@@ -394,6 +394,13 @@ def test_peticion_lenta_se_corta(api, conn, monkeypatch):
     assert api.get("/conflictos").json() == [{"uno": 1}]
 
 
+def test_dos_cambios_cruzados_se_pueden_repetir(api, conn, monkeypatch):
+    """La base deshace uno de los dos (40P01): es pasajero, no un error del servidor."""
+    cruce = "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '40P01'; END $$"
+    monkeypatch.setattr(vistas, "conflictos", lambda c: c.execute(cruce).fetchall())
+    _se_corto(api.get("/conflictos"), "no se guardó nada")
+
+
 def test_una_captura_no_espera_sin_tope_a_un_partido_ocupado(api, conn, otra, partido):
     pide = {"partido_id": partido, "seleccion": "1X2:1", "cuota": 2.0}
     repo.fijar_id_externo(conn, partido, "odds_api", "ev1")                          # sin confirmar: el partido queda apartado

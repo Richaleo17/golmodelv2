@@ -3,8 +3,9 @@
 Con dinero se decide con lo neto (ADR 0016): `ev_neto` y `cuota_minima` reciben el perfil de impuestos. `ev` y `ev_con_push` son la
 aritmética sin impuestos.
 
-Cuanto menos confiable es la probabilidad (α sin calibrar, casa de
-referencia sustituta), más alto es el umbral para declarar valor.
+Cuanto menos confiable es la probabilidad, más alto es el umbral para declarar valor. Son dos marcas de cada probabilidad guardada:
+α sin calibrar (`alpha_calibrado`) y precio de mercado sacado del consenso porque faltó la casa de referencia (`p_mercado_consenso`).
+La segunda es de ese mercado de ese partido, no de la liga ni del día.
 """
 from __future__ import annotations
 

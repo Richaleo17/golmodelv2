@@ -74,12 +74,17 @@ def _pct(x: float) -> str:
 def calcular(local: str, visitante: str, sedes: dict[str, dict], cfg: dict, *, neutral: bool = False,
              sede: dict | None = None, temp_sede: float | None = None, temp_casa_visitante: float | None = None,
              temp_casa_local: float | None = None, motivacion: dict | None = None, amistoso: bool = False,
-             bajas: dict | None = None) -> Factores:
+             bajas: dict | None = None, escala: float = 1.0) -> Factores:
     """sede: {alt, lat, lon, ambiente} si se juega fuera de la sede habitual del local (por defecto la del local).
     temp_*: °C previstos a la hora del partido (sede) y ese día en la ciudad de cada equipo (lo que acostumbra).
-    motivacion: {'local': estado, 'visitante': estado} con estados de ESTADOS_MOTIVACION."""
+    motivacion: {'local': estado, 'visitante': estado} con estados de ESTADOS_MOTIVACION.
+    escala: qué fracción del efecto se aplica (en clubes, `escala_clubes`). Los textos dicen el efecto ya escalado; `detalle`, el entero."""
     f = Factores()
     c = cfg
+
+    def pct(x: float) -> str:
+        return _pct(1 + (x - 1) * escala)
+
     s_loc, s_vis = sedes.get(local), sedes.get(visitante)
     s_partido = sede or (None if neutral else s_loc)
 
@@ -98,10 +103,10 @@ def calcular(local: str, visitante: str, sedes: dict[str, dict], cfg: dict, *, n
             alza = min(ca["por_1000m_rival"] * exceso, ca["tope"])          # y le meten más (se cansa)
             if lado == "visitante":
                 f.aplicar(f"altitud_{lado}", 1 + alza, 1 - caida,
-                          f"Altitud: {nombre} sube {dif:.0f} m sobre lo que acostumbra ({alt:.0f} m): {nombre} {_pct(1 - caida)} goles, rival {_pct(1 + alza)}")
+                          f"Altitud: {nombre} sube {dif:.0f} m sobre lo que acostumbra ({alt:.0f} m): {nombre} {pct(1 - caida)} goles, rival {pct(1 + alza)}")
             else:
                 f.aplicar(f"altitud_{lado}", 1 - caida, 1 + alza,
-                          f"Altitud: {nombre} juega {dif:.0f} m más alto que en casa: {nombre} {_pct(1 - caida)} goles")
+                          f"Altitud: {nombre} juega {dif:.0f} m más alto que en casa: {nombre} {pct(1 - caida)} goles")
 
     # ---------------- clima (temperatura del día vs lo que acostumbra cada equipo)
     cc = c["clima"]
@@ -116,13 +121,13 @@ def calcular(local: str, visitante: str, sedes: dict[str, dict], cfg: dict, *, n
             caida = min(cc["por_grado"] * exceso, cc["tope"])
             fl, fv = (1.0, 1 - caida) if lado == "visitante" else (1 - caida, 1.0)
             f.aplicar(f"clima_{lado}", fl, fv,
-                      f"Clima: {temp_sede:.0f}°C en la sede vs {t_casa:.0f}°C donde vive {nombre} (Δ{delta:.0f}°C): {nombre} {_pct(1 - caida)} goles")
+                      f"Clima: {temp_sede:.0f}°C en la sede vs {t_casa:.0f}°C donde vive {nombre} (Δ{delta:.0f}°C): {nombre} {pct(1 - caida)} goles")
         if temp_sede >= cc["calor_c"]:
             k = 1 - cc["calor_ambos"]
-            f.aplicar("calor", k, k, f"Calor de {temp_sede:.0f}°C: ritmo más bajo, menos goles de los dos ({_pct(k)})")
+            f.aplicar("calor", k, k, f"Calor de {temp_sede:.0f}°C: ritmo más bajo, menos goles de los dos ({pct(k)})")
         elif temp_sede <= cc["frio_c"]:
             k = 1 - cc["frio_ambos"]
-            f.aplicar("frio", k, k, f"Frío de {temp_sede:.0f}°C: cancha pesada, menos goles ({_pct(k)})")
+            f.aplicar("frio", k, k, f"Frío de {temp_sede:.0f}°C: cancha pesada, menos goles ({pct(k)})")
 
     # ---------------- motivación (puntos)
     cm = c["motivacion"]
@@ -140,7 +145,7 @@ def calcular(local: str, visitante: str, sedes: dict[str, dict], cfg: dict, *, n
                  "le_sirve_empate": "le sirve el empate: cierra el partido (menos goles)",
                  "nada_en_juego": "no se juega nada: baja la intensidad",
                  "amistoso": "amistoso: rotaciones y defensas mezcladas (algo más de goles, resultado menos predecible)"}[estado]
-        f.aplicar(f"motivacion_{lado}", fl, fv, f"Motivación: {nombre} {texto} ({_pct(1 + propio)} sus goles)")
+        f.aplicar(f"motivacion_{lado}", fl, fv, f"Motivación: {nombre} {texto} ({pct(1 + propio)} sus goles)")
 
     # ---------------- ambiente / ruido (solo lo que se aparta del promedio; la ventaja de local promedio ya está en el modelo)
     cr = c["ambiente"]
@@ -149,7 +154,7 @@ def calcular(local: str, visitante: str, sedes: dict[str, dict], cfg: dict, *, n
         if abs(dev) >= 0.1:
             fl, fv = 1 + cr["local"] * dev * 2, 1 - cr["visitante"] * dev * 2
             txt = "estadio muy caliente/ruidoso" if dev > 0 else "estadio frío, poca presión"
-            f.aplicar("ambiente", fl, fv, f"Ambiente: {txt} en {s_loc.get('ciudad', local)} ({visitante} {_pct(fv)} goles)")
+            f.aplicar("ambiente", fl, fv, f"Ambiente: {txt} en {s_loc.get('ciudad', local)} ({visitante} {pct(fv)} goles)")
 
     if neutral:
         f.razones.append("Sede neutral: sin ventaja de local")
@@ -176,10 +181,14 @@ def calcular(local: str, visitante: str, sedes: dict[str, dict], cfg: dict, *, n
             fl, fv = (1 + propio, 1 + rival) if lado == "local" else (1 + rival, 1 + propio)
             if nombres:
                 otro = visitante if lado == "local" else local
-                f.aplicar(f"bajas_{lado}", fl, fv, f"Bajas de {nombre}: {', '.join(nombres)} → {nombre} {_pct(1 + propio)} goles, {otro} {_pct(1 + rival)}")
+                f.aplicar(f"bajas_{lado}", fl, fv, f"Bajas de {nombre}: {', '.join(nombres)} → {nombre} {pct(1 + propio)} goles, {otro} {pct(1 + rival)}")
 
     # ---------------- tope total
     t = c["tope_total"]
     f.mult_local = min(max(f.mult_local, 1 - t), 1 + t)
     f.mult_visitante = min(max(f.mult_visitante, 1 - t), 1 + t)
+    if escala != 1.0:                                        # la escala va sobre el total; cada texto dice su parte y el último, lo que se aplicó
+        f.mult_local, f.mult_visitante = 1 + (f.mult_local - 1) * escala, 1 + (f.mult_visitante - 1) * escala
+        if f.detalle:
+            f.razones.append(f"En total: {local} {_pct(f.mult_local)} goles, {visitante} {_pct(f.mult_visitante)} goles")
     return f

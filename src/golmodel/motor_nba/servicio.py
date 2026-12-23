@@ -1,6 +1,6 @@
 """NBA «mercado primero»: actualizar (ESPN), semana (líneas, probabilidades, lesiones, descanso), dashboard y piernas para boletos.
 
-La probabilidad sale de la línea del mercado (DraftKings vía ESPN) con la dispersión medida en el backtest; el modelo propio no se
+La probabilidad sale de la línea del mercado (la que publica ESPN, casi siempre de DraftKings) con la dispersión medida en el backtest; el modelo propio no se
 usa porque no mejoró al mercado (modelo.py). Las lesiones y el descanso se MUESTRAN y avisan, pero no mueven la probabilidad: el
 mercado ya los incorpora y no hay con qué validar un ajuste propio (el backtest no incluye lesiones).
 """
@@ -10,6 +10,7 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from golmodel.motor.valor import cuota_justa
 from golmodel.motor_nba import modelo as M
 
 log = logging.getLogger("golmodel.nba")
@@ -131,6 +132,11 @@ def _juega_ayer(conn, juego: dict, cache: dict) -> dict[str, bool]:
     return out
 
 
+def _procedencia(j: dict) -> dict:
+    """Todo sale de la línea de una casa, la que diga ESPN."""
+    return {"origen": "mercado", "origen_texto": f"línea de {j['linea_proveedor']}" if j["linea_proveedor"] else "línea del mercado"}
+
+
 def _recomendadas(j: dict, esc: dict, mu: float, total: float | None, der: dict | None = None) -> list[dict]:
     """Jugadas con buena probabilidad de este partido (la línea del mercado, la alternativa ≈ 85% y el total alternativo ≈ 85%)."""
     fav_local = mu >= 0
@@ -156,7 +162,7 @@ def _recomendadas(j: dict, esc: dict, mu: float, total: float | None, der: dict 
         mt = M.mas_cercana(der["1T"]["spreads_local" if fav_local else "spreads_visitante"], "p", 0.85, 0.75)
         if mt:
             out.append({"tipo": "mitad_spread", "jugada": f"1.ª mitad: {nombre} {mt['linea']:+.1f}", "p": mt["p"]})
-    return out
+    return [{**r, "cuota_justa": cuota_justa(r["p"]), **_procedencia(j)} for r in out]
 
 
 def semana(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> dict:
@@ -196,10 +202,12 @@ def semana(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> dict:
             pl = M.p_gana_local(sp)
             ml = M.sin_margen(g["ml_local"], g["ml_visitante"])
             esc = M.escalera(sp, tot)
-            item["prob"] = {"gana_local": round(pl, 4), "gana_visitante": round(1 - pl, 4), "margen_esperado": round(mu, 1), "total_esperado": tot,
+            p_loc, p_vis = round(pl, 4), round(1 - pl, 4)
+            item["prob"] = {"gana_local": p_loc, "gana_visitante": p_vis, "cuota_justa_local": cuota_justa(p_loc), "cuota_justa_visitante": cuota_justa(p_vis),
+                            "margen_esperado": round(mu, 1), "total_esperado": tot,
                             "ml_mercado_local": round(ml[0], 4) if ml else None,
                             "dif_ml_vs_spread": round(ml[0] - pl, 4) if ml else None}
-            item["favorito"] = {"nombre": g["local"] if mu >= 0 else g["visitante"], "p": round(max(pl, 1 - pl), 4)}
+            item["favorito"] = {"nombre": g["local"] if mu >= 0 else g["visitante"], "p": round(max(pl, 1 - pl), 4), **_procedencia(g)}
             item["escalera"] = esc
             item["derivados"] = M.derivados(sp, tot) if tot is not None else None
             item["recomendadas"] = _recomendadas(g, esc, mu, tot, item["derivados"])
@@ -208,7 +216,7 @@ def semana(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> dict:
         juegos.append(item)
     ult = conn.execute("SELECT max(actualizado_en) AS t FROM nba_juegos").fetchone()["t"]
     return {"juegos": juegos, "actualizado_en": ult.isoformat() if ult else None, "metodo": "mercado primero",
-            "nota": ("La probabilidad sale de la línea de DraftKings con la dispersión medida en 3 temporadas (σ margen 13.3, σ total 17.8). "
+            "nota": ("La probabilidad sale de la línea que publica ESPN (cada juego dice de qué casa) con la dispersión medida en 3 temporadas (σ margen 13.3, σ total 17.8). "
                      "El modelo propio no mejoró al mercado, así que no se usa. Lesiones y descanso avisan, no cambian el número."),
             "referencia": REFERENCIA_BACKTEST}
 
@@ -272,6 +280,6 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
                            "detalle": {"ml": "gana el partido", "spread_alt": "cubre el spread alternativo (puede perder por menos de los puntos que se le dan)",
                                        "total_alt": "total de puntos del partido", "equipo_total": "puntos de ese equipo en el partido",
                                        "mitad_spread": "spread de la primera mitad"}[r["tipo"]],
-                           "p": r["p"], "cuota_justa": 1 / r["p"], "cuota_min": (1 + u) / r["p"], "confianza": None,
-                           "fuente": "línea de DraftKings", "cuota": cuota})
+                           "p": r["p"], "cuota_justa": r["cuota_justa"], "cuota_min": (1 + u) / r["p"], "confianza": None,
+                           "fuente": r["origen_texto"], "cuota": cuota})
     return salida

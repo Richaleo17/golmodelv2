@@ -55,6 +55,19 @@ def test_un_error_adentro_suelta_el_candado(dsn):
     assert _libre(dsn, 727110)
 
 
+def test_si_se_pierde_la_red_la_base_suelta_el_candado_en_minutos(dsn):
+    """Sin esto espera lo que diga el sistema del servidor, normalmente dos horas. Por socket local los valores no aplican y se leen como 0."""
+    with db.bloqueo(dsn, 727110) as c:
+        puestos = {f["name"]: (f["source"], int(f["setting"])) for f in
+                   c.execute("SELECT name, source, setting FROM pg_settings WHERE name LIKE 'tcp_keepalives_%'")}
+        local = c.info.host.startswith("/")
+    assert {n: f for n, (f, _) in puestos.items()} == dict.fromkeys(db.SIGUE_AHI, "session")
+    if not local:
+        assert {n: v for n, (_, v) in puestos.items()} == db.SIGUE_AHI
+    idle, cada, veces = (db.SIGUE_AHI[f"tcp_keepalives_{k}"] for k in ("idle", "interval", "count"))
+    assert idle + cada * veces <= 180
+
+
 def test_si_el_proceso_muere_el_candado_se_suelta(dsn):
     guion = "import sys, time\nfrom golmodel import db\nwith db.bloqueo(sys.argv[1], 727110):\n    print('listo', flush=True)\n    time.sleep(60)\n"
     p = subprocess.Popen([sys.executable, "-c", guion, dsn], stdout=subprocess.PIPE, text=True, env={**os.environ, "PYTHONPATH": SRC})

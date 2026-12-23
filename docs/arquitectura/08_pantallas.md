@@ -54,12 +54,19 @@ Una ruta de la API que ninguna pantalla usa se conecta o se retira.
    comparte con la API: `golmodel.acceso` y `golmodel.api.seguridad`. **Se cumple hoy: sí.**
 2. **No calcula probabilidades, cuotas ni dinero.** Todo número llega calculado de la API; la pantalla da formato, ordena
    y filtra. Lo único que puede multiplicar es el monto que escribe la persona por el pago por unidad que mandó la API.
-   **Se cumple hoy: en parte.** `web/app.js` todavía deriva cuotas justas y promedios (objetivo: que lleguen hechos).
-   Los parlays ya cumplen: lo comprueba `tests/test_pwa_no_calcula.py`. Las demás vistas se revisan a mano.
+   **Se cumple hoy: en parte.** El dinero ya cumple en toda la PWA: cuotas justas, mínimas y momios llegan hechos. Lo
+   comprueban `tests/test_pwa_no_calcula.py` (`web/app.js` no tiene cuentas de más), `tests/test_pwa_sin_navegador.py` (lo que
+   se pinta) y `tests/test_api_contrato_bd.py` (los campos llegan). `web/app.js` todavía saca tres promedios y conteos del
+   Dashboard y el complemento de algunas probabilidades (1 − p) (objetivo: que lleguen hechos).
    - Si una jugada vale la pena lo dice el servicio (`valor`), y si su cuota mínima es estimada, también
      (`cuota_min_estimada`). La pantalla no compara la cuota de la casa con la mínima para decidirlo.
 3. **Dice de dónde sale cada número.** Un momio «justo» (1/p) se rotula como tal y no se presenta como el que paga la
-   casa; un porcentaje dice si es del mercado o del modelo ([07_decision.md](07_decision.md)). (objetivo)
+   casa; un porcentaje dice si es del mercado, derivado de él o del modelo propio ([07_decision.md](07_decision.md)).
+   **Se cumple hoy: en parte.** Cumplen Diario, Ranking, Qué meter, Boletos de 7, Soñadoras, «Analizar mi boleto», NFL, NBA y
+   tenis: el servidor manda `origen` y `origen_texto`, y la pantalla los pinta (`tests/test_textos.py`). Un pie de página no
+   describe una mezcla que no vale para todos los renglones. El Ticket V3 lo dice en la PWA; falta pintarlo
+   en el de Streamlit (objetivo).
+   - La probabilidad del mercado no se presenta como ventaja, ni la confianza (respaldo de los datos) como seguridad de acertar.
 4. **No guarda estado de negocio en el cliente.** En el navegador solo viven la sesión y preferencias. El service worker
    guarda solo la parte estática (`web/sw.js`).
 5. **Escapa todo texto que no escribió el código** antes de ponerlo en la página. Lo comprueban `tests/test_pwa_escapes.py` y
@@ -70,7 +77,7 @@ Una ruta de la API que ninguna pantalla usa se conecta o se retira.
 
 ## Acceso
 Así debe ser. Estado: reservado.
-- Toda ruta exige sesión, salvo salud, inicio de sesión y los archivos estáticos de la PWA, que no contienen datos.
+- Toda ruta exige sesión, salvo la sonda de salud, inicio de sesión y los archivos estáticos de la PWA, que no contienen datos.
 - Si falta configuración de seguridad, la app se cierra; no se abre.
 - Dos roles: administrador y lector. El lector no modifica nada.
 - Una ruta que modifica datos usa un método distinto de `GET`; una ruta solo para el administrador va bajo `/admin`.

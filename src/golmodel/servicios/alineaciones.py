@@ -10,10 +10,13 @@ a ciegas cuando falta un titular clave, que es justo lo que cambia la decisión.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
+
+import psycopg
 
 from golmodel import repositorio as repo
 from golmodel.ingesta.normalizacion import ResolverEquipos
@@ -45,11 +48,24 @@ def _resolver_para(conn, cache: dict, solo_mercado: bool) -> ResolverEquipos:
     return cache[k]
 
 
+@contextlib.contextmanager
+def _aparte(conn, p: dict, rechazados: dict[str, str]) -> Iterator[None]:
+    """Lo de un partido entra completo o no entra. Si la base lo rechaza queda en `rechazados` y los demás siguen; un corte de la base sí sale."""
+    try:
+        with conn.transaction():
+            yield
+    except psycopg.OperationalError:
+        raise
+    except Exception as e:                                               # noqa: BLE001
+        log.exception("partido %s: no se pudo guardar lo suyo", p["id"])
+        rechazados[f"{p['codigo']} #{p['id']}"] = type(e).__name__
+
+
 def sincronizar(conn, fuente, ahora: datetime, *, ventana_min: float = 100, horizonte_h: float = 36,
                 refresco_plantilla_h: float = 20) -> dict:
     """Empareja partidos con eventos de ESPN, guarda las alineaciones ya publicadas (partidos dentro de `ventana_min`) y refresca las
     plantillas con titularidades. Un fallo de ESPN (red, formato) no tumba nada: se cuenta y se sigue."""
-    res = {"partidos": 0, "emparejados": 0, "alineaciones": 0, "plantillas": 0, "sin_emparejar": [], "errores": 0}
+    res = {"partidos": 0, "emparejados": 0, "alineaciones": 0, "plantillas": 0, "sin_emparejar": [], "errores": 0, "rechazados": {}}
     cands = _candidatos(conn, ahora, horizonte_h)
     res["partidos"] = len(cands)
     resolvers: dict = {}
@@ -97,7 +113,7 @@ def sincronizar(conn, fuente, ahora: datetime, *, ventana_min: float = 100, hori
             continue
         if not lados:
             continue                                                     # aún no la publican
-        with conn.transaction():
+        with _aparte(conn, p, res["rechazados"]):
             for clave_lado, eq in (("local", p["local_id"]), ("visitante", p["visitante_id"])):
                 lado = lados[clave_lado]
                 for j in lado.jugadores:
@@ -105,7 +121,7 @@ def sincronizar(conn, fuente, ahora: datetime, *, ventana_min: float = 100, hori
                                                               jugador_externo, posicion, formacion)
                                     VALUES (%s, %s, %s, %s, true, 'espn', %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
                                  (p["id"], eq, j.nombre, j.titular, ahora, j.id, j.posicion or None, lado.formacion))
-        res["alineaciones"] += 1
+            res["alineaciones"] += 1
     # plantillas con titularidades (una vez al día por equipo)
     for eq, (liga, tid) in equipos_espn.items():
         vigente = conn.execute("SELECT 1 FROM plantilla_jugadores WHERE equipo_id = %s AND actualizado_en > %s LIMIT 1",
@@ -198,7 +214,7 @@ def sincronizar_fotmob(conn, fuente, ahora: datetime, *, horizonte_h: float = 48
     Se vuelven a pedir cada `refresco_min` (cada `refresco_cerca_min` dentro de la ventana previa al partido). Cada lista se guarda con la hora
     en que llegó (`reloj`; sin él, `ahora`), y no se guarda si el partido ya empezó."""
     from golmodel.ingesta.proveedores import fotmob as F
-    res = {"partidos": 0, "emparejados": 0, "consultados": 0, "bajas": 0, "sin_emparejar": [], "errores": 0}
+    res = {"partidos": 0, "emparejados": 0, "consultados": 0, "bajas": 0, "sin_emparejar": [], "errores": 0, "rechazados": {}}
     cands = [p for p in _candidatos(conn, ahora, horizonte_h) if not repo.ya_empezo(p["inicio"], ahora)]
     res["partidos"] = len(cands)
     grupos: dict[int, list[dict]] = defaultdict(list)
@@ -240,10 +256,11 @@ def sincronizar_fotmob(conn, fuente, ahora: datetime, *, horizonte_h: float = 48
             llego = reloj() if reloj else ahora
             if b is None or repo.ya_empezo(p["inicio"], llego):
                 continue
-            with conn.transaction():
-                res["bajas"] += _guardar_bajas(conn, p["id"], b, llego)
+            with _aparte(conn, p, res["rechazados"]):
+                n = _guardar_bajas(conn, p["id"], b, llego)
                 repo.marcar_bajas_revisadas(conn, p["id"], llego)
-            res["consultados"] += 1
+                res["bajas"] += n
+                res["consultados"] += 1
     return res
 
 

@@ -24,7 +24,7 @@ from golmodel import acceso, db, limites, migraciones, repositorio as repo, usua
 from golmodel.api import lector, rutas, seguridad
 from golmodel.config import cargar_v3, config
 from golmodel.ingesta.pipeline import ETAPAS
-from golmodel.jobs import trabajos
+from golmodel.jobs import automatico, trabajos
 from golmodel.jobs.servicio import Servicio as ServicioBase
 from golmodel.modelos.mercados import CONDICIONES
 from golmodel.servicios import boleto, captura, catalogo, sugerencias, vistas
@@ -213,14 +213,14 @@ def raiz():
 @app.on_event("startup")
 def _arrancar_automatico() -> None:
     """Actualizaciones automáticas (cuotas cada pocas horas y la completa diaria). Solo en Render o con GOLMODEL_AUTO=1."""
-    from golmodel.jobs import automatico
     if os.environ.get("RENDER") or os.environ.get("GOLMODEL_AUTO") == "1":
         try:
-            automatico.arrancar(servicio())
+            servicio()
         except migraciones.Fallo:                                                # la base no quedó al día: uvicorn sale con error y no sirve
             raise
-        except Exception as e:                                                   # noqa: BLE001 — la API sigue sin el hilo
-            logging.getLogger(__name__).warning("No arrancó el job automático: %s", e)
+        except Exception as e:                                                   # noqa: BLE001 — la API sigue, y el hilo lo vuelve a intentar
+            logging.getLogger(__name__).warning("No arrancó el job automático: %s. Se vuelve a intentar en un minuto y medio.", e)
+        automatico.arrancar(servicio)
 
 
 def servicio() -> Servicio:
@@ -266,7 +266,7 @@ def _dia(fecha: str, s: Servicio) -> date:
 
 @app.get("/estado")
 def get_estado(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado(), s.registrador)
+    e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado(), s.registrador, automatico.vigilados())
     # Solo si cada llave está presente (nunca su valor)
     e["llaves"] = {k: bool(os.environ.get(k, "").strip())
                    for k in ("API_FOOTBALL_KEY", "ODDS_API_KEY", "FOOTBALL_DATA_ORG_KEY", "ANTHROPIC_API_KEY")}
@@ -286,16 +286,11 @@ def post_actualizar(tipo: str, request: Request, s: Servicio = Depends(servicio)
     if tipo not in ETAPAS:
         raise HTTPException(404, f"tipo desconocido; usa {list(ETAPAS)}")
     s.sincronizar_presupuestos(conn)
-    vistas.limpiar_huerfanas(conn)
     conn.commit()
     try:
-        eid = repo.nueva_ejecucion(conn, tipo, ETAPAS[tipo], s.pipeline.costo_estimado(tipo))
-        _anotar(request, conn, "actualizar", f"ejecucion:{eid}", None, {"tipo": tipo})
-        conn.commit()
-    except psycopg.errors.UniqueViolation:
-        conn.rollback()
+        eid = trabajos.lanzar_futbol(s, tipo, lambda c, eid: _anotar(request, c, "actualizar", f"ejecucion:{eid}", None, {"tipo": tipo}))
+    except (db.Ocupado, psycopg.errors.UniqueViolation):
         raise HTTPException(409, "Ya hay una actualización en curso")
-    trabajos.lanzar_futbol(s, tipo, eid)
     return {"ejecucion_id": eid}
 
 

@@ -27,6 +27,7 @@ FRASES: list[tuple[re.Pattern, str | None]] = [(re.compile(patron, banderas), ve
     (r"La liga \w+ no existe en la base: reinicia la API para aplicar las migraciones \(docker compose up -d --build\)\.", None, 0),
     (rf"Se usó \w+ como respaldo\.({_NOTAS_RESPALDO})?", None, 0),
     (r"Ningún proveedor entregó \w+ para \w+\.", None, 0),
+    (r"\w+ no entregó \d+ de \d+ consultas: [\w ,-]+\.", None, 0),
     (r"sin cuotas de \w+; p_mercado = mediana sin margen de las casas disponibles y α queda como no calibrado\.", None, 0),
     (r"Sin partidos programados en los próximos días: no se consultaron cuotas \(así no se gastan créditos\)\.", None, 0),
     (r"V3: config/v3_umbrales\.yaml no cargada; sin ticket V3 \(no se usa independencia\)\.", None, 0),
@@ -49,6 +50,10 @@ FRASES: list[tuple[re.Pattern, str | None]] = [(re.compile(patron, banderas), ve
     (r"Modelo con más de \d+ días sin reajuste\.", None, 0),
     (r"α sin muestra: se usa el mercado \([\w.:]+: \d+ de \d+ partidos(; [\w.:]+: \d+ de \d+ partidos)*\)\.", None, 0),
     (r"(Recálculo incompleto: \d+ partidos? sin predicción nueva por un error) \(id [\d, ]+…?\)\.", r"\1.", 0),
+    # alertas de /estado (servicios/salud.py)
+    (r"(El proceso de cuotas de cierre|El hilo de actualizaciones automáticas) no (da señal de vida desde hace \d+ min|ha dado señal de vida)\.", None, 0),
+    (r"\d+ cuotas? de cierre sin tomar a su hora en el último día\.", None, 0),
+    (r"El servidor tiene la memoria al \d+ % \(\d+ de [\d.]+ MB\)\.", None, 0),
     # avisos de los parlays (servicios/parlays_usuario.py)
     (r".+: el equipo ya juega a esa hora en otro partido; dato dudoso, se omite", None, 0),
     (r"Cerebro 2 dejó fuera .+", None, 0),
@@ -62,7 +67,7 @@ _PALABRAS = {"semanal", "diario", *(c.value for c in Calidad)}
 _CAUSAS_PAUSA = (("plan", ("plan", "401", "403", "subscription", "season")), ("límite", ("request", "límite", "limit")), ("mantenimiento", ("mantenimiento",)))
 
 _EJECUCION = ("id", "tipo", "estado", "iniciada_en", "terminada_en", "costo_estimado", "disparada_por")
-_ETAPA = ("orden", "etapa", "estado", "progreso", "iniciada_en", "terminada_en")
+_ETAPA = ("ejecucion_id", "orden", "etapa", "estado", "progreso", "iniciada_en", "terminada_en")
 
 
 def para_rol(request: Request, dato: dict, vista: Callable[[dict], dict]) -> dict:
@@ -124,8 +129,9 @@ def _igual(x):
 ESTADO = {
     **dict.fromkeys(("ahora_local", "frescura", "consumo_api", "ejecucion_en_curso", "alias_pendientes", "conflictos_abiertos", "modelo", "crs_modo_ajuste",
                      "casa_manual", "impuestos", "ejecuciones_interrumpidas", "cobertura_ligas", "calibracion", "ligas_sin_historico",
-                     "cobertura_xg", "llaves"), _igual),
+                     "cobertura_xg", "llaves", "trabajos_atrasados", "cierres_atrasados", "memoria", "bd_mb"), _igual),
     "alertas": _frases,
+    "avisos_24h": lambda avisos: [{**_solo(a, ("etapa", "corridas", "ultima")), "aviso": frase(a["aviso"])} for a in avisos],
     "interruptores": _pausas,
     "ultima_ejecucion": lambda e: ejecucion(e) if e else None,
 }

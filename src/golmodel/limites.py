@@ -139,6 +139,7 @@ async def error_validacion(request: Request, exc: RequestValidationError) -> JSO
 CORTO_LA_BASE = {                                    # y con eso deshizo lo que llevaba la petición
     psycopg.errors.QueryCanceled: "La consulta tardó demasiado y se detuvo, sin guardar nada. Vuelve a intentarlo en un momento.",
     psycopg.errors.LockNotAvailable: "Otro proceso está cambiando esos datos: no se guardó nada. Vuelve a intentarlo en un minuto.",
+    psycopg.errors.DeadlockDetected: "Otro cambio se cruzó con este: no se guardó nada. Vuelve a intentarlo en un momento.",
 }
 DEJO_DE_CONTESTAR = "La base de datos dejó de contestar. Si estabas guardando algo, revisa si quedó antes de repetirlo."
 

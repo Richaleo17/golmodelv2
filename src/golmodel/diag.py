@@ -163,11 +163,10 @@ def panel_real(fecha: str = "hoy", conn=Depends(conexion)):
 
 @app.get("/diag/etapas", dependencies=[Depends(autorizar)])
 def etapas(conn=Depends(conexion)):
-    """Qué devolvió cada etapa de la última actualización (avisos incluidos) y las últimas llamadas a APIs."""
+    """Qué devolvió cada etapa de la actualización completa la última vez que le tocó (avisos incluidos) y las últimas llamadas a APIs."""
+    from golmodel import repositorio as repo
     ult = conn.execute("SELECT id FROM ejecuciones WHERE tipo = 'actualizar_todo' ORDER BY id DESC LIMIT 1").fetchone()
-    et = [dict(r) for r in conn.execute(
-        "SELECT etapa, estado, error, resumen FROM ejecucion_etapas WHERE ejecucion_id = %s ORDER BY orden",
-        (ult["id"],))] if ult else []
+    et = repo.etapas_de_la_completa(conn, ult["id"]) if ult else []
     ll = [dict(r) for r in conn.execute(
         """SELECT proveedor, endpoint, costo, http_status, realizada_en FROM llamadas_api
            ORDER BY id DESC LIMIT 60""")]

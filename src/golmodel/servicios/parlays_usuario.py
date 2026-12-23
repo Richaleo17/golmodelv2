@@ -5,12 +5,14 @@
   De cada partido se toma la jugada más segura dentro de [p_min, p_max]: con los partidos de noviembre 2026 esa regla subió el acierto por
   pierna de 75.9% (solo Gana/PA(1), 83 piernas) a 83.5% (237 piernas) y el de un parlay de 3 de ~50% a ~71% esperado. `p_max` deja fuera
   piernas que casi no pagan (momio < 1.08).
-* DOS CEREBROS: cada pierna de fútbol la audita Cerebro 2 (cerebro2/parlays.py) con el consenso de varias casas y otro devig. Si la app
+* COMPROBACIÓN DE PRECIO: cada pierna de fútbol la compara Cerebro 2 (cerebro2/parlays.py) con el consenso de varias casas y otro devig. Es el
+  mismo mercado del que sale la probabilidad de la app, no una segunda opinión. Si la app
   ve la pierna más probable que el mercado por encima de `cerebro2.veto_pp`, o el partido no tiene cuotas ni confirmación en ESPN/FotMob
   (calendario dudoso), la pierna NO entra. Se ordena por p_conservadora = min(p_app, p_C2).
-* Cada pierna trae «alternativas»: otras jugadas del mismo partido, para cambiarla en la casa si esa no aparece.
+* Cada pierna trae «alternativas»: otras jugadas del mismo partido, para cambiarla en la casa si esa no aparece; y todas dicen de dónde sale
+  su probabilidad (`origen_texto`).
 * Se mezclan ligas y hasta 3 días; cada pierna dice su día y hora. Dentro de cada sección los parlays NO comparten partidos.
-* Fuera: partidos que ya empezaron, los que «rompen parlays», confianza baja y lo vetado por Cerebro 2.
+* Fuera: partidos que ya empezaron, los que «rompen parlays», los de datos poco respaldados (`confianza_min`) y lo vetado por Cerebro 2.
 * Probabilidad del parlay = producto de sus piernas con la probabilidad de la app (calibrada en producción). Son partidos DISTINTOS
   (casi independientes); no se combinan dos piernas del mismo partido.
 * Dinero (`numeros_de_dinero`, `pago_de_la_casa`): todo después de impuestos, con una sola retención sobre el pago del boleto. El momio justo
@@ -51,6 +53,11 @@ def _sel(clave: str, pick: str, lado: str | None) -> str | None:
             "mas25": "OU:2.5:over" if si else "OU:2.5:under", "menos35": "OU:3.5:under" if si else "OU:3.5:over"}.get(clave)
 
 
+def _origen(x: dict) -> dict:
+    """De dónde sale la probabilidad de `x`, como lo dice el panel."""
+    return {"origen": x.get("origen"), "origen_texto": x.get("origen_texto")}
+
+
 def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict, *, perfil: PerfilImpuestos) -> list[dict]:
     """TODAS las jugadas razonables de cada partido (Gana, doble oportunidad, PA(1), goles, ambos, el otro anota, córners…). Cada una
     lleva el umbral que le puso el panel; si no trae, el más alto."""
@@ -73,23 +80,23 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict, *, per
         for m in p.get("mercados") or []:                         # p de decisión: la recalibración por KPI no entra a los parlays
             texto = {"ganador": f"Gana {m['pick']}", "primer_gol": f"PA(1) {m['pick']}"}.get(m["clave"], f"{m['titulo']}: {m['pick']}")
             ops.append((m["clave"], texto, DETALLE.get(m["clave"], m["titulo"]), float(m.get("p_original", m["p"])),
-                        _sel(m["clave"], m["pick"], lado), m.get("umbral", u_max)))
+                        _sel(m["clave"], m["pick"], lado), m.get("umbral", u_max), m))
         if not ops:
-            ops = [("ganador", f"Gana {g['favorito']}", DETALLE["ganador"], g["p"], _sel("ganador", "", lado), u_max),
-                   ("primer_gol", f"PA(1) {pg['equipo']}", DETALLE["primer_gol"], pg["p"], _sel("primer_gol", "", lado), u_max)]
+            ops = [("ganador", f"Gana {g['favorito']}", DETALLE["ganador"], g["p"], _sel("ganador", "", lado), u_max, g),
+                   ("primer_gol", f"PA(1) {pg['equipo']}", DETALLE["primer_gol"], pg["p"], _sel("primer_gol", "", lado), u_max, pg)]
         if g.get("empate") is not None:
             ops.append(("dc", f"Doble oportunidad: {g['favorito']} o empate", DETALLE["dc"], float(g["p"]) + float(g["empate"]),
-                        _sel("dc", "", lado), g.get("umbral_doble", u_max)))
+                        _sel("dc", "", lado), g.get("umbral_doble", u_max), g))
         ot = p.get("otro_anota") or {}
         if ot.get("p") is not None and ot.get("p") >= 0.5:
             ops.append(("otro", f"{ot['equipo']} anota", "el que no es favorito anota al menos un gol", float(ot["p"]),
-                        _sel("otro", "", lado), ot.get("umbral", u_max)))
-        for tipo, jugada, detalle, prob, sel, u in ops:
+                        _sel("otro", "", lado), ot.get("umbral", u_max), ot))
+        for tipo, jugada, detalle, prob, sel, u, de in ops:
             out.append({"partido_id": p["partido_id"], "dia": str(dia), "dia_texto": f"{DIAS_SEMANA[dia.weekday()]} {dia.day:02d}/{dia.month:02d}",
                         "hora": p["hora"], "inicio": inicio.isoformat(), "liga": p.get("liga_nombre") or p["liga"],
                         "partido": f"{p['local']} vs {p['visitante']}", "tipo": tipo, "jugada": jugada, "detalle": detalle,
-                        "p": prob, "cuota_justa": 1 / prob, **cuota_min_mostrada(cuota_minima(prob, u, perfil=perfil)),
-                        "confianza": p.get("confianza"), "fuente": p.get("fuente"), "sel": sel, **_escudos(p)})
+                        "p": prob, "cuota_justa": cuota_justa(prob), **cuota_min_mostrada(cuota_minima(prob, u, perfil=perfil)),
+                        "confianza": p.get("confianza"), "fuente": p.get("fuente"), "sel": sel, **_origen(de), **_escudos(p)})
     return out
 
 
@@ -104,7 +111,7 @@ def _vetada(c: dict) -> bool:
 
 
 def elegir_por_partido(cands: list[dict], cfg: dict) -> list[dict]:
-    """Qué meter y Soñadoras: de cada partido, la jugada más segura (por p_conservadora) del menú y dentro de [p_min, p_max], con hasta
+    """Qué meter y Soñadoras: de cada partido, la jugada más probable (por p_conservadora) del menú y dentro de [p_min, p_max], con hasta
     2 alternativas del mismo partido. NBA, NFL y tenis traen sus propias jugadas (moneyline, líneas alternativas, sets)."""
     cp = cfg.get("parlays_usuario") or {}
     p_min, p_max = float(cp.get("p_min", 0.65)), float(cp.get("p_max", 0.93))
@@ -122,7 +129,7 @@ def elegir_por_partido(cands: list[dict], cfg: dict) -> list[dict]:
         for a in sorted(lst, key=lambda c: -c["p"]):
             if a["jugada"] not in vistas and a["p"] >= 0.5 and not _vetada(a):
                 vistas.add(a["jugada"])
-                alts.append({"jugada": a["jugada"], "p": a["p"], "c2": (a.get("c2") or {}).get("estado")})
+                alts.append({"jugada": a["jugada"], "p": a["p"], "c2": (a.get("c2") or {}).get("estado"), **_origen(a)})
         out.append({**mejor, "alternativas": alts[:2]})
     return out
 
@@ -137,14 +144,15 @@ def auditar(conn, cfg: dict, cands: list[dict], ahora: datetime) -> dict:
     (sus líneas vienen de una sola fuente). Si Cerebro 2 falla, las piernas quedan «sin_auditar» y los parlays se arman igual."""
     from golmodel.cerebro2 import parlays as c2
     cp = (cfg.get("parlays_usuario") or {}).get("cerebro2") or {}
-    sin = {"estado": "sin_auditar", "p": None, "casas": 0, "dif": None, "version": c2.VERSION}
+    sin = {"estado": "sin_auditar", "p": None, "casas": 0, "dif": None, "version": c2.VERSION, "texto": "Sin comparar con otras casas"}
     if not cp.get("activo", True):
         for c in cands:
             c["c2"] = {**sin, "nota": "Cerebro 2 apagado en config"}
         return {"activo": False}
     for c in cands:
         if not isinstance(c["partido_id"], int):
-            c["c2"] = {**sin, "nota": "sin consenso multicasa en este deporte (una sola fuente de líneas)"}
+            c["c2"] = {**sin, "nota": "sin consenso multicasa en este deporte (una sola fuente de líneas)",
+                       "texto": "Sin comparar con otras casas: una sola fuente de líneas"}
     ids = sorted({c["partido_id"] for c in cands if isinstance(c["partido_id"], int)})
     if ids:
         conn.execute("SAVEPOINT cerebro2_parlays")
@@ -161,7 +169,8 @@ def auditar(conn, cfg: dict, cands: list[dict], ahora: datetime) -> dict:
             for c in cands:
                 if c["partido_id"] in datos:
                     cons, probs = datos[c["partido_id"]]
-                    c["c2"] = c2.veredicto(c["p"], c.get("sel"), cons, probs, ahora, confirmado=conf.get(c["partido_id"], False), cfg=cfg)
+                    c["c2"] = c2.veredicto(c["p"], c.get("sel"), cons, probs, ahora, confirmado=conf.get(c["partido_id"], False), cfg=cfg,
+                                          solo_modelo=c.get("origen") == "modelo")
             conn.execute("RELEASE SAVEPOINT cerebro2_parlays")
         except Exception as e:                                   # noqa: BLE001 — el auditor nunca tumba los parlays
             conn.execute("ROLLBACK TO SAVEPOINT cerebro2_parlays")
@@ -221,7 +230,7 @@ def _parlay(piernas: list[dict]) -> dict:
         prob *= x["p"]
     orden = sorted(piernas, key=lambda x: x["inicio"])
     c2 = sum(1 for x in piernas if (x.get("c2") or {}).get("estado") == "confirmada")
-    return {"n": len(piernas), "p": prob, "cuota_justa": 1 / prob if prob > 0 else None, "uno_de_cada": 1 / prob if prob > 0 else None,
+    return {"n": len(piernas), "p": prob, "cuota_justa": cuota_justa(prob), "uno_de_cada": 1 / prob if prob > 0 else None,
             "dias": sorted({x["dia"] for x in piernas}), "piernas": orden, "c2_confirmadas": c2}
 
 
@@ -308,7 +317,7 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
             extra = fn(conn, cfg, ahora, hasta, float(cp.get("p_min", 0.65)))
             conn.execute(f"RELEASE SAVEPOINT parlays_{clave}")
             # Cada deporte trae lo mínimo que hay que cobrar por unidad; aquí se pasa a la cuota que tiene que publicar la casa
-            cands += [{**x, **cuota_min_mostrada(cuota_bruta(x["cuota_min"], perfil))} for x in extra]
+            cands += [{**x, **cuota_min_mostrada(cuota_bruta(x["cuota_min"], perfil)), "origen_texto": x.get("origen_texto") or x.get("fuente")} for x in extra]
             extras[clave] = len(extra)
         except Exception as e:                                   # noqa: BLE001
             conn.execute(f"ROLLBACK TO SAVEPOINT parlays_{clave}")
@@ -343,9 +352,9 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
     return {"dias": [str(d) for d in dias], "piernas_disponibles": len(piernas), "piernas_nfl": extras.get("nfl", 0), "piernas_tenis": extras.get("tenis", 0), "piernas_nba": extras.get("nba", 0), "que_meter": qm, "sonadoras": so, "boletos": boletos,
             "repiten_partidos": {"que_meter": rep_qm, "sonadoras": rep_so}, "avisos": avisos, "aviso_pago": _aviso_de_pago(todos),
             "cerebro2": auditoria,
-            "nota": "Fútbol: de cada partido, la jugada más segura del menú (gana, doble oportunidad, PA(1) = anota el primer gol, goles, "
-                    "ambos anotan, el otro anota) que pague al menos 1.08, auditada por Cerebro 2 con el consenso de varias casas. NFL, NBA y "
-                    "tenis: moneyline o líneas alternativas (una sola fuente de líneas, sin auditoría multicasa). Probabilidad del parlay = "
+            "nota": "Fútbol: de cada partido, la jugada más probable del menú (gana, doble oportunidad, PA(1) = anota el primer gol, goles, "
+                    "ambos anotan, el otro anota) que pague al menos 1.08, comparada con el precio de varias casas (el mismo mercado, no una segunda opinión). NFL, NBA y "
+                    "tenis: moneyline o líneas alternativas (una sola fuente de líneas, sin comparar). Probabilidad del parlay = "
                     "producto de sus piernas (partidos distintos). «Mete si paga» es la cuota que debe publicar tu casa si apuestas esa jugada "
                     "sola, con los impuestos ya descontados; en un parlay se cobran una sola vez, sobre lo que paga el boleto completo: "
                     "el mínimo que cuenta ahí es el del boleto. Ninguna combinada es segura."}

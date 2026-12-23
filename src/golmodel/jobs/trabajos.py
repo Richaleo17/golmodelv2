@@ -1,9 +1,9 @@
 """Los trabajos de fondo: aquí se lanzan (R12) y aquí toman su candado y dejan su fila en `ejecuciones` (R22).
 
 Orden: candado → fila → trabajo → se cierra la fila → se suelta el candado. Con dos contenedores a la vez, el segundo no obtiene el candado: ni corre ni
-deja fila. Si el proceso muere, la base suelta el candado y la fila la cierra el siguiente trabajo de ese candado o `vistas.limpiar_huerfanas`.
+deja fila. Si el proceso muere, la base suelta el candado y la fila la cierra el siguiente trabajo de ese candado o `repositorio.cerrar_huerfanas`.
 
-El fútbol conserva su camino: su fila la crea quien lo pide y su candado lo toma el pipeline.
+`correr` es para los trabajos de una sola etapa; el fútbol va por `correr_futbol`, porque sus etapas las corre y las anota el pipeline.
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from concurrent.futures import Future
 import psycopg
 
 from golmodel import db, repositorio as repo
+from golmodel.ingesta.pipeline import ETAPAS
 
 log = logging.getLogger("golmodel.trabajos")
 CANDADOS = {tipo: clave for tipo, clave in db.CANDADOS.items() if clave != db.CLAVE_BLOQUEO}
@@ -75,27 +76,44 @@ def _cerrar(s, tipo: str, eid: int, resumen: dict | None, error: str | None) -> 
 
 def lanzar(s, tipo: str, fn: Callable[[psycopg.Connection], dict | None], *, disparada_por: str = "usuario") -> int:
     """`correr` en un hilo. Vuelve cuando ya tiene su candado y su fila, con el id de la ejecución; `db.Ocupado` si ya hay uno corriendo."""
+    return _en_hilo(tipo, lambda empezo: correr(s, tipo, fn, disparada_por=disparada_por, al_empezar=empezo))
+
+
+def _en_hilo(nombre: str, corre: Callable[[Callable[[int], None]], object]) -> int:
+    """Lo que `corre` le pasa a su argumento, en cuanto se lo pasa: el trabajo sigue en su hilo."""
     empezo: Future[int] = Future()
 
     def hilo() -> None:
         try:
-            if correr(s, tipo, fn, disparada_por=disparada_por, al_empezar=empezo.set_result) is None:
-                empezo.set_exception(db.Ocupado(f"Ya hay un trabajo «{tipo}» en curso"))
+            if corre(empezo.set_result) is None:
+                empezo.set_exception(db.Ocupado(f"Ya hay un trabajo «{nombre}» en curso"))
         except BaseException as e:                          # noqa: BLE001 — quien espera siempre recibe respuesta
             if empezo.done():
                 raise
             empezo.set_exception(e)
-    threading.Thread(target=hilo, name=f"golmodel-{tipo}", daemon=True).start()
+    threading.Thread(target=hilo, name=f"golmodel-{nombre}", daemon=True).start()
     return empezo.result()
 
 
-def lanzar_futbol(s, tipo: str, eid: int) -> None:
-    """El botón del fútbol, con su fila ya creada."""
-    def hilo() -> None:
-        try:
-            s.pipeline.ejecutar(tipo, ejecucion_id=eid)
-        except db.Ocupado:
-            with contextlib.closing(db.conectar(s.dsn)) as c:
-                repo.marcar_error(c, eid)
-                c.commit()
-    threading.Thread(target=hilo, name="golmodel-futbol", daemon=True).start()
+def correr_futbol(s, tipo: str, *, etapas: list[str] | None = None, semanal: bool | None = None, disparada_por: str = "job",
+                  toca: Callable[[psycopg.Connection], bool] = lambda conn: True, al_crear: Callable[[psycopg.Connection, int], None] = lambda conn, eid: None,
+                  al_empezar: Callable[[int], None] = lambda eid: None) -> str:
+    """Una corrida del fútbol en este hilo. Devuelve cómo terminó. `db.Ocupado`, y ni corre ni deja fila, si ya hay una o si con el candado en la mano
+    ya no `toca`: otro contenedor acaba de hacerla. `al_crear` va en la transacción que crea la fila; `al_empezar`, cuando ya quedó guardada."""
+    etapas = ETAPAS[tipo] if etapas is None else etapas
+    costo = s.pipeline.costo_estimado(tipo, etapas)
+    with db.bloqueo(s.dsn) as conn:
+        with conn.transaction():
+            repo.cerrar_interrumpidas(conn, db.TIPOS_FUTBOL, repo.GRACIA_MIN)
+            if not toca(conn):
+                raise db.Ocupado(f"Otro contenedor ya corrió «{tipo}»")
+            eid = repo.nueva_ejecucion(conn, tipo, etapas, costo, disparada_por)
+            al_crear(conn, eid)
+        al_empezar(eid)
+        s.pipeline.ejecutar(tipo, ejecucion_id=eid, conn=conn, etapas=etapas, semanal=semanal)
+        return repo.estado_de(conn, eid)
+
+
+def lanzar_futbol(s, tipo: str, al_crear: Callable[[psycopg.Connection, int], None]) -> int:
+    """El botón del fútbol: `correr_futbol` en un hilo. Vuelve con el id de la corrida cuando ya empezó; si no va a empezar, lanza el motivo."""
+    return _en_hilo("futbol", lambda empezo: correr_futbol(s, tipo, disparada_por="usuario", al_crear=al_crear, al_empezar=empezo))

@@ -41,11 +41,11 @@ def cuota_valida(x) -> bool:
 
 
 def decimal_a_americano(d: float) -> int | None:
-    """4.50 → +350 · 1.1667 → −600 (redondeado)."""
+    """4.50 → +350 · 1.1667 → −600: el más cercano, y a la mitad el de mayor número (3.125 → +213)."""
     d = float(d)
     if d <= 1.0:
         return None
-    return round((d - 1.0) * 100) if d >= 2.0 else -round(100.0 / (d - 1.0))
+    return math.floor((d - 1.0) * 100 + 0.5) if d >= 2.0 else -math.floor(100.0 / (d - 1.0) + 0.5)
 
 
 def momio_minimo(d: float | None) -> tuple[float, int] | tuple[None, None]:

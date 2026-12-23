@@ -31,16 +31,16 @@ const PANEL = {
   fecha: "2026-11-10",
   partidos: [
     { partido_id: 1, escudo_local: "359", escudo_visitante: "363", liga: "EPL", liga_nombre: "Premier League", local: "Arsenal " + XSS, visitante: "Chelsea", hora: "10:30", estado: "programado", marcador: null, prediccion: true, solo_mercado: false,
-      fuente: "modelo+mercado", confianza: 8, crs: { alerta: "ALTA", total: 61 }, rompe: { razones: ["Favorito frágil <b>x</b>"] },
+      fuente: "mercado 100% · modelo 0%", confianza: 8, crs: { alerta: "ALTA", total: 61 }, rompe: { razones: ["Favorito frágil <b>x</b>"] },
       gana: { favorito: "Arsenal", lado: "local", empate: 0.24, p: 0.55, margen: 0.21, rival: "Chelsea" }, primer_gol: { equipo: "Arsenal", p: 0.41 }, otro_anota: { equipo: "Chelsea", p: 0.62 },
       goles_esperados: { local: 1.8, visitante: 1.1 }, forma: { local: "WWDLW", visitante: "LDWWL" }, over25: 0.58, btts: 0.52, jugadas: [{ jugada: "Más de 1.5 goles", p: 0.8, ...MINIMA(1.31, 1.31, -322) }],
       mercados: [
-        { clave: "ganador", titulo: "Ganador", pick: "Arsenal", p: 0.55, ...MINIMA(1.95, 1.95, -105), aprox: false, nivel: "BAJA" },
-        { clave: "ambos", titulo: "Ambos anotan", pick: "Sí", p: 0.52, ...MINIMA(2.06, 2.06, 106), aprox: false, nivel: "BAJA" },
-        { clave: "mas15", titulo: "Más de 1.5 goles", pick: "Sí", p: 0.82, ...MINIMA(1.31, 1.31, -322), aprox: false, nivel: "ALTA" },
-        { clave: "mas25", titulo: "Más de 2.5 goles", pick: "Sí", p: 0.58, ...MINIMA(1.85, 1.85, -117), aprox: false, nivel: "MEDIA" },
-        { clave: "menos35", titulo: "Menos de 3.5 goles", pick: "Sí", p: 0.71, ...MINIMA(1.5032, 1.51, -198), aprox: false, nivel: "MEDIA" },
-        { clave: "primer_gol", titulo: "Primer gol", pick: "Arsenal", p: 0.41, ...MINIMA(2.61, 2.61, 161), aprox: true, nivel: "BAJA" }] },
+        { clave: "ganador", titulo: "Ganador", pick: "Arsenal", p: 0.55, ...MINIMA(1.95, 1.95, -105), aprox: false, nivel: "BAJA", origen_texto: "mercado" },
+        { clave: "ambos", titulo: "Ambos anotan", pick: "Sí", p: 0.52, ...MINIMA(2.06, 2.06, 106), aprox: false, nivel: "BAJA", origen_texto: "derivada del mercado" },
+        { clave: "mas15", titulo: "Más de 1.5 goles", pick: "Sí", p: 0.82, ...MINIMA(1.31, 1.31, -322), aprox: false, nivel: "ALTA", origen_texto: "derivada del mercado" },
+        { clave: "mas25", titulo: "Más de 2.5 goles", pick: "Sí", p: 0.58, ...MINIMA(1.85, 1.85, -117), aprox: false, nivel: "MEDIA", origen_texto: "mercado" },
+        { clave: "menos35", titulo: "Menos de 3.5 goles", pick: "Sí", p: 0.71, ...MINIMA(1.5032, 1.51, -198), aprox: false, nivel: "MEDIA", origen_texto: "derivada del mercado" },
+        { clave: "primer_gol", titulo: "Primer gol", pick: "Arsenal", p: 0.41, ...MINIMA(2.61, 2.61, 161), aprox: true, nivel: "BAJA", origen_texto: "modelo propio" }] },
     { partido_id: 2, escudo_local: "x') ;background:url(javascript:alert(1)", bandera_visitante: "es')x", liga: "LL", local: "Girona", visitante: "Getafe", hora: "13:00", estado: "programado", marcador: null, prediccion: false, motivo: "Sin histórico suficiente", jugadas: [], forma: { local: "", visitante: "" } },
   ],
   mejores: [{ partido_id: 1, hora: "10:30", liga: "EPL", partido: "Arsenal vs Chelsea", jugada: "Más de 1.5 goles", detalle: "Goles totales", p: 0.8, cuota_justa: 1.25, ...MINIMA(1.31, 1.31, -322), categoria: "segura", confianza: 8, cuota_casa: null, casa: null, ev: null, ev_sospechoso: false }],
@@ -57,9 +57,10 @@ const ESTADO = { llaves: { API_FOOTBALL_KEY: true, ODDS_API_KEY: true, FOOTBALL_
   cobertura_ligas: [{ codigo: "EPL", finalizados: 2000, proximos: 0, pendientes: 1, problema: "Hay partidos sin guardar porque 1 nombres esperan revisión." }], ultima_ejecucion: { tipo: "recalcular", estado: "ok", etapas: [{ etapa: "recalculo_modulos", estado: "ok", error: null }] } };
 const MINIMAS = { 0.8: MINIMA(1.3978, 1.4, -251), 0.75: MINIMA(1.5484, 1.55, -182), 0.7: MINIMA(1.5975, 1.6, -167) };    // por la p de la pierna
 const PIERNA = (id, dia, hora, partido, jugada, p) => ({ partido_id: id, dia: "2026-11-14", dia_texto: dia, hora, inicio: "2026-11-14T" + hora, liga: "Premier League",
-  partido, tipo: String(jugada).startsWith("PA(1)") ? "primer_gol" : "ganador", jugada, detalle: "gana el partido (sin empate)", p, cuota_justa: 1 / p, ...MINIMAS[p], confianza: 8,
-  c2: String(jugada).startsWith("PA(1)") ? { estado: "con_reservas", p: p - 0.05, casas: 6, nota: "la app ve 5 pts más que el mercado" } : { estado: "confirmada", p, casas: 7, nota: "confirmada" },
-  alternativas: [{ jugada: "Doble oportunidad: <b>X</b> o empate", p: 0.9 }] });
+  partido, tipo: String(jugada).startsWith("PA(1)") ? "primer_gol" : "ganador", jugada, detalle: "gana el partido (sin empate)", p, cuota_justa: 1 / p, ...MINIMAS[p], confianza: 8, origen_texto: String(jugada).startsWith("PA(1)") ? "modelo propio" : "mercado",
+  c2: String(jugada).startsWith("PA(1)") ? { estado: "con_reservas", p: p - 0.05, casas: 6, nota: "la app ve 5 pts más que el mercado", texto: "⚠ la app ve 5 pts más que el mercado" }
+    : { estado: "confirmada", p, casas: 7, nota: "confirmada", texto: `✓ mismo mercado: 7 casas dan ${(100 * p).toFixed(0)}%` },
+  alternativas: [{ jugada: "Doble oportunidad: <b>X</b> o empate", p: 0.9, origen_texto: "derivada del mercado" }] });
 /* Los números de dinero de un boleto llegan hechos de la API (7 % sobre lo que paga la casa). */
 const DINERO = (justo, pago, minimo, momio) => ({ cuota_justa: justo, momio_justo: justo, pago_por_unidad_justo: pago, cuota_equilibrio_neta: minimo,
   cuota_min: minimo, cuota_min_mostrar: minimo, momio_min: momio, casa: "Caliente" });
@@ -86,32 +87,32 @@ const _phi = (x) => { const t = 1 / (1 + 0.2316419 * Math.abs(x)), d = 0.3989423
 const _esc = (sp, tot) => ({ spreads_local: Array.from({ length: 31 }, (_, i) => ({ linea: i - 15 + 0.5, p: _phi((-sp + (i - 15 + 0.5)) / 13.3) })),
   spreads_visitante: Array.from({ length: 31 }, (_, i) => ({ linea: i - 15 + 0.5, p: _phi((sp + (i - 15 + 0.5)) / 13.3) })),
   totales: Array.from({ length: 45 }, (_, i) => ({ linea: Math.floor(tot) + 0.5 + i - 22, p_over: 1 - _phi((Math.floor(tot) + 0.5 + i - 22 - tot) / 17.8), p_under: _phi((Math.floor(tot) + 0.5 + i - 22 - tot) / 17.8) })) });
-const NBA = { metodo: "mercado primero", nota: "La probabilidad sale de la línea de DraftKings. El modelo propio no mejoró al mercado.", actualizacion: { estado: "ok" },
+const NBA = { metodo: "mercado primero", nota: "La probabilidad sale de la línea que publica ESPN. El modelo propio no mejoró al mercado.", actualizacion: { estado: "ok" },
   juegos: [
     { id: "n1", inicio: "2026-11-21T00:00:00+00:00", estado: "programado", dia_texto: "jue 20/11", hora: "18:00", marcador: null,
       local: { nombre: "Atlanta Hawks", abrev: "ATL" }, visitante: { nombre: "Charlotte Hornets", abrev: "CHA" },
       linea: { spread_local: -7.5, total: 218.5, ml_local: 1.361, ml_visitante: 3.27, proveedor: "DraftKings" }, descanso: { local: false, visitante: true },
       lesiones: { local: { nivel: "medio", bajas: [{ jugador: "Kingston <b>Flemings</b>", estado: "Out", clave: true, min: 30, pts: 14 }] }, visitante: { nivel: "bajo", bajas: [] } },
       avisos: ["Atlanta Hawks: baja a vigilar (Kingston Flemings)", "Back-to-back: Charlotte Hornets"], nivel_lesiones: "medio",
-      prob: { gana_local: 0.7137, gana_visitante: 0.2863, margen_esperado: 7.5, total_esperado: 218.5, ml_mercado_local: 0.7426, dif_ml_vs_spread: 0.029 },
-      favorito: { nombre: "Atlanta Hawks", p: 0.7137 }, escalera: _esc(-7.5, 218.5),
-      recomendadas: [{ tipo: "ml", jugada: "Gana Atlanta Hawks", p: 0.7137 }, { tipo: "spread_alt", jugada: "Atlanta Hawks +6.5", p: 0.85 }] },
+      prob: { gana_local: 0.7137, gana_visitante: 0.2863, cuota_justa_local: 1.4011, cuota_justa_visitante: 3.4928, margen_esperado: 7.5, total_esperado: 218.5, ml_mercado_local: 0.7426, dif_ml_vs_spread: 0.029 },
+      favorito: { nombre: "Atlanta Hawks", p: 0.7137, origen_texto: "línea de DraftKings" }, escalera: _esc(-7.5, 218.5),
+      recomendadas: [{ tipo: "ml", jugada: "Gana Atlanta Hawks", p: 0.7137, cuota_justa: 1.4011, origen_texto: "línea de DraftKings" }, { tipo: "spread_alt", jugada: "Atlanta Hawks +6.5", p: 0.85, cuota_justa: 1.1765, origen_texto: "línea de DraftKings" }] },
     { id: "n2", inicio: "2026-11-21T00:30:00+00:00", estado: "programado", dia_texto: "jue 20/11", hora: "18:30", marcador: null,
       local: { nombre: "Brooklyn Nets", abrev: "BKN" }, visitante: { nombre: "Orlando Magic", abrev: "ORL" },
-      linea: { spread_local: 6.5, total: 224.5, ml_local: 2.9, ml_visitante: 1.42, proveedor: "DraftKings" }, descanso: { local: false, visitante: false },
+      linea: { spread_local: 6.5, total: 224.5, ml_local: 2.9, ml_visitante: 1.42, proveedor: "Otra Casa" }, descanso: { local: false, visitante: false },
       lesiones: { local: { nivel: "alto", bajas: [] }, visitante: { nivel: "bajo", bajas: [] } }, avisos: [], nivel_lesiones: "alto",
-      prob: { gana_local: 0.31, gana_visitante: 0.69, margen_esperado: -6.5, total_esperado: 224.5, ml_mercado_local: 0.33, dif_ml_vs_spread: 0.02 },
-      favorito: { nombre: "Orlando Magic", p: 0.69 }, escalera: _esc(6.5, 224.5), recomendadas: [{ tipo: "ml", jugada: "Gana Orlando Magic", p: 0.69 }] }] };
+      prob: { gana_local: 0.31, gana_visitante: 0.69, cuota_justa_local: 3.2258, cuota_justa_visitante: 1.4493, margen_esperado: -6.5, total_esperado: 224.5, ml_mercado_local: 0.33, dif_ml_vs_spread: 0.02 },
+      favorito: { nombre: "Orlando Magic", p: 0.69, origen_texto: "línea de Otra Casa" }, escalera: _esc(6.5, 224.5), recomendadas: [{ tipo: "ml", jugada: "Gana Orlando Magic", p: 0.69, cuota_justa: 1.4493, origen_texto: "línea de Otra Casa" }] }] };
 const TENIS = { version: "tenis-elo-sup-v1", aviso: "Tenis v1", n_historico: 30000, peso_modelo: 0.3, actualizacion: { estado: "ok" },
   partidos: [
     { id: "e1", tour: "atp", torneo: "ATP Finals", categoria: "ATP", superficie: "Hard", best_of: 3, inicio: "2026-11-19T13:00:00-06:00", jugador1: "Jannik Sinner", jugador2: "Taylor Fritz",
-      elo1: 2210, elo2: 1980, partidos1: 400, partidos2: 380, p_modelo: 0.82, p_mercado: 0.78, p_final: 0.792, cuota1: 1.25, cuota2: 4.2, casa: "pinnacle",
+      elo1: 2210, elo2: 1980, partidos1: 400, partidos2: 380, p_modelo: 0.82, p_mercado: 0.78, p_final: 0.792, origen_texto: "mercado 70% · modelo 30%, momio de pinnacle", cuota_justa1: 1.2626, cuota_justa2: 4.8077, momio_americano1: -381, momio_americano2: 381, cuota1: 1.25, cuota2: 4.2, casa: "pinnacle",
       modelo_confiable: true, fuente: "modelo + mercado" },
     { id: "e2", tour: "atp", torneo: "ATP Finals", categoria: "ATP", superficie: "Hard", best_of: 3, inicio: "2026-11-19T07:00:00-06:00", jugador1: "Alex de Minaur", jugador2: "Carlos Alcaraz",
-      elo1: 1990, elo2: 2190, partidos1: 350, partidos2: 300, p_modelo: 0.25, p_mercado: 0.22, p_final: 0.229, cuota1: 4.4, cuota2: 1.24, casa: "pinnacle",
-      modelo_confiable: true, fuente: "modelo + mercado" },
+      elo1: 1990, elo2: 2190, partidos1: 350, partidos2: 300, p_modelo: 0.25, p_mercado: 0.229, p_final: 0.229, origen_texto: "mercado, momio de bet365", cuota_justa1: 4.3668, cuota_justa2: 1.297, momio_americano1: 337, momio_americano2: -337, cuota1: 4.4, cuota2: 1.24, casa: "bet365",
+      modelo_confiable: false, fuente: "solo mercado" },
     { id: "espn:5", tour: "atp", torneo: "Challenger (Lima)", categoria: "Challenger", superficie: "Clay", best_of: 3, inicio: "2026-11-20T15:00:00-06:00", jugador1: "Juan Uno", jugador2: "Pedro Dos",
-      elo1: 1700, elo2: 1600, partidos1: 60, partidos2: 40, p_modelo: 0.64, p_mercado: null, p_final: 0.64, cuota1: null, cuota2: null, casa: null,
+      elo1: 1700, elo2: 1600, partidos1: 60, partidos2: 40, p_modelo: 0.64, p_mercado: null, p_final: 0.64, origen_texto: "modelo propio", cuota_justa1: 1.5625, cuota_justa2: 2.7778, momio_americano1: -178, momio_americano2: 178, cuota1: null, cuota2: null, casa: null,
       modelo_confiable: true, fuente: "solo modelo" }],
   ranking: { atp: { general: [{ lugar: 1, jugador: "sinner j", elo: 2210, partidos: 400 }], hard: [], clay: [], grass: [] }, wta: { general: [] } },
   desempeno: { atp: { partidos: 2400, pct_aciertos: 0.652, aciertos_esperados: 1580, brier: 0.214, calibracion: [{ rango: "80–90%", partidos: 300, prob_media: 0.84, pct_real: 0.82 }],
@@ -142,16 +143,16 @@ const BOLETO = { lectura: { partidos: [] }, n_ok: 2, n_total: 4,
     { texto: "Equipo X - Equipo Y: Córners más de 9.5", partido_id: null, partido: "Equipo X vs Equipo Y", seleccion: null, cuota: 1.8, estado: "sin_partido", motivo: "No encontré ese partido " + XSS }] };
 const ANALISIS = { dia: "2026-11-10", calibrado_con: "oos_real", n_draws: 20000, avisos: ["La probabilidad conservadora es un escenario pesimista, no validado."],
   piernas: [
-    { partido_id: 1, partido: "Arsenal vs Chelsea", liga: "EPL", selecciones: ["OU:1.5:over"], cuota: 1.35, estado: "ok", motivo: "", p_modelo: 0.8, p_mercado: 0.78, p_mostrar: 0.8, cuota_justa: 1.25 },
-    { partido_id: 4, partido: "Lyon vs Niza", liga: "L1", selecciones: ["BTTS:si"], cuota: 1.9, estado: "ok", motivo: "", p_modelo: 0.55, p_mercado: 0.5, p_mostrar: 0.53, cuota_justa: 1.89 },
+    { partido_id: 1, partido: "Arsenal vs Chelsea", liga: "EPL", selecciones: ["OU:1.5:over"], cuota: 1.35, estado: "ok", motivo: "", p_modelo: 0.8, p_mercado: 0.78, p_mostrar: 0.8, cuota_justa: 1.25, origen_texto: "mercado 80% · modelo 20%" },
+    { partido_id: 4, partido: "Lyon vs Niza", liga: "L1", selecciones: ["BTTS:si"], cuota: 1.9, estado: "ok", motivo: "", p_modelo: 0.55, p_mercado: 0.5, p_mostrar: 0.53, cuota_justa: 1.89, origen_texto: "mercado 80% · modelo 20%" },
     { partido_id: 9, partido: "Turkey vs Belgium", liga: "MK:soccer_uefa_nations_league", selecciones: ["OU:4.5:under"], cuota: 1.16, estado: "ok", bloque: "independiente", motivo: "", p_modelo: null, p_mercado: 0.86,
-      p_mostrar: 0.86, cuota_justa: 1.16, nota: "Solo mercado: probabilidad de las casas (sin margen), sin modelo propio. Se multiplica suponiendo independencia." }],
+      p_mostrar: 0.86, cuota_justa: 1.16, origen_texto: "derivada del mercado", nota: "Solo mercado: probabilidad de las casas (sin margen), sin modelo propio. Se multiplica suponiendo independencia." }],
   independiente: { n_partidos: 1, p_producto: 0.86, cuota_justa: 1.16, sugerencias: [{ tipo: "quitar", partido: "Turkey vs Belgium", p_despues: 0.43, sube_x: 1.16 }] },
-  completo: { n_partidos: 3, p_media: 0.37, p_conservadora: 0.19, cuota_justa: 2.7, supuesto: "Producto de la conjunta del motor V3 (si la hay) por la probabilidad del bloque independiente: aproximado.", cuota_total: 2.6, ev_media: -0.04, ev_conservador: -0.5 },
-  conjunta: { n_partidos: 2, p_media: 0.43, p_conservadora: 0.22, p_independencia: 0.42, lift: 1.02, dependencia_medida: false, ic: [0.2, 0.25], cuota_justa_conservadora: 4.5, cuota_total: 2.6, ev_media: 0.118, ev_conservador: -0.428, stake_referencia_u: 0, stake_motivo: "sin ventaja medible: la probabilidad es la del mercado",
+  completo: { n_partidos: 3, p_media: 0.37, p_conservadora: 0.19, cuota_justa: 2.9061, ...MINIMA(2.9061, 2.91, 191), supuesto: "Producto de la conjunta del motor V3 (si la hay) por la probabilidad del bloque independiente: aproximado.", cuota_total: 2.6, ev_media: -0.04, ev_conservador: -0.5 },
+  conjunta: { n_partidos: 2, p_media: 0.43, p_conservadora: 0.22, p_independencia: 0.42, lift: 1.02, dependencia_medida: false, ic: [0.2, 0.25], cuota_justa_conservadora: 4.8876, ...MINIMA(4.8876, 4.89, 389), cuota_total: 2.6, ev_media: 0.118, ev_conservador: -0.428, stake_referencia_u: 0, stake_motivo: "sin ventaja medible: la probabilidad es la del mercado",
     sin_cada_partido: [{ partido: "Arsenal vs Chelsea", p_media: 0.53, p_conservadora: 0.3, sube_x: 1.36, cuota: 1.9, ev_conservador: -0.43 }, { partido: "Lyon vs Niza", p_media: 0.8, p_conservadora: 0.41, sube_x: 1.86, cuota: 1.35, ev_conservador: -0.45 }],
     sugerencias: [
-      { tipo: "bajar", partido: "Arsenal vs Chelsea", de: "OU:2.5:over", a: "OU:1.5:over", de_etiqueta: "Más de 2.5 goles", a_etiqueta: "Más de 1.5 goles", p_pierna_antes: 0.55, p_pierna_despues: 0.8, cuota_justa_nueva: 1.25, p_conservadora_despues: 0.31, sube_x: 1.41 },
+      { tipo: "bajar", partido: "Arsenal vs Chelsea", de: "OU:2.5:over", a: "OU:1.5:over", de_etiqueta: "Más de 2.5 goles", a_etiqueta: "Más de 1.5 goles", p_pierna_antes: 0.55, p_pierna_despues: 0.8, origen_texto: "derivada del mercado", cuota_justa_nueva: 1.25, p_conservadora_despues: 0.31, sube_x: 1.41 },
       { tipo: "quitar", partido: "Lyon vs Niza", p_conservadora_despues: 0.41, sube_x: 1.86 }] } };
 const COMPETICIONES = { total_futbol_activo: 31, elegidas: [{ key: "soccer_uefa_champs_league_women", title: "UEFA Women's Champions League" }],
   femeniles_ofrecidas: [{ key: "soccer_uefa_champs_league_women", title: "UEFA Women's Champions League" }], mexico: [{ key: "soccer_mexico_ligamx", title: "Liga MX" }],
@@ -240,7 +241,9 @@ async function simular(page) {
     ok((await page.evaluate(() => window.__xss)) === undefined, "XSS: el HTML malicioso en un nombre de equipo NO se ejecuta");
     ok((await page.$$("#lista-diario img")).length === 0, "XSS: no se creó ningún <img> a partir de datos del servidor");
     ok((await page.$$("#lista-diario .tile")).length === 6, "Diario: seis mercados por partido (ganador, ambos, +1.5, +2.5, -3.5, primer gol)");
-    ok(/CUOTA MÍN\. 1\.31/.test(diario) && /ALTA/.test(diario) && /MEDIA/.test(diario) && /BAJA/.test(diario), "Diario: cada mercado trae nivel y cuota mínima");
+    ok(/CUOTA MÍN\. 1\.31/.test(diario) && /prob\. alta/.test(diario) && /prob\. media/.test(diario) && /prob\. baja/.test(diario), "Diario: cada mercado trae nivel y cuota mínima");
+    ok((await page.$$eval("#lista-diario .tile .to", (ts) => ts.map((t) => t.textContent))).join(" | ") === "mercado | derivada del mercado | derivada del mercado | mercado | derivada del mercado | modelo propio",
+      "Diario: cada mercado dice de dónde sale su probabilidad");
     ok(/CUOTA MÍN\. 1\.51× · −198/.test(diario), "Diario: la cuota mínima se pinta como llega, redondeada hacia arriba (1.5032 → 1.51 y −198)");
     ok((await page.$$("#lista-diario .dia-h")).length === 2 && /Lyon/.test(diario), "Diario: varios días seguidos, agrupados por fecha (hoy y mañana)");
     await page.fill("#q", "girona");
@@ -300,9 +303,9 @@ async function simular(page) {
   await page.click('#nav button[data-v="dashboard"]');
   await page.waitForSelector("#vista .kpi");
   const dash = await page.textContent("#vista");
-  ok((await page.$$("#vista .kpi")).length === 6 && /SEGURIDAD PROMEDIO/.test(dash) && /vs ayer|sin dato de ayer|esperando el 2\.º día/.test(dash), "Dashboard: 6 KPIs con seguridad promedio y cambio vs ayer");
+  ok((await page.$$("#vista .kpi")).length === 6 && /ACIERTO PROMEDIO/.test(dash) && /desde el inicio (▲ \+|▼ |—)/.test(dash) && !/SEGURIDAD PROMEDIO|vs ayer|que ayer/.test(dash), "Dashboard: 6 KPIs con acierto promedio y cambio desde el inicio, sin comparar con ayer");
   if (MODO === "mock") {
-    ok((await page.$$("#vista svg.curva")).length === 6 && /▲ \+1\.2 pts vs ayer/.test(dash) && !(await page.$("#vista .kpi-tit b")), "Dashboard: curvas, delta y HTML escapado");
+    ok((await page.$$("#vista svg.curva")).length === 6 && /desde el inicio ▲ \+3\.6 pts/.test(dash) && !(await page.$("#vista .kpi-tit b")), "Dashboard: curvas, delta y HTML escapado");
   }
   if (MODO === "mock") ok((await page.$$("#vista .kpi .rangos")).length === 6 && /71-80%/.test(dash) && /10\/12/.test(dash), "Dashboard: aciertos por rango de probabilidad en cada KPI");
   if (MODO === "mock") ok(/Subrama v4/.test(dash) && /ACTIVA en el Diario/.test(dash) && /b = 0\.82/.test(dash), "Dashboard: subrama de calibración por KPI con sus parámetros");
@@ -313,7 +316,7 @@ async function simular(page) {
   await page.click('#deportes [data-dep="nfl"]');
   await page.waitForFunction(() => /NFL · efectividad del modelo/i.test(document.querySelector("#vista").textContent));
   const dashN = await page.textContent("#vista");
-  ok(!/SEGURIDAD PROMEDIO/.test(dashN), "Dashboard NFL: solo el apartado NFL (sin los KPIs de fútbol)");
+  ok(!/ACIERTO PROMEDIO/.test(dashN), "Dashboard NFL: solo el apartado NFL (sin los KPIs de fútbol)");
   if (MODO === "mock") ok(/95-53-1/.test(dashN) && /vs la semana anterior/.test(dashN) && /Las Vegas/.test(dashN) && /Arizona Cardinals/.test(dashN) &&
      !!(await page.$("#vista .kpi-nfl svg.curva")), "Dashboard NFL: récord, cambio semanal, contra Las Vegas, curva y nombres completos");
   await page.screenshot({ path: `${OUT}/07b-dashboard-nfl.png`, fullPage: true });
@@ -348,6 +351,9 @@ async function simular(page) {
     const ps = await page.$$eval("#vista .rk-p", (es) => es.map((e) => parseFloat(e.textContent)));
     const ten = await page.textContent("#vista");
     ok(ps.length === 3 && /solo del Elo/.test(ten) && /Juan Uno/.test(ten), "Hoy Tenis: partido de ESPN sin momio con pronóstico solo del Elo");
+    const deTen = await page.$$eval("#vista .rk-eq small", (es) => es.map((e) => e.textContent));
+    ok(/mercado 70% · modelo 30%, momio de pinnacle$/.test(deTen[0]) && /mercado, momio de bet365$/.test(deTen[1]) && /modelo propio$/.test(deTen[2]) &&
+       !/30%|70%|Pinnacle/.test(await page.textContent("#vista .rk-pie")), "Hoy Tenis: cada renglón dice de dónde sale su probabilidad y el pie no promete una sola mezcla");
     await page.click('#chips-tdia [data-tdia="2026-11-20"]');
     await page.waitForFunction(() => document.querySelector('#chips-tdia [data-tdia="2026-11-20"]')?.getAttribute("aria-pressed") === "true");
     const delDia = await page.textContent("#vista");
@@ -368,7 +374,7 @@ async function simular(page) {
     await page.selectOption("#f-ttorneo", "");
     await page.waitForSelector("#vista .rk-fila");
     ok(ps[0] >= ps[1] && /Carlos Alcaraz/.test(ten) && /Jannik Sinner/.test(ten) && /Pinnacle/.test(ten) && /65\.2%/.test(ten),
-       "Hoy Tenis: pronósticos en barras, tarjetas, efectividad vs Pinnacle");
+       "Hoy Tenis: pronósticos en barras, tarjetas, efectividad contra el mercado");
   }
   await page.screenshot({ path: `${OUT}/09-tenis.png`, fullPage: true });
   // --- Hoy → NBA (mercado primero)
@@ -381,6 +387,7 @@ async function simular(page) {
     const nbat = await page.textContent("#vista");
     ok(psn.length === 2 && psn[0] >= psn[1] && /Atlanta Hawks/.test(nbat) && /Orlando Magic/.test(nbat) && /71%/.test(nbat) && /DraftKings/.test(nbat),
        "Hoy NBA: favoritos en barras de mayor a menor y tarjetas con la línea");
+    ok(/Atlanta Hawks \+6\.5 · 85% \(línea de DraftKings\)/.test(nbat) && /⚠ baja importante · línea de Otra Casa/.test(nbat), "Hoy NBA: cada favorito y cada jugada dicen de qué casa es la línea");
     ok(/Charlotte Hornets/.test(nbat) && /back-to-back/.test(nbat) && /baja importante/.test(nbat) && /Atlanta Hawks \+6\.5/.test(nbat), "Hoy NBA: descanso, aviso de baja y jugada alternativa");
     ok(!(await page.$("#vista details b b")) && /Kingston <b>Flemings<\/b>/.test(await page.textContent("#vista")), "Hoy NBA: el HTML de un nombre de jugador se escapa (no se ejecuta)");
   }
@@ -409,9 +416,10 @@ async function simular(page) {
     const chipsPa1 = await page.$$eval("#vista .dtk-mer", (ms) => ms.filter((m) => /PA\(1\)/.test(m.textContent)).map((m) => m.querySelector(".dtk-sel").textContent));
     ok(/Opción A/.test(meter) && /3 piernas/.test(meter) && /sáb 14\/11/.test(meter) && chipsPa1.includes("Lyon"), "Qué meter: parlay con día, hora y PA(1) (chip PA(1) + selección Lyon)");
     const c2 = await page.$$eval("#vista .dtk-c2", (xs) => xs.map((x) => x.className + "|" + x.textContent));
-    ok(c2.some((t) => /ok\|✓ Cerebro 2 80% · 7 casas/.test(t)) && c2.some((t) => /res\|⚠ Cerebro 2 70% · 6 casas · la app ve 5 pts/.test(t)) && /Cerebro 2 confirmó 2 de 3/.test(meter),
-      "Qué meter: veredicto del Cerebro 2 por pierna (confirmada / con reservas) y resumen del parlay");
-    ok(/Si no la encuentras: Doble oportunidad: <b>X<\/b> o empate 90%/.test(meter), "Qué meter: alternativas del mismo partido (escapadas)");
+    ok(c2.some((t) => /ok\|✓ mismo mercado: 7 casas dan 80%/.test(t)) && c2.some((t) => /res\|⚠ la app ve 5 pts más que el mercado/.test(t)) && /mismo precio en varias casas: 2 de 3/.test(meter),
+      "Qué meter: comparación con varias casas por pierna (mismo mercado / con reservas) y resumen del parlay");
+    ok(/80% \(mercado\) · mete si paga/.test(meter) && /75% \(modelo propio\) · mete si paga/.test(meter), "Qué meter: cada pierna dice de dónde sale su probabilidad");
+    ok(/Si no la encuentras: Doble oportunidad: <b>X<\/b> o empate 90% \(derivada del mercado\)/.test(meter), "Qué meter: alternativas del mismo partido (escapadas)");
     ok(!(await page.$("#vista b b")), "Qué meter: el HTML de los nombres se escapa");
     ok(/Entrada/.test(meter) && /Momio justo \(no es lo que paga tu casa\)/.test(meter) && /Momio que te da Caliente/.test(meter) && /2\.38x/.test(meter) && /Ganancia/.test(meter), "Qué meter: boleto estilo Draftea (entrada, momio, ganancia)");
     const minimas = (await page.$$eval("#vista .dtk-p", (ps) => ps.map((x) => x.textContent.match(/mete si paga ≥ (.*?\))/)))).map((x) => x && x[1]);
@@ -471,11 +479,14 @@ async function simular(page) {
     const res = await page.textContent("#bol-res");
     ok(/Qué sube la probabilidad/.test(res) && /cambia «Más de 2\.5 goles» por «Más de 1\.5 goles»/.test(res) && /Quita Lyon vs Niza/.test(res) && /paga menos/.test(res), "Boleto: sugerencias (bajar la línea / quitar un partido) con la advertencia de que pagan menos");
     ok(/Prob\. conjunta/.test(res) && /43\.0%/.test(res) && /22\.0%/.test(res) && /EV conservador/.test(res), "Boleto: probabilidad conjunta, conservadora y EV");
+    ok(/2\.91Cuota mín\. con impuestos/.test(res) && /4\.89Cuota mín\. conserv\. con impuestos/.test(res), "Boleto: las cuotas mínimas se pintan como llegan, redondeadas hacia arriba");
     ok(/Sin stake de referencia: sin ventaja medible/.test(res) && !/Efecto dependencia/.test(res), "Boleto: sin ventaja no hay stake y lo dice; la dependencia no medida no se muestra");
     ok(/¿Y si quitas un partido\?/.test(res) && /Sin…/.test(res), "Boleto: tabla de qué pasa al quitar cada partido");
     ok(/Boleto completo \(aproximado\)/.test(res) && /Turkey vs Belgium/.test(res) && /Solo mercado: probabilidad de las casas/.test(res) && /Quita Turkey vs Belgium/.test(res),
       "Boleto: los partidos solo mercado se muestran aparte, con su aviso, y entran al total aproximado y a las sugerencias");
     ok((await page.$$("#bol-res .chip.viejo")).length === 1, "Boleto: el partido solo mercado lleva su etiqueta «mercado»");
+    ok(/80% \(mercado 80% · modelo 20%\)/.test(res) && /86% \(derivada del mercado\)/.test(res) && /pasa de 55% a 80% \(derivada del mercado\)/.test(res) && !/con modelo propio/.test(res),
+      "Boleto: cada pierna y cada cambio dicen de dónde sale su probabilidad");
     await page.screenshot({ path: `${OUT}/04b-boleto.png`, fullPage: true });
   }
   await page.screenshot({ path: `${OUT}/04-cuotas.png`, fullPage: true });

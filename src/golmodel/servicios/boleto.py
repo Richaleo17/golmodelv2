@@ -39,12 +39,13 @@ from golmodel.ingesta.normalizacion import ABREVIATURAS, PALABRAS_VACIAS
 from golmodel.modelos import incertidumbre as inc
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import CONDICIONES, PUSH, probabilidad
+from golmodel.momios import cuota_min_mostrada
 from golmodel.motor import bankroll
 from golmodel.motor import dependencia as dep
 from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor.valor import cuota_justa, cuota_minima, ev_neto
 from golmodel.servicios import captura, catalogo
-from golmodel.servicios.prediccion import p_decision
+from golmodel.servicios.prediccion import INSUMOS_MERCADO, p_decision, procedencia
 
 log = logging.getLogger(__name__)
 
@@ -753,6 +754,16 @@ def _p_de_decision(selecciones, *, sels: dict[str, dict], m, m_mercado, cfg: dic
     return alpha * _p_codigos(m, selecciones) + (1 - alpha) * _p_codigos(m_mercado, selecciones)
 
 
+def _origen(selecciones, *, sels: dict[str, dict], cfg: dict, alpha_extra: float) -> dict:
+    """De dónde sale la p de `_p_de_decision`: el precio de esa selección o, si no tiene o son dos, la matriz de los precios del partido."""
+    r = sels.get(selecciones[0])
+    if len(selecciones) == 1 and r and r["p_adj"] is not None:
+        return procedencia("mercado", r["alpha"], bool(r["p_mercado_consenso"]))
+    sin_fila = cfg["mercado"]["alpha_por_defecto"] if len(selecciones) == 1 and selecciones[0] in CONDICIONES else alpha_extra
+    return procedencia("derivada", min(sels[s]["alpha"] if s in sels else sin_fila for s in selecciones),
+                       any((sels.get(x) or {}).get("p_mercado_consenso") for x in INSUMOS_MERCADO))
+
+
 def _conjunta(piernas: list[dep.Pierna], decidir: Mapping[int, Callable], sampler, cfg_v3: dict, semilla: int) -> dep.ResultadoConjunta:
     """La conjunta del motor V3, llevada a la p de decisión: se multiplica por Π(p de decisión / p de las λ de la pierna). Con las λ del mercado y α = 0 el factor es 1 o casi
     (la matriz ajusta a las casas con un error de hasta 0.015). Sin ellas, las del modelo solo dan la forma de la incertidumbre: el nivel lo pone p_adj."""
@@ -833,15 +844,16 @@ def _bloque_independiente(ind, resultado, cuota_total, cuota_parcial: bool = Fal
                 if p_alt is None:                                                 # las casas no dan para saber la de esta alternativa
                     continue
                 if p_alt > p_i:
-                    sug.append({"tipo": "bajar", "partido": fila["partido"], "de": sel, "a": alt, "de_etiqueta": ETIQ.get(sel, sel), "a_etiqueta": ETIQ.get(alt, alt),
+                    sug.append({"tipo": "bajar", "partido_id": fila.get("partido_id"), "partido": fila["partido"], "de": sel, "a": alt, "de_etiqueta": ETIQ.get(sel, sel), "a_etiqueta": ETIQ.get(alt, alt),
                                 "p_pierna_antes": p_i, "p_pierna_despues": p_alt, "cuota_justa_nueva": cuota_justa(p_alt), "p_despues": prod / p_i * p_alt, "sube_x": p_alt / p_i})
     sug = [s for s in sug if s["sube_x"] > 1.0]
     sug.sort(key=lambda s: -s["sube_x"])
     bloque = {"n_partidos": len(ind), "p_producto": prod, "cuota_justa": cuota_justa(prod), "sugerencias": sug[:MAX_SUGERENCIAS]}
     p_media = prod * (resultado["p_media"] if resultado else 1.0)
     p_cons = prod * resultado["p_conservadora"] if resultado else None
+    minima = cuota_minima(p_media, 0.0, perfil=perfil)                            # la que tiene que pagar la casa para no perder, ya con impuestos
     completo = {"n_partidos": len(ind) + (resultado["n_partidos"] if resultado else 0), "p_media": p_media, "p_conservadora": p_cons,
-                "cuota_justa": cuota_minima(p_media, 0.0, perfil=perfil),               # la que tiene que pagar la casa para no perder, ya con impuestos
+                "cuota_justa": minima, **cuota_min_mostrada(minima),              # `cuota_justa`: la misma, para la PWA anterior
                 "supuesto": "Producto de la conjunta del motor V3 (si la hay) por la probabilidad del bloque independiente: aproximado, sin modelo de dependencia entre ambos."}
     if cuota_total:
         completo.update({"cuota_total": cuota_total, "cuota_parcial": cuota_parcial, "ev_media": ev_neto(p_media, cuota_total, perfil),
@@ -868,7 +880,7 @@ def _sugerencias(piernas, decidir, base, sin, sampler, cfg_v3, semilla) -> list[
                 continue
             nueva = [dataclasses.replace(x[1], selecciones=(alt,)) if j == i else x[1] for j, x in enumerate(piernas)]
             rr = _conjunta(nueva, decidir, sampler, cfg_v3, semilla)
-            out.append({"tipo": "bajar", "partido": fila["partido"], "de": sel, "a": alt, "de_etiqueta": ETIQ.get(sel, sel), "a_etiqueta": ETIQ.get(alt, alt),
+            out.append({"tipo": "bajar", "partido_id": fila["partido_id"], "partido": fila["partido"], "de": sel, "a": alt, "de_etiqueta": ETIQ.get(sel, sel), "a_etiqueta": ETIQ.get(alt, alt),
                         "p_pierna_antes": fila["p_mostrar"], "p_pierna_despues": p_alt, "cuota_justa_nueva": cuota_justa(p_alt),
                         "p_conservadora_despues": rr.p_conservadora, "sube_x": rr.p_conservadora / base.p_conservadora})
     for x in sin:
@@ -909,6 +921,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     filas, piernas, avisos = [], [], []
     ind: list[tuple[dict, Callable]] = []                # (fila, su p de decisión) de los partidos que van por el bloque independiente
     decidir: dict[int, Callable] = {}                    # partido -> p de decisión de unas selecciones suyas (None: no se sabe)
+    origen_de: dict[int, Callable] = {}                  # partido -> de dónde sale esa p
     pesos_de: dict[int, tuple[float, float]] = {}        # partido -> historial efectivo de sus dos equipos
     sin_matriz: list[str] = []                           # partidos con p de decisión, pero sin λ de mercado
     for pid, gs in por_partido.items():
@@ -946,20 +959,24 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
         m_mk = None if None in lam else matriz_marcadores(*lam, pred["rho"]).p
         if p_mk is None and m_mk is not None:
             p_mk = _p_codigos(m_mk, base["selecciones"])
-        p_de = partial(_p_de_decision, sels=rows, m=m, m_mercado=m_mk, cfg=cfg, alpha_extra=propio["alpha"] if propio else cfg["mercado"]["alpha_por_defecto"])
+        alpha_extra = propio["alpha"] if propio else cfg["mercado"]["alpha_por_defecto"]
+        p_de = partial(_p_de_decision, sels=rows, m=m, m_mercado=m_mk, cfg=cfg, alpha_extra=alpha_extra)
+        origen_de[pid] = partial(_origen, sels=rows, cfg=cfg, alpha_extra=alpha_extra)
         p_show = p_de(base["selecciones"])
         if p_show is None:
             filas.append({**base, "estado": "sin_mercado", "p_modelo": p_mod, "p_mostrar": None,
                           "motivo": "Las cuotas de las casas no alcanzan para saber esta probabilidad, y la del modelo sola no se usa para apostar. Prueba «Actualizar solo cuotas»."})
             continue
         fila = {**base, "estado": "ok", "motivo": "", "p_modelo": None if solo_mercado else p_mod, "p_mercado": p_mk, "p_mostrar": p_show,
-                "cuota_justa": cuota_justa(p_show)}
+                "cuota_justa": cuota_justa(p_show), **origen_de[pid](base["selecciones"])}
         filas.append(fila)
         if independiente:
             mezcla = propio["fuente"] if propio and propio["alpha"] > 0 else None
-            fila.update(bloque="independiente", fuente=mezcla,
+            pesos_extra = fila["origen_texto"] if not solo_mercado and " · modelo " in fila["origen_texto"] else None
+            fila.update(bloque="independiente", fuente=mezcla or pesos_extra,
                         nota=(f"Selecciones nacionales: probabilidad mezclada, {mezcla}." if mezcla
                               else "Solo mercado: probabilidad de las casas (sin margen), sin modelo propio." if solo_mercado
+                              else f"Línea fuera del catálogo del motor V3: probabilidad mezclada, {pesos_extra}." if pesos_extra
                               else "Línea fuera del catálogo del motor V3: probabilidad sacada de las cuotas de las casas (sin margen).") + " Se multiplica suponiendo independencia.")
             ind.append((fila, p_de))
             continue
@@ -982,9 +999,10 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     resultado = None
     if piernas:
         r, sl = _conjunta([x[1] for x in piernas], decidir, sampler, cfg_v3, semilla), version.sigma_liga
+        minima = cuota_minima(r.p_conservadora, 0.0, perfil=perfil)               # la que tiene que pagar la casa para no perder, ya con impuestos
         resultado = {"n_partidos": len(piernas), "p_media": r.p_media, "p_conservadora": r.p_conservadora, "p_independencia": r.p_independencia, "lift": r.lift_dependencia, "ic": list(r.ic),
                      "dependencia_medida": version.sigma_g > 0 or any((sl.get(x.liga, 0.0) if isinstance(sl, dict) else sl) > 0 for _, x in piernas),      # con σ = 0 el lift no mide dependencia
-                     "cuota_justa_conservadora": cuota_minima(r.p_conservadora, 0.0, perfil=perfil)}                      # la que tiene que pagar la casa para no perder, ya con impuestos
+                     "cuota_justa_conservadora": minima, **cuota_min_mostrada(minima)}      # `cuota_justa_conservadora`: la misma, para la PWA anterior
         if cuota_v3:
             ev_cons = ev_neto(r.p_conservadora, cuota_v3, perfil)
             stake, motivo = _stake_referencia(r.p_conservadora, ev_cons, cuota_v3, cfg_v3, perfil, completo=es_todo and not ind, sin_matriz=sin_matriz,
@@ -1008,6 +1026,8 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
             resultado["sin_cada_partido"] = sin
         resultado["sugerencias"] = _sugerencias(piernas, decidir, r, resultado.get("sin_cada_partido") or [], sampler, cfg_v3, semilla)
     independiente, completo = _bloque_independiente(ind, resultado, cuota_boleto, boleto_parcial, perfil=perfil)
+    for s in (s for b in (resultado, independiente) if b for s in b["sugerencias"] if s["tipo"] == "bajar"):
+        s.update(origen_de[s["partido_id"]]((s["a"],)))
     if faltan:
         avisos.append(f"{len(faltan)} partido(s) NO entran al cálculo (sin predicción, sin cuotas de las casas o ya empezaron): el resultado es del resto, no del boleto completo.")
     if fuera:

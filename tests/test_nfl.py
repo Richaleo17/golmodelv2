@@ -200,6 +200,9 @@ def test_servicio_nfl_carga_y_predice_con_cuotas(bd):
     ml = mercados[("Moneyline", "local")]
     a = CFG["nfl"]["peso_modelo"]
     assert ml["p_final"] == pytest.approx(a * ml["p_modelo"] + (1 - a) * ml["p_mercado"])
+    assert (ml["origen"], ml["origen_texto"]) == ("mercado", f"mercado {1 - a:.0%} · modelo {a:.0%}")
+    sin_cuota = [m for m in nfl.semana(bd, CFG, ahora, 12)["juegos"][0]["mercados"] if m.get("p_mercado") is None]
+    assert sin_cuota and {(m["origen"], m["origen_texto"]) for m in sin_cuota} == {("modelo", "modelo propio")}
     assert sem["temporada"] == 2026 and len(sem["ranking_elo"]) == 32
     assert "desempeno" in sem and "destacados" in sem
     assert sem["destacados"]["mas_seguro"]["p_pick"] >= sem["destacados"]["moneda_al_aire"]["p_pick"]
@@ -217,6 +220,27 @@ def test_servicio_nfl_carga_y_predice_con_cuotas(bd):
     assert kc["cuota"] is not None and kc["fuente"] == "modelo NFL + Las Vegas"
     assert nfl.piernas_parlay(bd, CFG, ahora, ahora + timedelta(days=12), 0.99) == []
     assert nfl.piernas_parlay(bd, CFG, ahora, ahora + timedelta(days=2), 0.0) == []     # fuera de la ventana de días
+
+
+def test_la_cuota_justa_de_una_linea_entera_cuenta_la_devolucion(bd):
+    """Con −3 y 48 el empate con la línea devuelve la apuesta: a la cuota justa, lo que se gana iguala a lo que se pierde, sin contar lo devuelto."""
+    from golmodel.motor_nfl import servicio as nfl
+
+    class LineasEnteras(FuenteFalsa):
+        def cuotas(self):
+            entera = {"spreads": {"local": -3.0, "visitante": 3.0}, "totals": {"over": 48.0, "under": 48.0}}
+            return [{**q, "linea": entera[q["mercado"]][q["seleccion"]]} if q["mercado"] in entera else q for q in super().cuotas()]
+
+    ahora = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
+    nfl.actualizar(bd, LineasEnteras([]), CFG, ahora)
+    j = {x["juego_id"]: x for x in nfl.semana(bd, CFG, ahora)["juegos"]}["2026_11_BUF_KC"]
+    enteras = [m for m in j["mercados"] if m["mercado"] != "Moneyline"]
+    assert {(m["seleccion"], m["linea"]) for m in enteras} == {("local", -3.0), ("visitante", 3.0), ("over", 48.0), ("under", 48.0)}
+    for m in enteras:
+        gana, devuelve = m["p_modelo"], m["p_push"]
+        assert devuelve > 0.01 and m["cuota_justa"] == pytest.approx((1 - devuelve) / gana)
+        assert gana * (m["cuota_justa"] - 1) == pytest.approx(1 - gana - devuelve)
+        assert m["cuota_justa"] < 1 / gana - 0.01                      # 1/p pediría de más: trata la devolución como pérdida
 
 
 def test_leer_pbp_comprimido_solo_columnas_utiles():
@@ -315,6 +339,7 @@ def test_mercados_extra_nfl_medidos():
     rec = {r["tipo"]: r for r in dv.recomendadas(d, "Steelers", "Eagles", 3.5)}
     assert rec["equipo_total"]["jugada"].startswith("Steelers: más de") and 0.75 <= rec["equipo_total"]["p"] < 0.95
     assert rec["mitad_spread"]["jugada"].startswith("1.ª mitad: Steelers +")
+    assert {(r["origen"], r["origen_texto"]) for r in rec.values()} == {("derivada", "derivada de la línea de Las Vegas")}
     vis = {r["tipo"]: r for r in dv.recomendadas(dv.derivados(-6.0, 47.0), "Steelers", "Eagles", -6.0)}
     assert vis["equipo_total"]["jugada"].startswith("Eagles: más de")                   # el visitante es el favorito
 
