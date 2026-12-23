@@ -15,7 +15,9 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from golmodel.ingesta.normalizacion import clave, crear_alias
+import psycopg
+
+from golmodel.ingesta.normalizacion import RamaDistinta, cerrar_pendiente, clave, corregir_alias, crear_alias, crear_equipo
 from golmodel.ingesta.tipos import es_nombre_femenil
 from golmodel.servicios import captura, selecciones
 
@@ -137,6 +139,42 @@ class ErrorCatalogo(Exception):
     def __init__(self, mensaje: str, codigo: int = 422):
         super().__init__(mensaje)
         self.codigo = codigo
+
+
+def pendientes(conn) -> list[dict]:
+    """Nombres externos que nadie ha dicho de qué equipo son. `liga_sin_historico`: en esa liga todavía no se puede crear un equipo."""
+    return conn.execute("""SELECT a.*, l.codigo AS liga, e.nombre AS sugerencia,
+                                  NOT EXISTS (SELECT 1 FROM partidos p WHERE p.liga_id = a.liga_id
+                                              AND p.estado = 'finalizado') AS liga_sin_historico
+                           FROM alias_pendientes a
+                           JOIN ligas l ON l.id = a.liga_id LEFT JOIN equipos e ON e.id = a.sugerencia_id
+                           WHERE NOT a.resuelto ORDER BY l.codigo, a.veces DESC""").fetchall()
+
+
+def resolver_alias(conn, pendiente_id: int, equipo_id: int | None, crear_nuevo: bool) -> dict:
+    """Una persona dice de qué equipo es un nombre pendiente: uno que ya existe (`equipo_id`) o uno nuevo (`crear_nuevo`, p. ej. un ascendido).
+    Devuelve cómo estaba (`antes`) y cómo quedó (`despues`)."""
+    a = conn.execute("SELECT a.*, l.pais FROM alias_pendientes a JOIN ligas l ON l.id = a.liga_id WHERE a.id = %s FOR UPDATE OF a",
+                     (pendiente_id,)).fetchone()
+    if a is None:
+        raise ErrorCatalogo("alias no encontrado", 404)
+    if (equipo_id is None) == (not crear_nuevo):
+        raise ErrorCatalogo("indica equipo_id o crear_nuevo, no ambos")
+    if crear_nuevo:
+        if not conn.execute("SELECT 1 FROM partidos WHERE liga_id = %s AND estado = 'finalizado' LIMIT 1", (a["liga_id"],)).fetchone():
+            raise ErrorCatalogo("Esta liga aún no tiene histórico cargado: carga el histórico primero (crear el equipo ahora lo duplicaría).", 409)
+        equipo_id = crear_equipo(conn, a["nombre_externo"], a["pais"])
+        if equipo_id is None:
+            raise ErrorCatalogo(f"Ya existe el equipo «{a['nombre_externo']}» en ese país: elígelo en lugar de crearlo.", 409)
+    try:
+        previo = corregir_alias(conn, equipo_id, a["fuente"], a["nombre_externo"])
+    except psycopg.errors.ForeignKeyViolation:
+        raise ErrorCatalogo("Ese equipo no existe.", 404)
+    except RamaDistinta as e:
+        raise ErrorCatalogo(str(e))
+    cerrar_pendiente(conn, pendiente_id)
+    return {"antes": {**previo, "resuelto": a["resuelto"]},
+            "despues": {"equipo_id": equipo_id, "equipo_nuevo": crear_nuevo, "fuente": a["fuente"], "nombre_externo": a["nombre_externo"]}}
 
 
 def agregar_alias(conn, equipo_id: int, alias: str) -> dict:

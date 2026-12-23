@@ -45,14 +45,14 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | Partidos | `partidos` | `repositorio.py` | — |
 | | `conflictos_datos` | `repositorio.py` | — |
 | | `ligas` | `repositorio.py` | — |
-| | `equipos`, `equipo_alias`, `equipo_temporada` | `repositorio.py` e `ingesta/normalizacion.py` | `api/main.py` (`equipos`) |
-| | `alias_pendientes` | `ingesta/normalizacion.py` | `api/main.py` |
+| | `equipos`, `equipo_alias`, `equipo_temporada` | `repositorio.py` e `ingesta/normalizacion.py` | — |
+| | `alias_pendientes` | `ingesta/normalizacion.py` | — |
 | | `estadisticas_partido` | `ingesta/estadisticas.py` | — |
 | | `calendario_equipos`, `calendario_cobertura`, `jugadores`, `jugador_produccion`, `contexto_lesiones` | `ingesta/pipeline.py` | — |
 | | `alineaciones`, `bajas_partido`, `plantilla_jugadores`, `equipos_espn`, `participaciones_espn` | `servicios/alineaciones.py` | `ingesta/pipeline.py` (`alineaciones`) |
 | | `selecciones` | nadie en Python: solo `db/schema.sql` | — |
 | Cuotas | `cuotas`, `casas_apuestas` | `repositorio.py` | — |
-| | `cuotas_sgp` | `repositorio.py` (objetivo) | `api/main.py` |
+| | `cuotas_sgp` | `repositorio.py` | — |
 | | `cierres_programados` | `servicios/prediccion.py` (programa) y `jobs/cierre.py` (marca). Objetivo: `servicios/cierre.py` en lugar de `jobs/cierre.py` | — |
 | Modelo | `versiones_modelo`, `parametros_liga`, `parametros_equipo` | `servicios/modelo.py` | — |
 | | `predicciones`, `predicciones_seleccion` | `servicios/prediccion.py` | — |

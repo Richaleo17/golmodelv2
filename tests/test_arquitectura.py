@@ -176,16 +176,12 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
     },
     "R6": set(),
     "R7": {
-        "api/main.py: .execute(": 9,
         "jobs/automatico.py: .execute(": 8,
         "jobs/cierre.py: .execute(": 3,
     },
     "R8": set(),
     "R9": set(),
     "R10": {
-        "api/main.py escribe alias_pendientes",
-        "api/main.py escribe cuotas_sgp",
-        "api/main.py escribe equipos",
         "ingesta/pipeline.py escribe alineaciones",
         "ingesta/pipeline.py escribe ejecuciones",
         "jobs/automatico.py escribe ejecuciones",
@@ -205,7 +201,7 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
     },
     "R16": set(),
     "R18": {
-        "api/main.py: rutas": 49,
+        "api/main.py: rutas": 34,
     },
     "R19": {
         "número repetido: 004_cerebro2.sql, 004_liga_mx_femenil.sql",

@@ -198,6 +198,13 @@ def ejecucion(conn, eid: int) -> dict | None:
     return e
 
 
+def conflictos(conn) -> list[dict]:
+    """Desacuerdos entre fuentes que siguen sin resolver, con los nombres del partido."""
+    return conn.execute("""SELECT c.*, el.nombre AS local, ev.nombre AS visitante FROM conflictos_datos c
+                           JOIN partidos p ON p.id = c.partido_id JOIN equipos el ON el.id = p.local_id
+                           JOIN equipos ev ON ev.id = p.visitante_id WHERE NOT c.resuelto""").fetchall()
+
+
 def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
     """Módulo 1: última predicción de cada partido del día con su tabla de valor. El EV y la cuota mínima son netos de impuestos; la
     cuota mínima es la que tiene que publicar la casa.

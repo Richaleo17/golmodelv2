@@ -28,16 +28,12 @@
     ],
     "R6": [],
     "R7": {
-      "api/main.py: .execute(": 9,
       "jobs/automatico.py: .execute(": 8,
       "jobs/cierre.py: .execute(": 3
     },
     "R8": [],
     "R9": [],
     "R10": [
-      "api/main.py escribe alias_pendientes",
-      "api/main.py escribe cuotas_sgp",
-      "api/main.py escribe equipos",
       "ingesta/pipeline.py escribe alineaciones",
       "ingesta/pipeline.py escribe ejecuciones",
       "jobs/automatico.py escribe ejecuciones"
@@ -57,7 +53,7 @@
     ],
     "R16": {},
     "R18": {
-      "api/main.py: rutas": 49
+      "api/main.py: rutas": 34
     },
     "R19": [
       "número repetido: 004_cerebro2.sql, 004_liga_mx_femenil.sql"

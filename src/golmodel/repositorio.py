@@ -89,6 +89,15 @@ def buscar_partido(conn, liga_id: int, local_id: int, visitante_id: int, inicio:
           inicio)).fetchone()
 
 
+def existe_partido(conn, partido_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM partidos WHERE id = %s", (partido_id,)).fetchone() is not None
+
+
+def programados(conn, ids: Iterable[int]) -> set[int]:
+    """Los de `ids` que existen y siguen en estado `programado`. Si ya empezaron por hora lo dice `ya_empezo`."""
+    return {r["id"] for r in conn.execute("SELECT id FROM partidos WHERE id = ANY(%s) AND estado = 'programado'", (list(ids),))}
+
+
 def ya_empezo(inicio: datetime, cuando: datetime, estado: str = "programado") -> bool:
     """R31: ¿el partido ya no es previa en `cuando`? Decide la hora que hoy tiene; el `estado` solo puede adelantarlo, porque la fuente tarda en
     cambiarlo. Uno que se retrasó vuelve a ser previa en cuanto se guarda su nueva hora."""
@@ -483,6 +492,12 @@ def cuotas_cierre(conn, partido_id: int) -> pd.DataFrame:
     if not df.empty:
         df["cuota"] = df["cuota"].astype(float)
     return df
+
+
+def insertar_cuota_sgp(conn, partido_id: int, casa: int, seleccion_a: str, seleccion_b: str, cuota: float, fuente: str, capturada_en: datetime) -> None:
+    """Cuota de dos selecciones del mismo partido. Van en orden alfabético: así las busca `cuotas_sgp_vigentes`."""
+    conn.execute("""INSERT INTO cuotas_sgp (partido_id, casa_id, seleccion_a, seleccion_b, cuota, fuente, capturada_en)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)""", (partido_id, casa, seleccion_a, seleccion_b, cuota, fuente, capturada_en))
 
 
 def cuotas_sgp_vigentes(conn, partido_id: int, casa: int) -> dict[tuple[str, str], tuple[float, int, datetime]]:

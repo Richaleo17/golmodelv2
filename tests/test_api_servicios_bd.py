@@ -1,0 +1,88 @@
+"""Lo que las rutas piden a `servicios` y `repositorio`: qué contesta cada una, qué guarda y qué fila deja apartada."""
+from __future__ import annotations
+
+import contextlib
+
+import psycopg
+import pytest
+
+from golmodel import db, repositorio as repo
+from golmodel.api import main
+from golmodel.servicios import catalogo
+from tests.test_api_limites import adm, datos  # noqa: F401
+from tests.test_usuarios import luis, mundo_admin  # noqa: F401
+from tests.test_usuarios_acceso import api_bd  # noqa: F401
+
+
+def test_combinada_de_un_partido(adm, mundo_admin):  # noqa: F811
+    def pide(partido, *selecciones):
+        r = adm.post("/sgp/probabilidad", json={"partido_id": partido, "selecciones": list(selecciones)})
+        return r.status_code, r.json()
+    m = mundo_admin
+    assert pide(99_999, "1X2:1") == (404, {"detail": "partido no encontrado"})
+    codigo, r = pide(m["fin"], "1X2:1")                                      # sin predicción
+    assert codigo == 409 and r["detail"].startswith("Sin predicción del modelo de goles")
+    assert [pide(m["partido"], *s)[0] for s in (("NO",), ("1X2:1", "1X2:1"))] == [422, 422]
+    codigo, r = pide(m["partido"], "1X2:1", "OU:2.5:over")
+    assert codigo == 200 and set(r["marginales"]) == {"1X2:1", "OU:2.5:over"}
+    assert r["cuota_justa"] == pytest.approx(1 / r["p_conjunta"]) and r["lift"] > 1
+    assert r["p_independencia"] == pytest.approx(r["marginales"]["1X2:1"] * r["marginales"]["OU:2.5:over"], abs=0.02)
+    codigo, r = pide(m["partido"], "1X2:1", "1X2:2")                         # no pueden darse a la vez
+    assert (codigo, r["p_conjunta"], r["cuota_justa"]) == (200, 0, None)
+
+
+def test_dashboard_trae_laboratorio_y_linea_base(adm, api_bd, mundo_admin):  # noqa: F811
+    _, c = api_bd
+    c.execute("""INSERT INTO dashboard_registro (partido_id, kpi, fuente, dia, prediccion_id, pick, p, acierto, grupo, log_loss_1x2)
+                 VALUES (%s, 'Ganador', 'decision', current_date, 1, 'x', 0.7, true, 'modelo', 0.4)""", (mundo_admin["fin"],))
+    c.execute("""INSERT INTO calibracion_kpi (kpi, version, n, n_ajuste, n_prueba, a, b, sesgo, brier_antes, brier_despues, estado, lectura)
+                 VALUES ('Ganador', 1, 90, 60, 30, 0.1, 1.1, 0.02, 0.2, 0.19, 'activa', 'x')""")
+    c.commit()
+    kpis = {k["clave"]: k for k in adm.get("/dashboard").json()["kpis"]}
+    base = main._servicio.cfg["dashboard"]["linea_base"]["Ganador"]
+    g = kpis["Ganador"]
+    assert (g["pct"], g["linea_base"], g["laboratorio"]["n"], type(g["laboratorio"]["creada_en"])) == (1.0, base, 90, str)
+    assert g["vs_base"] == pytest.approx(1 - base)
+    otro = kpis["Ambos anotan"]                                              # sin partidos ni laboratorio
+    assert otro["linea_base"] and otro["vs_base"] is None and otro["laboratorio"] is None
+
+
+def test_cuota_de_dos_selecciones_se_encuentra_en_cualquier_orden(adm, api_bd, datos):  # noqa: F811
+    _, c = api_bd
+    for a, b, cuota in (("OU:2.5:over", "1X2:1", 3.1), ("1X2:1", "OU:2.5:over", 3.2)):
+        r = adm.post("/cuotas/manual", json={"partido_id": datos["partido"], "seleccion": a, "seleccion_b": b, "cuota": cuota})
+        assert (r.status_code, r.json()) == (201, {"tipo": "sgp", "selecciones": ["1X2:1", "OU:2.5:over"], "cuota": cuota})
+    vigentes = repo.cuotas_sgp_vigentes(c, datos["partido"], repo.casa_id(c, "manual"))
+    assert {k: v[0] for k, v in vigentes.items()} == {("1X2:1", "OU:2.5:over"): 3.2}
+
+
+def test_resolver_un_alias_aparta_su_fila_y_no_confirma(api_bd, datos):  # noqa: F811
+    """Dos personas no resuelven el mismo pendiente a la vez, y quien llama decide si se guarda."""
+    _, c = api_bd
+    aparta = "SELECT resuelto FROM alias_pendientes WHERE id = %s FOR UPDATE NOWAIT"
+    with contextlib.closing(db.conectar(main._servicio.dsn)) as una:
+        r = catalogo.resolver_alias(una, datos["nuevo"], None, True)
+        assert r["antes"] == {"equipo_id": None, "resuelto": False} and r["despues"]["equipo_nuevo"]
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            c.execute(aparta, (datos["nuevo"],))
+        c.rollback()
+        una.rollback()
+    assert c.execute(aparta, (datos["nuevo"],)).fetchone() == {"resuelto": False}
+    assert c.execute("SELECT count(*) AS n FROM equipos WHERE nombre = 'Equipo Nuevo'").fetchone()["n"] == 0
+
+
+def test_un_alias_de_otra_rama_responde_422_y_no_cambia_nada(adm, api_bd, datos):  # noqa: F811
+    _, c = api_bd
+    femenil = c.execute("INSERT INTO equipos (nombre, pais) VALUES ('Equipo Tres Femenil', 'x') RETURNING id").fetchone()["id"]
+    c.commit()
+
+    def base() -> dict:
+        tablas = ("equipos", "equipo_alias", "equipo_temporada", "alias_pendientes", "partidos", "acciones_admin")
+        filas = {t: c.execute(f"SELECT * FROM {t} ORDER BY 1, 2, 3").fetchall() for t in tablas}
+        c.rollback()
+        return filas
+    antes = base()
+    r = adm.post(f"/alias/pendientes/{datos['nuevo']}", json={"equipo_id": femenil})
+    assert (r.status_code, r.json()) == (422, {"detail": "«Equipo Nuevo» y «Equipo Tres Femenil» no son de la misma rama: "
+                                                         "el club varonil y el femenil son dos equipos."})
+    assert base() == antes

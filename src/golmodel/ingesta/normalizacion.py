@@ -61,6 +61,16 @@ TABLAS_EQUIPO = (("partidos", "local_id"), ("partidos", "visitante_id"), ("alias
                  ("alineaciones", "equipo_id"), ("calendario_equipos", "equipo_id"))
 
 
+def crear_equipo(conn: psycopg.Connection, nombre: str, pais: str) -> int | None:
+    """Equipo nuevo. None si en ese país ya hay uno con ese nombre: no se toca."""
+    r = conn.execute("INSERT INTO equipos (nombre, pais) VALUES (%s, %s) ON CONFLICT (nombre, pais) DO NOTHING RETURNING id", (nombre, pais)).fetchone()
+    return None if r is None else r["id"]
+
+
+def cerrar_pendiente(conn: psycopg.Connection, pendiente_id: int) -> None:
+    conn.execute("UPDATE alias_pendientes SET resuelto = true WHERE id = %s", (pendiente_id,))
+
+
 def registrar_temporada(conn: psycopg.Connection, equipo_id: int, liga_id: int, temporada: str) -> None:
     conn.execute("""INSERT INTO equipo_temporada (equipo_id, liga_id, temporada) VALUES (%s, %s, %s)
                     ON CONFLICT DO NOTHING""", (equipo_id, liga_id, temporada))

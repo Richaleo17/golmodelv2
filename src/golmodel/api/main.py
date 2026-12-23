@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import math
 import os
 from pathlib import Path
 from collections.abc import Callable, Iterator
@@ -16,7 +15,7 @@ from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,7 +24,6 @@ from pydantic import AfterValidator, BaseModel, Field
 from golmodel import acceso, db, limites, migraciones, repositorio as repo, usuarios
 from golmodel.api import lector, rutas, seguridad
 from golmodel.config import cargar_v3, config
-from golmodel.ingesta.normalizacion import RamaDistinta, corregir_alias
 from golmodel.ingesta.pipeline import ETAPAS
 from golmodel.jobs import deportes, trabajos
 from golmodel.jobs.servicio import Servicio as ServicioBase
@@ -204,24 +202,9 @@ def post_login(l: Login, request: Request):
             "token": acceso.crear_token(rol, acceso.secreto(admin, lector, os.environ), ahora=emitido, uid=uid)}
 
 
-class NuevaPersona(BaseModel):
-    nombre: str = Field(max_length=80)
-    nota: str | None = Field(default=None, max_length=200)
-
-
-class Bloqueo(BaseModel):
-    bloqueado: bool
-
-
 @app.get("/", include_in_schema=False)
 def raiz():
     return RedirectResponse("/app/")
-
-
-@app.get("/_stcore/health", include_in_schema=False)
-def salud_compatible():
-    """Render revisa esta ruta (era la de Streamlit); se mantiene para que el cambio de arranque no rompa el despliegue."""
-    return "ok"
 
 
 @app.on_event("startup")
@@ -261,42 +244,6 @@ def conexion(s: Servicio = Depends(servicio)) -> Iterator[psycopg.Connection]:
         conn.close()
 
 
-@app.get("/admin/usuarios")
-def get_admin_usuarios(conn=Depends(conexion)):
-    """Solo administrador (ver api/seguridad.py): personas con código propio, su última entrada y si están bloqueadas."""
-    return {"usuarios": usuarios.listar(conn)}
-
-
-@app.post("/admin/usuarios")
-def post_admin_usuario(b: NuevaPersona, request: Request, conn=Depends(conexion)):
-    """Crea una persona y devuelve su código UNA sola vez (en la base queda solo la huella)."""
-    try:
-        r = usuarios.crear(conn, b.nombre, b.nota, config()["usuarios"]["codigo_dias"])
-    except ValueError as e:
-        raise HTTPException(422, str(e))
-    _anotar(request, conn, "usuario_alta", f"usuario:{r['id']}", None, {"nombre": r["nombre"], "codigo_caduca_en": r["codigo_caduca_en"]})
-    return r
-
-
-@app.post("/admin/usuarios/{uid}/bloquear")
-def post_admin_bloquear(uid: int, b: Bloqueo, request: Request, conn=Depends(conexion)):
-    """Bloquea o reactiva a una persona. Efecto inmediato en este servidor (la caché de estado se invalida)."""
-    r = usuarios.bloquear(conn, uid, b.bloqueado)
-    if r is None:
-        raise HTTPException(404, "No existe esa persona.")
-    antes = r.pop("antes")
-    _anotar(request, conn, "usuario_bloqueado" if b.bloqueado else "usuario_reactivado", f"usuario:{uid}",
-            {"nombre": r["nombre"], "bloqueado": antes}, {"nombre": r["nombre"], "bloqueado": r["bloqueado"]})
-    conn.commit()
-    control().invalidar(uid)
-    return r
-
-
-@app.get("/admin/accesos")
-def get_admin_accesos(limite: int = 100, usuario_id: int | None = None, conn=Depends(conexion)):
-    return {"accesos": usuarios.recientes(conn, limite, usuario_id)}
-
-
 # Los parlays LEGADOS de V2 (los generaba motor/modulo2.py, eliminado el 2026-11-24) multiplicaban probabilidades asumiendo
 # independencia entre partidos. Los que sigan guardados en parlays_sugeridos se sirven con este aviso. NO cambia la lógica.
 ADVERTENCIA_INDEPENDENCIA = ("parlays generados bajo independencia; probabilidad conjunta sobreestimada. "
@@ -307,23 +254,13 @@ def _dia(fecha: str, s: Servicio) -> date:
     return limites.fecha_consultable(fecha, s.reloj().astimezone(ZoneInfo(s.cfg["zona_horaria"])).date())
 
 
-def _para_rol(request: Request, dato: dict, vista: Callable[[dict], dict]) -> dict:
-    """El administrador recibe `dato` completo; los demás, lo que deja pasar su `vista` (api/lector.py)."""
-    return dato if request.state.rol == acceso.ADMIN else vista(dato)
-
-
-@app.get("/salud")
-def salud():
-    return {"ok": True}
-
-
 @app.get("/estado")
 def get_estado(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado())
     # Solo si cada llave está presente (nunca su valor)
     e["llaves"] = {k: bool(os.environ.get(k, "").strip())
                    for k in ("API_FOOTBALL_KEY", "ODDS_API_KEY", "FOOTBALL_DATA_ORG_KEY", "ANTHROPIC_API_KEY")}
-    return _para_rol(request, e, lector.estado)
+    return lector.para_rol(request, e, lector.estado)
 
 
 @app.get("/costo/{tipo}")
@@ -357,7 +294,7 @@ def get_ejecucion(eid: int, request: Request, conn=Depends(conexion)):
     e = vistas.ejecucion(conn, eid)
     if e is None:
         raise HTTPException(404, "ejecución no encontrada")
-    return _para_rol(request, e, lector.ejecucion)
+    return lector.para_rol(request, e, lector.ejecucion)
 
 
 @app.get("/dia/{fecha}")
@@ -383,25 +320,14 @@ def get_panel(fecha: str, s: Servicio = Depends(servicio), conn=Depends(conexion
 def get_parlays_usuario(fecha: str, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """Qué meter (2-3 parlays de 3-5 partidos) y Soñadoras (2-3 de 6-10), piernas «Gana» o «PA(1)», hasta 3 días."""
     from golmodel.servicios import parlays_usuario
-    return _para_rol(request, parlays_usuario.armar(conn, s.cfg, _dia(fecha, s), s.reloj()), lector.parlays)
+    return lector.para_rol(request, parlays_usuario.armar(conn, s.cfg, _dia(fecha, s), s.reloj()), lector.parlays)
 
 
 @app.get("/dashboard")
 def get_dashboard(dias: int = 60, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     """Dashboard de aprendizaje: % de acierto por KPI (Gana, PA(1), Ambos anotan, +1.5, +2.5, −3.5), cambio vs ayer y vs el inicio."""
     from golmodel.servicios import aciertos
-    from datetime import date as _date
-    cd = s.cfg.get("dashboard") or {}
-    out = aciertos.dashboard(conn, _dia("hoy", s), max(7, min(dias, 365)),
-                             desde=_date.fromisoformat(str(cd["desde"])) if cd.get("desde") else None)
-    base = s.cfg["dashboard"]["linea_base"]
-    from golmodel.servicios import calibracion_kpi
-    lab = calibracion_kpi.vigentes(conn)
-    for k in out["kpis"]:
-        k["laboratorio"] = {x: (str(v) if x == "creada_en" else v) for x, v in (lab.get(k["clave"]) or {}).items()} or None
-        k["linea_base"] = base.get(k["clave"])
-        k["vs_base"] = (k["pct"] - k["linea_base"]) if (k["pct"] is not None and k["linea_base"] is not None) else None
-    return out
+    return aciertos.dashboard_completo(conn, s.cfg, _dia("hoy", s), dias)
 
 
 @app.post("/dashboard/cierre")
@@ -472,34 +398,6 @@ def get_mercados(partido_id: int, s: Servicio = Depends(servicio), conn=Depends(
     return out
 
 
-class SgpIn(BaseModel):
-    partido_id: int
-    selecciones: list[str] = Field(min_length=1, max_length=6)
-
-
-@app.post("/sgp/probabilidad")
-def post_sgp(body: SgpIn, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    """Probabilidad REAL de un SGP con goles, córners y props del mismo partido (cópula + reparto estructural; ver
-    motor/dependencia_mercados.py). Devuelve la conjunta, la ingenua por independencia y el lift (>1 = se ayudan entre sí)."""
-    from golmodel.integracion import mercados_extendidos as mx
-    from golmodel.modelos.incertidumbre import FactorSamplerJerarquico
-    from golmodel.motor import dependencia_mercados as dm
-    try:
-        m = mx.mercados_partido(conn, body.partido_id, s.cfg, s.reloj())
-    except KeyError:
-        raise HTTPException(404, "partido no encontrado")
-    if m["partido_ext"] is None:
-        raise HTTPException(409, " ".join(m["avisos"]) or "sin predicción")
-    cfg = {**cargar_v3(), "mercados_extendidos": {**s.cfg["mercados_extendidos"], "spearman_goles_corners": m.get("spearman", 0.0)}}
-    try:
-        r, marg = dm.probabilidad_conjunta([m["partido_ext"]], [dm.PiernaExt(body.partido_id, x) for x in body.selecciones],
-                                           FactorSamplerJerarquico(), cfg, semilla=body.partido_id)
-    except ValueError:
-        raise HTTPException(422, "No se puede calcular esa combinación: revisa que cada selección sea del catálogo, tenga datos en este partido y no se repita.")
-    return {"p_conjunta": r.p_media, "p_conservadora": r.p_conservadora, "p_independencia": r.p_independencia, "lift": r.lift if math.isfinite(r.lift) else None,
-            "marginales": {k.split("|", 1)[1]: v for k, v in marg.items()}, "cuota_justa": (1 / r.p_media) if r.p_media > 0 else None}
-
-
 @app.get("/sonadoras_analiticas/{fecha}")
 def get_sonadoras_analiticas(fecha: str, cuota_min: float | None = None, cuota_max: float | None = None,
                              s: Servicio = Depends(servicio), conn=Depends(conexion)):
@@ -524,40 +422,6 @@ def _lanzar(s: Servicio, tipo: str, trabajo: Callable, nombre: str) -> dict:
     return {"estado": "en_curso"}
 
 
-def _actualizacion(request: Request, conn, tipo: str) -> dict:
-    """La última actualización de otro deporte, como la ve quien pregunta."""
-    a = repo.ultima_ejecucion(conn, tipo)
-    if a and a["estado"] == "en_curso" and vistas.limpiar_huerfanas(conn):       # la que se quedó sin proceso no sigue «en curso»
-        a = repo.ultima_ejecucion(conn, tipo)
-    a = a or {"estado": "inactivo", "resumen": None, "error": None, "inicio": None}
-    return _para_rol(request, {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in a.items()}, lector.actualizacion)
-
-
-@app.get("/nfl/semana")
-def get_nfl_semana(request: Request, semana: int | None = Query(default=None, ge=1, le=25), s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    """NFL: juegos por jugar de una semana (la más próxima por omisión) con moneyline, spread y totales (modelo Elo + EPA, Normal)
-    frente a la cuota de una casa. `semanas` = las que quedan, para el filtro."""
-    from golmodel.motor_nfl import servicio as nfl
-    try:
-        out = nfl.semana(conn, s.cfg, s.reloj(), semana)
-    except psycopg.errors.UndefinedTable:
-        conn.rollback()
-        raise HTTPException(503, "Faltan las tablas NFL: reinicia la API para aplicar la migración 007.")
-    out["actualizacion"] = _actualizacion(request, conn, "nfl")
-    return out
-
-
-@app.get("/nfl/dashboard")
-def get_nfl_dashboard(s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    """Efectividad del modelo NFL (temporada actual vs Las Vegas, curva acumulada, cambio vs la semana anterior)."""
-    from golmodel.motor_nfl import servicio as nfl
-    try:
-        return nfl.dashboard(conn, s.cfg, s.reloj())
-    except psycopg.errors.UndefinedTable:
-        conn.rollback()
-        raise HTTPException(503, "Faltan las tablas NFL: reinicia la API para aplicar la migración 007.")
-
-
 @app.post("/nfl/actualizar", status_code=202)
 def post_nfl_actualizar(s: Servicio = Depends(servicio)):
     """Descarga calendario y marcadores (nflverse), EPA (play-by-play, solo lo que falta) y cuotas (The Odds API, ≈ 3 créditos).
@@ -565,56 +429,11 @@ def post_nfl_actualizar(s: Servicio = Depends(servicio)):
     return _lanzar(s, "nfl", deportes.nfl, "NFL")
 
 
-def _tablas_tenis(fn):
-    try:
-        return fn()
-    except psycopg.errors.UndefinedTable:
-        raise HTTPException(503, "Faltan las tablas de tenis: reinicia la API para aplicar la migración 011.")
-
-
-@app.get("/tenis/semana")
-def get_tenis_semana(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    """Tenis: próximos partidos (Elo por superficie mezclado con el mercado), ranking Elo y efectividad de la temporada."""
-    from golmodel.motor_tenis import servicio as tenis
-    out = _tablas_tenis(lambda: tenis.semana(conn, s.cfg, s.reloj()))
-    out["actualizacion"] = _actualizacion(request, conn, "tenis")
-    return out
-
-
-@app.get("/tenis/dashboard")
-def get_tenis_dashboard(s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    from golmodel.motor_tenis import servicio as tenis
-    return _tablas_tenis(lambda: tenis.dashboard(conn, s.cfg, s.reloj()))
-
-
 @app.post("/tenis/actualizar", status_code=202)
 def post_tenis_actualizar(s: Servicio = Depends(servicio)):
     """Descarga resultados y momios de cierre (tennis-data.co.uk, solo lo que falta) y momios de los torneos activos
     (The Odds API, ≈ 1 crédito por torneo). Corre en segundo plano; el avance se ve en GET /tenis/semana → actualizacion."""
     return _lanzar(s, "tenis", deportes.tenis, "de tenis")
-
-
-def _tablas_nba(fn):
-    try:
-        return fn()
-    except psycopg.errors.UndefinedTable:
-        raise HTTPException(503, "Faltan las tablas de la NBA: reinicia la API para aplicar la migración 016.")
-
-
-@app.get("/nba/semana")
-def get_nba_semana(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    """NBA «mercado primero»: próximos juegos con la línea de DraftKings, probabilidades (moneyline, spreads y totales alternativos),
-    lesiones y descanso. El modelo propio no mejoró al mercado en el backtest, por eso no se usa."""
-    from golmodel.motor_nba import servicio as nba
-    out = _tablas_nba(lambda: nba.semana(conn, s.cfg, s.reloj()))
-    out["actualizacion"] = _actualizacion(request, conn, "nba")
-    return out
-
-
-@app.get("/nba/dashboard")
-def get_nba_dashboard(s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    from golmodel.motor_nba import servicio as nba
-    return _tablas_nba(lambda: nba.dashboard(conn, s.cfg, s.reloj()))
 
 
 @app.post("/nba/actualizar", status_code=202)
@@ -655,7 +474,7 @@ class CuotaManual(BaseModel):
 def post_cuota_manual(c: CuotaManual, request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
     if c.seleccion not in CONDICIONES or (c.seleccion_b and c.seleccion_b not in CONDICIONES):
         raise HTTPException(422, "selección fuera de catálogo")
-    if conn.execute("SELECT 1 FROM partidos WHERE id = %s", (c.partido_id,)).fetchone() is None:
+    if not repo.existe_partido(conn, c.partido_id):
         raise HTTPException(404, "partido no encontrado")
     casa = repo.casa_id(conn, "manual")
     ahora = s.reloj()
@@ -663,8 +482,7 @@ def post_cuota_manual(c: CuotaManual, request: Request, s: Servicio = Depends(se
         a, b = sorted((c.seleccion, c.seleccion_b))
         if a == b:
             raise HTTPException(422, "un SGP necesita dos selecciones distintas")
-        conn.execute("""INSERT INTO cuotas_sgp (partido_id, casa_id, seleccion_a, seleccion_b, cuota, fuente, capturada_en)
-                        VALUES (%s, %s, %s, %s, %s, 'manual', %s)""", (c.partido_id, casa, a, b, c.cuota, ahora))
+        repo.insertar_cuota_sgp(conn, c.partido_id, casa, a, b, c.cuota, "manual", ahora)
         _anotar(request, conn, "cuota_manual", f"partido:{c.partido_id}", None, {"selecciones": [a, b], "cuota": c.cuota, "capturada_en": ahora})
         return {"tipo": "sgp", "selecciones": [a, b], "cuota": c.cuota}
     repo.insertar_cuotas(conn, c.partido_id, casa, [(c.seleccion, c.cuota)], "actual", "manual", ahora)
@@ -690,8 +508,7 @@ def post_cuotas_lote(lote: LoteCuotas, request: Request, s: Servicio = Depends(s
         if it.seleccion not in CONDICIONES:
             raise HTTPException(422, "selección fuera de catálogo")
     ids = {it.partido_id for it in lote.items}
-    hallados = {r["id"] for r in conn.execute("SELECT id FROM partidos WHERE id = ANY(%s) AND estado = 'programado'",
-                                              (list(ids),))}
+    hallados = repo.programados(conn, ids)
     if ids - hallados:
         raise HTTPException(404, f"partidos no encontrados o ya empezados: {sorted(ids - hallados)}")
     ahora = s.reloj()
@@ -826,52 +643,6 @@ def post_evento_pick(pick_id: int, e: EventoPick, request: Request, s: Servicio 
     return {"ok": True}
 
 
-@app.get("/alias/pendientes")
-def get_alias(conn=Depends(conexion)):
-    return conn.execute("""SELECT a.*, l.codigo AS liga, e.nombre AS sugerencia,
-                                  NOT EXISTS (SELECT 1 FROM partidos p WHERE p.liga_id = a.liga_id
-                                              AND p.estado = 'finalizado') AS liga_sin_historico
-                           FROM alias_pendientes a
-                           JOIN ligas l ON l.id = a.liga_id LEFT JOIN equipos e ON e.id = a.sugerencia_id
-                           WHERE NOT a.resuelto ORDER BY l.codigo, a.veces DESC""").fetchall()
-
-
-class ResolverAlias(BaseModel):
-    equipo_id: int | None = None            # equipo existente
-    crear_nuevo: bool = False               # equipo nuevo (p. ej. un ascendido)
-
-
-@app.post("/alias/pendientes/{aid}")
-def post_alias(aid: int, r: ResolverAlias, request: Request, conn=Depends(conexion)):
-    a = conn.execute("SELECT a.*, l.pais FROM alias_pendientes a JOIN ligas l ON l.id = a.liga_id WHERE a.id = %s FOR UPDATE OF a",
-                     (aid,)).fetchone()
-    if a is None:
-        raise HTTPException(404, "alias no encontrado")
-    if (r.equipo_id is None) == (not r.crear_nuevo):
-        raise HTTPException(422, "indica equipo_id o crear_nuevo, no ambos")
-    eid = r.equipo_id
-    if r.crear_nuevo and not conn.execute("SELECT 1 FROM partidos WHERE liga_id = %s AND estado = 'finalizado' LIMIT 1",
-                                          (a["liga_id"],)).fetchone():
-        raise HTTPException(409, "Esta liga aún no tiene histórico cargado: carga el histórico primero "
-                                 "(crear el equipo ahora lo duplicaría).")
-    if r.crear_nuevo:
-        nuevo = conn.execute("INSERT INTO equipos (nombre, pais) VALUES (%s, %s) ON CONFLICT (nombre, pais) DO NOTHING RETURNING id",
-                             (a["nombre_externo"], a["pais"])).fetchone()
-        if nuevo is None:
-            raise HTTPException(409, f"Ya existe el equipo «{a['nombre_externo']}» en ese país: elígelo en lugar de crearlo.")
-        eid = nuevo["id"]
-    try:
-        previo = corregir_alias(conn, eid, a["fuente"], a["nombre_externo"])
-    except psycopg.errors.ForeignKeyViolation:
-        raise HTTPException(404, "Ese equipo no existe.")
-    except RamaDistinta as e:
-        raise HTTPException(422, str(e))
-    conn.execute("UPDATE alias_pendientes SET resuelto = true WHERE id = %s", (aid,))
-    _anotar(request, conn, "alias_resuelto", f"alias_pendiente:{aid}", {**previo, "resuelto": a["resuelto"]},
-            {"equipo_id": eid, "equipo_nuevo": r.crear_nuevo, "fuente": a["fuente"], "nombre_externo": a["nombre_externo"]})
-    return {"equipo_id": eid}
-
-
 class ResolverConflicto(BaseModel):
     correcto: str = Field(pattern="^(actual|nuevo)$")
 
@@ -888,9 +659,7 @@ def post_conflicto(cid: int, r: ResolverConflicto, request: Request, conn=Depend
 
 @app.get("/conflictos")
 def get_conflictos(conn=Depends(conexion)):
-    return conn.execute("""SELECT c.*, el.nombre AS local, ev.nombre AS visitante FROM conflictos_datos c
-                           JOIN partidos p ON p.id = c.partido_id JOIN equipos el ON el.id = p.local_id
-                           JOIN equipos ev ON ev.id = p.visitante_id WHERE NOT c.resuelto""").fetchall()
+    return vistas.conflictos(conn)
 
 
 rutas.registrar_todas(app, servicio, conexion)          # las rutas nuevas van en api/rutas/<tema>.py
