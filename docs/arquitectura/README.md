@@ -56,7 +56,7 @@ y puesto al día con cada cambio que se une después.
 | R2 | Nadie importa a las entradas (`api`, `jobs`, `diag`); solo `api` puede importar `jobs` | en parte (1) |
 | R3 | Cero ciclos de import al cargar módulos | sí |
 | R6 | El cálculo (`modelos`, `motor`, `backtest`) no toca la base ni la red | sí |
-| R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | en parte (`.execute(`: 8 en `jobs/automatico.py`) |
+| R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | en parte (`.execute(`: 5 en `jobs/automatico.py`) |
 | R18 | `api/main.py` no crece: tope de 31 rutas; las nuevas van en `api/rutas/<tema>.py` | sí |
 | R21 | La lógica no lee el reloj del sistema: recibe `ahora` como parámetro | en parte (3) |
 
@@ -64,7 +64,7 @@ y puesto al día con cada cambio que se une después.
 | # | Regla | Hoy |
 |---|---|---|
 | R9 | Nadie hace `UPDATE`, `DELETE` ni `TRUNCATE` sobre las 20 tablas inmutables. Única excepción: la purga de filas de backtest | sí |
-| R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (3 escrituras ajenas en 2 tablas) |
+| R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (una escritura ajena: `alineaciones`) |
 | R10b | Una sola función del dueño de `partidos` decide el resultado confirmado y el cancelado, con una sola política | en parte (una función; la política depende de quién escribe) |
 | R11 | `src/` no escribe archivos: todo estado duradero vive en PostgreSQL | sí |
 | R16 | Solo las entradas y el orquestador confirman o deshacen transacciones (`commit` y `rollback`) | sí |
@@ -94,9 +94,9 @@ y puesto al día con cada cambio que se une después.
 ### Deportes, decisión y pantallas ([06](06_deportes.md), [07](07_decision.md), [08](08_pantallas.md))
 | # | Regla | Hoy |
 |---|---|---|
-| R8 | Las pantallas solo hablan con la API por HTTP; no calculan probabilidades ni dinero | en parte (imports: sí; `web/app.js` todavía calcula) |
+| R8 | Las pantallas solo hablan con la API por HTTP; no calculan probabilidades ni dinero | en parte (imports y dinero: sí; `web/app.js` todavía saca promedios y complementos) |
 | R13 | Cada deporte es un paquete aislado `motor_<x>/` con el contrato de cuatro funciones y tablas `<x>_*` | sí |
-| R29 | EV, cuota mínima, stake y ganancia salen solo de `motor/valor.py` y `motor/bankroll.py`, con cuota neta de impuestos ([ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md)) | en parte (13 archivos en la lista de [07](07_decision.md)) |
+| R29 | EV, cuota mínima, stake y ganancia salen solo de `motor/valor.py` y `motor/bankroll.py`, con cuota neta de impuestos ([ADR 0016](adr/0016-perfil-de-impuestos-por-despliegue.md)) | en parte (11 archivos en la lista de [07](07_decision.md)) |
 | R30 | Toda cuota manual, pick, boleto registrado y liquidación lleva el `casa_id` de una casa real; la casa de referencia nunca es la de ejecución | (objetivo); [ADR 0009](adr/0009-tres-probabilidades-y-casas.md) |
 | R32 | Nada que cambie una probabilidad mostrada o un stake se activa por ser el mínimo de una rejilla: exige prueba prerregistrada, histéresis y modo sombra | (objetivo); [ADR 0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) |
 
@@ -163,4 +163,4 @@ que el código ya hace.
 | [0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) | Nada que cambie una probabilidad mostrada o un stake se activa sin prueba prerregistrada | **aceptado** 22-dic-2026 | no |
 | [0016](adr/0016-perfil-de-impuestos-por-despliegue.md) | Perfil de impuestos por despliegue, sobre el pago bruto hasta verificar la base | **aceptado** 22-dic-2026 | en parte |
 | [0017](adr/0017-regla-de-dinero-real.md) | La regla de dinero real usa CLV neto, por casa, en hitos fijos y con estado «No» | **aceptado** 22-dic-2026 | no |
-| [0018](adr/0018-tablas-nuevas-de-la-remodelacion.md) | Tablas nuevas de la remodelación: qué guarda cada una, quién la escribe y si es inmutable | **aceptado** 22-dic-2026 | en parte (`acciones_admin`, `mercados_extra_registro`) |
+| [0018](adr/0018-tablas-nuevas-de-la-remodelacion.md) | Tablas nuevas de la remodelación: qué guarda cada una, quién la escribe y si es inmutable | **aceptado** 22-dic-2026 | en parte (`acciones_admin`, `mercados_extra_registro`, `latidos`) |

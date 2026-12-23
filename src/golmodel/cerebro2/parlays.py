@@ -1,7 +1,8 @@
-"""Cerebro 2 para los parlays del responsable (Qué meter, Soñadoras, Boletos): auditoría INDEPENDIENTE de cada pierna de fútbol.
+"""Auditor de piernas («Cerebro 2» de los parlays: Qué meter, Soñadoras, Boletos; ADR 0010): compara cada pierna de fútbol con varias casas.
 
 Cerebro 1 (la app) da la probabilidad de cada pierna: Pinnacle + Shin mezclado con el modelo, o el modelo solo. Cerebro 2 la vuelve a
-calcular con OTRA fuente y OTRO método, sin mirar lo que dijo Cerebro 1:
+calcular con más casas y otro método. Mientras el modelo no pese, los dos leen el MISMO mercado: que coincidan dice que el precio está bien
+leído, no que la apuesta convenga ni que haya una segunda opinión.
 
 * la mediana de >= `n_min` casas reales (`cerebro2.consenso_mercado.casas_elegibles` de v3_umbrales) con devig Power;
 * lo que el mercado no cotiza directo (ambos anotan, el otro anota, PA(1), doble oportunidad) sale de la matriz implícita de ESE consenso
@@ -9,7 +10,9 @@ calcular con OTRA fuente y OTRO método, sin mirar lo que dijo Cerebro 1:
 
 Veredicto por pierna (nunca sube una probabilidad):
 
-* «confirmada»: hay consenso y Cerebro 1 no queda por encima de Cerebro 2 más de `aviso_pp`.
+* «confirmada»: hay consenso, las casas cotizan esa jugada (o las dos del 1X2 que suma la doble oportunidad) y Cerebro 1 no queda por encima
+  de Cerebro 2 más de `aviso_pp`.
+* «derivada»: lo mismo, pero sin consenso propio de esa jugada: las dos probabilidades se calcularon con otras cuotas y ninguna casa la confirma.
 * «con_reservas»: Cerebro 1 entre `aviso_pp` y `veto_pp` por encima; o no hay consenso (pocas casas, jugada sin mercado como córners);
   o las cuotas tienen más de `frescura_aviso_h` horas. La pierna puede entrar, con el aviso.
 * «vetada»: Cerebro 1 más de `veto_pp` por encima de Cerebro 2 (la app ve más de lo que paga el mercado), o un partido de fútbol SIN
@@ -30,7 +33,7 @@ from scipy.optimize import least_squares
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import GRUPOS, probabilidad
 
-VERSION = "cerebro2-parlays-v1"
+VERSION = "cerebro2-parlays-v2"          # v2: estado «derivada»; antes salía «confirmada»
 RHO = -0.04                      # ρ de Dixon-Coles de la matriz implícita (producción ajusta −0.031…−0.044; mueve Más/Menos < 0.5 pp)
 GRUPOS_CONSENSO = ("1X2", "OU:1.5", "OU:2.5", "OU:3.5", "BTTS")
 DERIVADAS = ("BTTS:si", "BTTS:no", "ANOTA:local:si", "ANOTA:visitante:si", "OU:1.5:over", "OU:1.5:under", "OU:2.5:over",
@@ -108,8 +111,21 @@ def _grupo(sel: str) -> str | None:
     return "1X2" if sel.startswith(("DC:", "PA1:")) else None
 
 
-def veredicto(p_c1: float, sel: str | None, cons: dict, probs: dict, ahora: datetime, *, confirmado: bool, cfg: dict) -> dict:
-    """Veredicto de Cerebro 2 para UNA pierna de fútbol. `sel`: selección canónica (1X2:1, DC:X2, OU:1.5:over, PA1:local…)."""
+def _cotizada(sel: str, casas: dict) -> bool:
+    """¿Hay consenso del precio de esa jugada? La doble oportunidad es la suma de dos precios del 1X2; el primer gol sale de la matriz."""
+    return not sel.startswith("PA1:") and _grupo(sel) in casas
+
+
+def veredicto(p_c1: float, sel: str | None, cons: dict, probs: dict, ahora: datetime, *, confirmado: bool, cfg: dict, solo_modelo: bool = False) -> dict:
+    """Veredicto de Cerebro 2 para UNA pierna de fútbol. `sel`: selección canónica (1X2:1, DC:X2, OU:1.5:over, PA1:local…).
+    `nota` es el motivo y `texto` lo que pinta la pantalla. `solo_modelo`: `p_c1` no salió de ninguna cuota, así que no es el mismo mercado."""
+    v = _veredicto(p_c1, sel, cons, probs, ahora, confirmado=confirmado, cfg=cfg)
+    if v["estado"] == "confirmada":
+        return {**v, "texto": f"✓ {'coincide con el mercado' if solo_modelo else 'mismo mercado'}: {v['casas']} casas dan {v['p']:.0%}"}
+    return {**v, "texto": v["nota"] if v["estado"] == "derivada" else f"⚠ {v['nota']}"}
+
+
+def _veredicto(p_c1: float, sel: str | None, cons: dict, probs: dict, ahora: datetime, *, confirmado: bool, cfg: dict) -> dict:
     c = (cfg.get("parlays_usuario") or {}).get("cerebro2") or {}
     aviso, veto, fresca = float(c.get("aviso_pp", 0.04)), float(c.get("veto_pp", 0.08)), float(c.get("frescura_aviso_h", 12))
     base = {"version": VERSION, "p": None, "casas": 0, "dif": None}
@@ -118,7 +134,7 @@ def veredicto(p_c1: float, sel: str | None, cons: dict, probs: dict, ahora: date
             return {**base, "estado": "vetada", "nota": "sin cuotas y sin confirmación en ESPN/FotMob: calendario dudoso"}
         return {**base, "estado": "con_reservas", "nota": "sin cuotas de casas: solo la probabilidad de la app"}
     if sel is None or sel not in probs:
-        return {**base, "estado": "con_reservas", "nota": "jugada sin mercado para auditar (Cerebro 2 no la puede recalcular)"}
+        return {**base, "estado": "con_reservas", "nota": "jugada sin cuotas de casas con qué compararla"}
     p2 = float(probs[sel])
     g = _grupo(sel)
     casas = int((cons.get("casas") or {}).get(g or "", 0) or (cons.get("casas") or {}).get("1X2", 0))
@@ -134,4 +150,6 @@ def veredicto(p_c1: float, sel: str | None, cons: dict, probs: dict, ahora: date
         notas.append(f"cuotas de hace {edad:.0f} h")
     if notas:
         return {**out, "estado": "con_reservas", "nota": "; ".join(notas)}
+    if not _cotizada(sel, cons.get("casas") or {}):
+        return {**out, "estado": "derivada", "nota": f"derivada de otras cuotas de {casas} casas ({p2:.0%}): ninguna o muy pocas cotizan esta jugada"}
     return {**out, "estado": "confirmada", "nota": f"confirmada por {casas} casas ({p2:.0%})"}

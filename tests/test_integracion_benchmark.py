@@ -310,6 +310,59 @@ def test_parlays_trae_el_ticket_v3_con_la_forma_que_consume_la_ui(con):
         assert b["p_conservadora"] == pytest.approx(pt.p_conservadora) and b["cuota"] == pytest.approx(pt.cuota)
 
 
+def test_el_ticket_v3_dice_de_donde_sale_su_probabilidad(con, cfg, v3):  # noqa: F811
+    """La del modelo propio. Lo dice la predicción con la que se armó; una de solo mercado que haya entrado antes dice la suya."""
+    from golmodel.servicios import vistas
+    dia = _dia(con)
+    piernas = bm.generar_decision_v3(con, dia, AHORA_BD, cfg, v3).candidatas.candidatas
+    por_partido = {c.partido_id: c for c in piernas if len(c.selecciones) == 1}
+    assert len(por_partido) >= 3
+    propias = {r["partido_id"]: r["p_modelo"] for r in con.execute(
+        """SELECT DISTINCT ON (p.partido_id) p.partido_id, s.p_modelo FROM predicciones p JOIN predicciones_seleccion s ON s.prediccion_id = p.id
+           WHERE p.partido_id = ANY(%s) AND s.seleccion = '1X2:1' ORDER BY p.partido_id, p.creada_en DESC, p.id DESC""", (list(por_partido),))}
+    assert all(c.calibrada.p_calibrada == pytest.approx(propias[c.partido_id]) for c in piernas if c.selecciones == ("1X2:1",))
+
+    def ticket(ids, asof=AHORA_BD):
+        return vistas._ticket_v3_como_parlay(con, {
+            "ticket": {"n": len(ids), "p_conservadora": 0.1, "p_media": 0.1, "p_independencia": 0.1, "lift": 1.0, "cuota_combinada": 12.0, "ev_cons": 0.1, "stake_u": 0.0, "promovible": False,
+                       "piernas": [{"partido_id": i, "selecciones": ["1X2:1"], "p_calibrada": 0.5, "p_conservadora": 0.4, "cuota": 2.0, "crs_total": 0} for i in ids]},
+            "info_asof": asof, "dia": str(dia), "estado": "CON_RESERVAS", "techo_estado": "CON_RESERVAS", "modo_experimental": True, "calibrado_con": "no_calibrado", "advertencia": ""})
+
+    def origen(t):
+        return [(x["origen"], x["origen_texto"]) for x in (t, *t["bloques"])]
+    uno, dos, tres = list(por_partido)[:3]
+    assert origen(ticket([uno, dos])) == [("modelo", "modelo propio")] * 3
+    antes = ticket([uno, dos], AHORA_BD - timedelta(days=60))                            # sin la predicción de entonces no se sabe
+    assert origen(antes) == [(None, "no quedó guardado")] * 3
+
+    def de_mercado(partido_id, cr, consenso):
+        """La predicción de una competición sin modelo propio, posterior a la que ya tiene."""
+        pid = con.execute("""INSERT INTO predicciones (partido_id, version_id, origen, creada_en, info_hasta, lambda_local, lambda_visitante, rho, ajuste_local, ajuste_visitante,
+                                 matriz, masa_truncada, cr_scores, crs_completo, crs_alerta, crs_version, crs_modo_ajuste)
+                             SELECT partido_id, version_id, origen, creada_en, info_hasta, lambda_local, lambda_visitante, rho, 0, 0, matriz, masa_truncada, %s, false, 'INSUFICIENTE',
+                                 crs_version, crs_modo_ajuste FROM predicciones WHERE partido_id = %s ORDER BY id DESC LIMIT 1 RETURNING id""",
+                          (json.dumps(cr), partido_id)).fetchone()["id"]
+        con.execute("""INSERT INTO predicciones_seleccion (prediccion_id, seleccion, origen, p_modelo, p_modelo_sin_ajuste, p_push, p_mercado, metodo_devig, p_mercado_consenso, alpha,
+                           alpha_calibrado, p_adj) VALUES (%s, '1X2:1', 'produccion', 0.5, 0.5, 0, 0.5, 'shin', %s, 0, false, 0.5)""", (pid, consenso))
+    de_mercado(dos, {"_solo_mercado": True}, True)
+    de_mercado(tres, {"_solo_mercado": False, "_selecciones": {"alpha": 0.3}}, False)
+    mezcla = ticket([uno, dos, tres])
+    assert origen(mezcla)[1:] == [("modelo", "modelo propio"), ("derivada", "derivada del mercado, sin Pinnacle"), ("derivada", "derivada: mercado 70% · modelo 30%")]
+    assert (mezcla["origen"], mezcla["origen_texto"]) == (None, "modelo propio; derivada del mercado, sin Pinnacle; derivada: mercado 70% · modelo 30%")
+    sin_prediccion = con.execute("SELECT id FROM partidos p WHERE NOT EXISTS (SELECT 1 FROM predicciones x WHERE x.partido_id = p.id) ORDER BY id LIMIT 1").fetchone()["id"]
+    parte = ticket([uno, sin_prediccion])
+    assert origen(parte) == [(None, "modelo propio; en 1 de 2 partidos no quedó guardado"), ("modelo", "modelo propio"), (None, "no quedó guardado")]
+
+
+@pytest.mark.parametrize("pred,origen", [
+    (None, None), ({"solo_mercado": None, "alpha": 0.0, "consenso": False}, None), ({"solo_mercado": False, "alpha": 0.0, "consenso": True}, "modelo"),
+    ({"solo_mercado": True, "alpha": 0.0, "consenso": False}, "derivada")], ids=["sin_prediccion", "sin_marca", "propio", "solo_mercado"])
+def test_sin_con_que_saberlo_el_origen_no_se_supone(pred, origen):
+    from golmodel.servicios import vistas
+    r = vistas._origen_v3(pred)
+    assert r["origen"] == origen and (r["origen_texto"] == "no quedó guardado") == (origen is None)
+
+
 def test_una_abstencion_no_aparece_como_parlay_pero_si_como_decision(con):
     from datetime import date as _d
     from golmodel.servicios import vistas

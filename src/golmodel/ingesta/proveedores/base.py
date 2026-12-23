@@ -1,10 +1,14 @@
 """Contrato común de proveedores y jerarquía de errores."""
 from __future__ import annotations
 
+import logging
+import traceback
 from abc import ABC, abstractmethod
 from typing import Any, ClassVar
 
 from golmodel.ingesta.tipos import Capacidad, Solicitud
+
+log = logging.getLogger(__name__)
 
 
 class ErrorProveedor(Exception):
@@ -24,19 +28,33 @@ class ErrorTransitorio(ErrorProveedor):
 
 
 class ErrorPermanente(ErrorProveedor):
-    """401/403/404 o respuesta inválida: el proveedor queda fuera por más tiempo."""
+    """404, redirección que no se sigue o respuesta inválida: repetir lo mismo no sirve. Descansa solo lo que se pidió, no el proveedor."""
 
 
 class ErrorPlan(ErrorPermanente):
-    """El plan gratis no cubre lo pedido (temporada, liga o endpoint)."""
+    """401/403, o el plan no cubre lo pedido (temporada, liga o endpoint): el proveedor queda fuera por más tiempo."""
 
 
 class ErrorFormato(ErrorPermanente):
     """La respuesta cambió de formato: hay que revisar el parser."""
 
 
+def no_se_entendio(proveedor: str, err: Exception) -> ErrorFormato:
+    """El error de un parser, sin su texto: puede traer parte de la respuesta (R28). Dónde falló queda en el registro, por si el error es nuestro."""
+    log.error("Proveedor %s: respuesta mal formada (%s)\n%s", proveedor, type(err).__name__, "".join(traceback.format_tb(err.__traceback__)))
+    return ErrorFormato(proveedor, f"respuesta mal formada: {type(err).__name__}")
+
+
 class SinPresupuesto(ErrorProveedor):
     """No quedan requests/créditos fuera de la reserva. No cuenta como falla."""
+
+
+class Incompletos(list):
+    """Lo que sí entregó un proveedor cuando le faltó una parte. `aviso` dice qué faltó: la cadena lo pasa a quien pidió los datos."""
+
+    def __init__(self, datos: list[Any], aviso: str):
+        super().__init__(datos)
+        self.aviso = aviso
 
 
 class Proveedor(ABC):

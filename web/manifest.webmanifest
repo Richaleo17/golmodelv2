@@ -1,7 +1,7 @@
 {
   "name": "GolModel",
   "short_name": "GolModel",
-  "description": "Probabilidades calibradas de fútbol, ticket V3 y valor sin margen.",
+  "description": "Probabilidades de fútbol que dicen de dónde salen, y ticket V3.",
   "lang": "es",
   "start_url": "/app/",
   "scope": "/app/",

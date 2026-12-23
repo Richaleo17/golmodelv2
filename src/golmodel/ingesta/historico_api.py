@@ -7,13 +7,19 @@ que entrega una temporada fija los nombres canónicos de sus equipos; las demás
 """
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from datetime import date, datetime, timezone
+
+import psycopg
 
 from golmodel import repositorio as repo
 from golmodel.ingesta.normalizacion import ResolverEquipos, clave, registrar_temporada, semillas
 from golmodel.ingesta.proveedores.cadena import Cadena, Interruptor
 from golmodel.ingesta.proveedores.football_data_csv import CODIGOS
 from golmodel.ingesta.tipos import Calidad, Capacidad, Solicitud
+
+log = logging.getLogger(__name__)
 
 # Intentos automáticos desde el pipeline: uno por liga y día (no quemar el límite diario de API-Football).
 _INTENTOS: dict[str, date] = {}
@@ -51,11 +57,16 @@ def _equipo(conn, resolver: ResolverEquipos, fuente: str, nombre: str, liga: dic
 
 def cargar_historico_api(conn, cadena_resultados, codigo: str, anios: list[int], *,
                          resolver: ResolverEquipos | None = None) -> dict:
-    """Carga las temporadas `anios` (año de inicio). Devuelve un resumen por temporada; nunca lanza por una
-    temporada que ninguna fuente entregue (queda en el resumen)."""
+    """Carga las temporadas `anios` (año de inicio). Devuelve un resumen por temporada; nunca lanza por una que ninguna fuente
+    entregue o que la base rechace: queda en el resumen y las demás se guardan. `fallaron`: las que vale la pena volver a pedir."""
     liga = repo.ligas(conn)[codigo]
     resolver = resolver or ResolverEquipos(conn)
-    res: dict = {"partidos": 0, "temporadas": {}, "avisos": []}
+    res: dict = {"partidos": 0, "temporadas": {}, "avisos": [], "fallaron": []}
+
+    def fallo(y: int, motivo: str) -> None:
+        res["temporadas"][y] = motivo
+        res["avisos"].append(f"Histórico {codigo} {y}: {motivo}")
+        res["fallaron"].append(y)
     for y in anios:
         # Interruptor PROPIO por temporada: el plan gratis de API-Football rechaza la temporada en curso («try from 2022
         # to 2024») y ese ErrorPlan pausa al proveedor 24 h en el interruptor compartido. Aquí una temporada fuera del
@@ -63,23 +74,35 @@ def cargar_historico_api(conn, cadena_resultados, codigo: str, anios: list[int],
         cad = Cadena(Capacidad.RESULTADOS, cadena_resultados.eslabones, interruptor=Interruptor(),
                      presupuestos=cadena_resultados.presupuestos)
         r = cad.obtener(Solicitud(Capacidad.RESULTADOS, codigo, temporada=f"{y}-Apertura"))
+        if r.falla and not r.por_plan:
+            fallo(y, r.falla)
+            continue
         if r.calidad is Calidad.SIN_DATOS:
             res["temporadas"][y] = "sin datos"
             res["avisos"] += r.avisos
             continue
         eq = r.calidad is not Calidad.DEGRADADA
         n = sin = 0
-        for ext in r.datos:
-            if ext.estado != "finalizado" or ext.goles_local is None:
-                continue
-            temp = repo.temporada_de(liga, ext.inicio)
-            lid = _equipo(conn, resolver, r.proveedor, ext.local, liga, temp)
-            vid = _equipo(conn, resolver, r.proveedor, ext.visitante, liga, temp)
-            if lid is None or vid is None or lid == vid:
-                sin += 1
-                continue
-            repo.upsert_partido(conn, liga, ext, lid, vid, equivalente=eq)
-            n += 1
+        try:
+            with conn.transaction():                       # si la base rechaza un partido, se deshace solo esta temporada
+                for ext in r.datos:
+                    if ext.estado != "finalizado" or ext.goles_local is None:
+                        continue
+                    temp = repo.temporada_de(liga, ext.inicio)
+                    lid = _equipo(conn, resolver, r.proveedor, ext.local, liga, temp)
+                    vid = _equipo(conn, resolver, r.proveedor, ext.visitante, liga, temp)
+                    if lid is None or vid is None or lid == vid:
+                        sin += 1
+                        continue
+                    repo.upsert_partido(conn, liga, ext, lid, vid, equivalente=eq)
+                    n += 1
+        except psycopg.OperationalError:                   # la base se cortó (`db.CORTES`) o se fue: no es la temporada
+            raise
+        except Exception as e:                             # noqa: BLE001
+            log.exception("Histórico %s %s: se deshace solo esa temporada", codigo, y)
+            fallo(y, f"no se pudo guardar ({type(e).__name__})")
+            vars(resolver).update(vars(ResolverEquipos(conn)))        # recordaba equipos y nombres que se deshicieron
+            continue
         res["temporadas"][y] = f"{n} partidos ({r.proveedor})" + (f", {sin} sin equipo" if sin else "")
         res["partidos"] += n
         res["avisos"] += r.avisos
@@ -87,14 +110,22 @@ def cargar_historico_api(conn, cadena_resultados, codigo: str, anios: list[int],
     return res
 
 
-def autocargar(conn, cadena_resultados, liga: dict, n_temporadas: int, hoy: date, resolver: ResolverEquipos) -> dict | None:
-    """Desde «Actualizar datos»: si una liga sin CSV no tiene histórico, lo carga (una vez al día como máximo)."""
+def autocargar(conn, cadena_resultados, liga: dict, n_temporadas: int, hoy: date, resolver: ResolverEquipos, *,
+               al_guardar: Callable[[Callable[[], None]], None] = lambda anotar: anotar()) -> dict | None:
+    """Desde «Actualizar datos»: si una liga sin CSV no tiene histórico, lo carga (una vez al día como máximo).
+    al_guardar: recibe la función que anota el intento del día; quien confirma después la llama solo si lo cargado quedó guardado. Con una
+    temporada que falló no hay nada que anotar: quien pulse el botón la vuelve a pedir."""
     if cadena_resultados is None or not necesita_historico_api(liga["codigo"]) or _INTENTOS.get(liga["codigo"]) == hoy:
         return None
     n = conn.execute("SELECT count(*) AS n FROM partidos WHERE liga_id = %s AND estado = 'finalizado'",
                      (liga["id"],)).fetchone()["n"]
     if n >= MIN_FINALIZADOS:
         return None
-    _INTENTOS[liga["codigo"]] = hoy
-    return cargar_historico_api(conn, cadena_resultados, liga["codigo"], anios_temporada(n_temporadas),
-                                resolver=resolver)
+    res = cargar_historico_api(conn, cadena_resultados, liga["codigo"], anios_temporada(n_temporadas),
+                               resolver=resolver)
+
+    def anotar() -> None:
+        _INTENTOS[liga["codigo"]] = hoy
+    if not res["fallaron"]:
+        al_guardar(anotar)
+    return res

@@ -6,9 +6,11 @@ equipos. Gratis (sin presupuesto) y se refresca una vez al día: completa si la 
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime
 
 import pandas as pd
+import psycopg
 
 from golmodel import repositorio as repo
 from golmodel.ingesta.proveedores.football_data_csv import CODIGOS, leer_csv, ruta_csv
@@ -66,14 +68,16 @@ def guardar(conn, liga: dict, filas: pd.DataFrame) -> dict:
     return {"guardadas": n, "sin_partido": sin}
 
 
-def autocargar(conn, http, cfg: dict, liga: dict, hoy: date, ahora: datetime) -> dict | None:
-    """Una vez al día por liga con córners: completa el histórico si hay poco; si no, refresca la temporada en curso."""
+def autocargar(conn, http, cfg: dict, liga: dict, hoy: date, ahora: datetime, *,
+               al_guardar: Callable[[Callable[[], None]], None] = lambda anotar: anotar()) -> dict | None:
+    """Una vez al día por liga con córners: completa el histórico si hay poco; si no, refresca la temporada en curso.
+    al_guardar: recibe la función que anota el intento del día; quien confirma después la llama solo si lo cargado quedó guardado. Con un archivo
+    que falló no hay nada que anotar: la corrida siguiente lo vuelve a bajar, que es gratis."""
     codigo = liga["codigo"]
     if http is None or codigo not in cfg["corners"]["ligas"] or CODIGOS.get(codigo, ("", ""))[1] != "principal":
         return None
     if _INTENTOS.get(codigo) == hoy:
         return None
-    _INTENTOS[codigo] = hoy
     # n = partidos con TARJETAS cargadas: así la primera vez tras agregar tarjetas se recarga todo el histórico de la liga
     n = conn.execute("""SELECT count(*) AS n FROM estadisticas_partido e JOIN partidos p ON p.id = e.partido_id
                         WHERE p.liga_id = %s AND e.amarillas_local IS NOT NULL""", (liga["id"],)).fetchone()["n"]
@@ -83,12 +87,21 @@ def autocargar(conn, http, cfg: dict, liga: dict, hoy: date, ahora: datetime) ->
     for y in anios:
         try:
             texto = http.get(ruta_csv(codigo, y), costo=0).text
-            r = guardar(conn, liga, leer(texto, codigo))
+            filas = leer(texto, codigo)
+            with conn.transaction():                     # si la base rechaza una fila, se deshace solo este archivo
+                r = guardar(conn, liga, filas)
+        except psycopg.OperationalError:                 # la base se cortó (`db.CORTES`) o se fue: no es el archivo
+            raise
         except Exception as e:                           # noqa: BLE001 — un archivo malo no tumba el resto
             res["avisos"].append(f"Estadísticas {codigo} {y}: {type(e).__name__}")
             continue
         res["guardadas"] += r["guardadas"]
         res["sin_partido"] += r["sin_partido"]
         res["archivos"] += 1
+
+    def anotar() -> None:
+        _INTENTOS[codigo] = hoy
+    if not res["avisos"]:
+        al_guardar(anotar)
     return res
 

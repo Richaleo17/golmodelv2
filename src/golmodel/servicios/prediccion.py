@@ -326,9 +326,8 @@ def _factores_club(cfg: dict, partido: dict):
                 ps._CACHE["clima"] = Clima()
             t_sede = ps._CACHE["clima"].temperatura(sedes[loc]["lat"], sedes[loc]["lon"], partido["inicio"])
             t_vis = ps._CACHE["clima"].media_dia(sedes[vis]["lat"], sedes[vis]["lon"], partido["inicio"])
-        f = fp.calcular(loc, vis, sedes, cf, temp_sede=t_sede, temp_casa_visitante=t_vis, motivacion=mot, bajas=baj)
-        k = float(cf.get("escala_clubes", 0.5))          # el Dixon-Coles del club ya absorbe parte (juega ahí cada 15 días)
-        f.mult_local, f.mult_visitante = 1 + (f.mult_local - 1) * k, 1 + (f.mult_visitante - 1) * k
+        f = fp.calcular(loc, vis, sedes, cf, temp_sede=t_sede, temp_casa_visitante=t_vis, motivacion=mot, bajas=baj,
+                        escala=float(cf.get("escala_clubes", 0.5)))          # el Dixon-Coles del club ya absorbe parte (juega ahí cada 15 días)
         return f if f.razones else None
     except Exception:                                             # noqa: BLE001
         return None
@@ -446,6 +445,19 @@ class PDecision:
     origen: str                 # 'propia': tiene p_adj, la condición del motor para apostarla · 'derivada': de las λ de mercado · 'modelo'
     alpha_calibrado: bool       # sin contar el recargo de la doble oportunidad, que suma dos selecciones
     umbral: Umbral
+
+
+def procedencia(origen: str, alpha: float = 0.0, consenso: bool = False) -> dict:
+    """De dónde sale una probabilidad. `origen`: «mercado» (tiene precio propio en las casas), «derivada» (se calcula con las λ de esos precios)
+    o «modelo» (solo el modelo propio). `alpha`: cuánto pesa el modelo en las dos primeras. `consenso`: sin la casa de referencia."""
+    if origen == "modelo":
+        return {"origen": origen, "origen_texto": "modelo propio"}
+    pesos = f"mercado {1 - alpha:.0%} · modelo {alpha:.0%}" if alpha > 0 else ""
+    if origen == "derivada":
+        texto = f"derivada: {pesos}" if pesos else "derivada del mercado"
+    else:
+        texto = pesos or "mercado"
+    return {"origen": origen, "origen_texto": texto + (", sin Pinnacle" if consenso else "")}
 
 
 def p_decision(s: str, sels: dict[str, dict], m, m_mercado, cfg: dict) -> PDecision:

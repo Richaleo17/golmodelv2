@@ -20,7 +20,9 @@ flowchart LR
 
 - Los proveedores de fútbol que se sustituyen entre sí entran en cadenas de respaldo
   (`ingesta/proveedores/registro.py`); el orden sale de `cadenas` en `config/config.yaml`. La cadena aplica el
-  interruptor y consulta el presupuesto (`ingesta/proveedores/cadena.py`).
+  interruptor y consulta el presupuesto (`ingesta/proveedores/cadena.py`). Una respuesta que el parser no entiende también
+  pasa al respaldo. Si nadie entrega el dato, `ResultadoCadena.falla` dice por qué (no se entendió, o nadie contestó) y la
+  etapa queda a medias; es `None` si contestaron que no hay ([04](04_procesos.md)).
 - Toda llamada que la app hace con `ClienteHTTP` queda en `llamadas_api` con costo y estado: las entradas le pasan el
   registrador (`repositorio.py::registrador_api`).
 - ESPN y FotMob usan `ClienteHTTP`, pero van fuera de cadena porque no tienen sustituto equivalente.
@@ -32,7 +34,8 @@ En `src/golmodel/`, la única librería de red es `httpx` y solo la importa `ing
 usa `ClienteHTTP`. Así toda llamada tiene tiempo límite, reintentos y fila en `llamadas_api`.
 `timeout_s` es de cada lectura. `plazo_total_s` es de la llamada completa, con sus intentos, esperas y redirecciones: se
 revisa en cada bloque del cuerpo, y al pasarse es un `ErrorTransitorio` (los encabezados solo tienen el límite de cada
-lectura). Sin pedirlo son cuatro veces `timeout_s`, donde caben los tres intentos. Una etapa no se interrumpe desde fuera: su duración es la suma de sus llamadas.
+lectura). Ante un 429 se espera lo que pida `Retry-After`, hasta 30 s. Una respuesta que llega ilegible no se vuelve a pedir: ya
+se cobró. Sin pedirlo son cuatro veces `timeout_s`, donde caben los tres intentos. Una etapa no se interrumpe desde fuera: su duración es la suma de sus llamadas.
 **Se cumple hoy: en parte** (3 excepciones conocidas).
 
 ### R28 · La puerta no entrega secretos
@@ -81,7 +84,7 @@ Estado: reservado. Cómo se vigila: [reglas reservadas en la prueba](09_proceso_
 2. Si sustituye o respalda a otro en una capacidad del fútbol, entra en `EQUIVALENCIA`
    (`ingesta/proveedores/registro.py`): la configuración solo puede reordenar o quitar proveedores aprobados ahí.
 3. «No hay datos» y «falló» son respuestas distintas. Un fallo nunca se convierte en vacío en silencio: se registra y se
-   avisa.
+   avisa. Si solo faltó una parte, el proveedor devuelve `Incompletos` (`ingesta/proveedores/base.py`) con lo que sí obtuvo.
 4. **(objetivo)** Un mismo nombre en `llamadas_api` no mezcla deportes ni usos.
 5. Proveedor nuevo = ADR (ver [README](README.md)) y fila en `docs/proveedores.md`.
 

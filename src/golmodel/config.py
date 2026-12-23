@@ -116,7 +116,8 @@ ESQUEMA: dict[str, Any] = {
     "elo_clubes": {"activo": SINO, "min_partidos": CUENTA0, "min_partidos_liga": CUENTA0, "frac_validacion": _num(sobre=0, maximo=0.9),
                    "mejora_min": NO_NEG, "parametros": {"k": POSITIVO, "hfa_inicial": NUM, "hfa_memoria": POSITIVO, "inicial": POSITIVO,
                                                         "regresion_temporada": PROB}},
-    "auto": {"activo": SINO, "todo_hora": HORA, "hora_inicio": HORA, "hora_fin": HORA, "cuotas_cada_min": POSITIVO, "cuotas_cerca_min": POSITIVO,
+    "auto": {"activo": SINO, "todo_hora": HORA, "reintento_min": NO_NEG, "reintentos_max": CUENTA0, "semanal_hora": HORA,
+             "hora_inicio": HORA, "hora_fin": HORA, "cuotas_cada_min": POSITIVO, "cuotas_cerca_min": POSITIVO,
              "horas_cerca": NO_NEG, "otros_deportes": SINO, "alineaciones": SINO, "alineaciones_cada_min": POSITIVO,
              "alineaciones_ventana_min": POSITIVO,
              "previa": {"activo": SINO, "minutos_antes": POSITIVO, "minutos_min": NO_NEG, "agrupar_min": NO_NEG, "horizonte_cuotas_min": POSITIVO,
@@ -212,6 +213,9 @@ ESQUEMA: dict[str, Any] = {
     "nba": {"activo": SINO, "dias": CUENTA, "max_jugadores": CUENTA0},
     "api": {"max_cuerpo_kb": {"general": CUENTA, "boleto": CUENTA}},
     "db": {"limites": {"sentencia_s": POSITIVO, "candado_s": POSITIVO}},
+    # Se da señal cada minuto: con un margen menor de 2 minutos habría avisos falsos.
+    "salud": {"umbral_min": {"cierre": _num(2), "auto": _num(2), "auto_en_etapa": _num(2)}, "memoria_mb": _num(sobre=0, nulo=True),
+              "memoria_max_pct": _num(sobre=0, maximo=100)},
 }
 
 ESQUEMA_V3: dict[str, Any] = {

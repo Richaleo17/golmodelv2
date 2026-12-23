@@ -19,6 +19,7 @@ from golmodel.modelos import selecciones_modelo as sm
 from golmodel.modelos.combinacion import matriz_mercado
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import CONDICIONES, PUSH, probabilidad
+from golmodel.momios import momio_minimo
 from golmodel.motor import dependencia as dep
 from golmodel.motor import dependencia_v2 as dv2
 from golmodel.servicios import boleto as bo
@@ -268,6 +269,47 @@ def test_la_nota_dice_de_donde_sale_la_probabilidad_igual_que_el_diario(con, cfg
         assert f["p_mostrar"] == pytest.approx(de_las_casas)
 
 
+@pytest.mark.parametrize("alpha, sels, origen, texto", [
+    (0.0, ("1X2:1",), "mercado", "mercado"), (0.2, ("1X2:1",), "mercado", "mercado 80% · modelo 20%"),
+    (0.0, ("1X2:1", "OU:2.5:over"), "derivada", "derivada del mercado"), (0.2, ("1X2:1", "OU:2.5:over"), "derivada", "derivada: mercado 80% · modelo 20%"),
+    (0.0, ("OU:4.5:over",), "derivada", "derivada del mercado")])
+def test_cada_pierna_dice_el_origen_de_su_probabilidad(con, cfg, alpha, sels, origen, texto):  # noqa: F811
+    p, t = _partidos(con, _dia(con))[0], _despues(con)
+    _predecir(con, p["id"], MODELO, MERCADO, alpha=alpha, creada=t)
+    r = bo.analizar(con, cfg, _cfg(), t, [_leg(p, x, 2.10) for x in sels], cuota_total=3.0)
+    f = r["piernas"][0]
+    assert (f["origen"], f["origen_texto"]) == (origen, texto)
+    cambios = [x for b in (r["conjunta"], r["independiente"]) if b for x in b["sugerencias"] if x["tipo"] == "bajar"]
+    assert (cambios or len(sels) > 1) and all(x["origen"] in ("mercado", "derivada") and x["origen_texto"] for x in cambios)
+
+
+def test_una_pierna_de_selecciones_dice_cuanto_pesa_el_modelo(con, cfg, monkeypatch):  # noqa: F811
+    p, c, t, *_ = _nacional(con, cfg, monkeypatch, alpha=0.35)
+    de = {s: bo.analizar(con, c, _cfg(), t, [_leg(p, s, 2.10)])["piernas"][0]["origen_texto"] for s in ("1X2:1", "OU:4.5:under")}
+    assert de == {"1X2:1": "mercado 65% · modelo 35%", "OU:4.5:under": "derivada: mercado 65% · modelo 35%"}
+
+
+@pytest.mark.parametrize("de_consenso", ["1X2:1", "OU:2.5:over"])
+def test_una_pierna_sin_la_casa_de_referencia_lo_dice(de_consenso):
+    """La de una selección con precio, por su precio; la derivada, por los precios de los que sale."""
+    filas = {s: {"p_adj": 0.5, "alpha": 0.0, "p_mercado_consenso": s == de_consenso} for s in ("1X2:1", "OU:2.5:over")}
+    de = {s: bo._origen(s, sels=filas, cfg={"mercado": {"alpha_por_defecto": 0.0}}, alpha_extra=0.0)["origen_texto"]
+          for s in (("1X2:1",), ("OU:2.5:over",), ("1X2:1", "OU:2.5:over"), ("OU:4.5:under",), ("BTTS:si",))}
+    assert de == {("1X2:1",): "mercado" + ", sin Pinnacle" * (de_consenso == "1X2:1"), ("OU:2.5:over",): "mercado" + ", sin Pinnacle" * (de_consenso == "OU:2.5:over"),
+                  **{s: "derivada del mercado, sin Pinnacle" for s in (("1X2:1", "OU:2.5:over"), ("OU:4.5:under",), ("BTTS:si",))}}
+
+
+def test_una_linea_fuera_del_catalogo_no_dice_que_es_solo_de_las_casas_si_pesa_el_modelo(con, cfg):  # noqa: F811
+    p, t = _partidos(con, _dia(con))[0], _despues(con)
+    _predecir(con, p["id"], MODELO, MERCADO, creada=t)
+    def pierna(alpha):
+        c = {**cfg, "mercado": {**cfg["mercado"], "alpha_por_defecto": alpha}}
+        return bo.analizar(con, c, _cfg(), t, [_leg(p, "OU:4.5:under", 1.20)])["piernas"][0]
+    solo, mezcla = pierna(0.0), pierna(0.2)
+    assert "sacada de las cuotas de las casas (sin margen)" in solo["nota"] and solo["fuente"] is None
+    assert "mercado 80% · modelo 20%" in mezcla["nota"] and "sacada de las cuotas" not in mezcla["nota"] and "modelo 20%" in mezcla["fuente"]
+
+
 # ------------------------------------------------------------------ sin matriz de mercado y sin mercado
 def test_matriz_no_usable_reescala_la_conjunta(con, cfg):  # noqa: F811
     ps = _partidos(con, _dia(con))[:2]
@@ -318,6 +360,20 @@ def test_sin_p_de_decision_no_hay_ev_ni_stake(con, cfg, sels, con_casas):  # noq
 
 
 # ------------------------------------------------------------------ dinero después de impuestos
+def _minima_hacia_arriba(x, exacta):
+    """Los tres campos de toda cuota mínima: la exacta, que sigue también en su campo de siempre, y las dos que se pintan."""
+    assert (x["cuota_min"], x["cuota_min_mostrar"], x["momio_min"]) == (exacta, *momio_minimo(exacta))
+    assert exacta <= x["cuota_min_mostrar"] < exacta + 0.01
+
+
+@pytest.mark.parametrize("p, exacta, mostrar, momio", [(0.5109, 2.1047, 2.11, 111), (0.37, 2.9061, 2.91, 191), (0.8, 1.3441, 1.35, -290)])
+def test_la_minima_del_boleto_completo_se_muestra_hacia_arriba(p, exacta, mostrar, momio):
+    fila = {"partido": "A vs B", "p_mostrar": p, "selecciones": ["1X2:1", "OU:1.5:over"]}
+    _, cm = bo._bloque_independiente([(fila, None)], None, None, perfil=MX)
+    assert cm["cuota_justa"] == pytest.approx(exacta, abs=1e-4) and (cm["cuota_min_mostrar"], cm["momio_min"]) == (mostrar, momio)
+    assert p * 0.93 * cm["cuota_min_mostrar"] >= 1                                        # a la cuota que se lee, no se pierde
+
+
 def test_el_impuesto_va_una_vez_sobre_el_pago_del_boleto(con, cfg, monkeypatch, tmp_path):  # noqa: F811
     ps = _partidos(con, _dia(con))[:3]
     for p in ps:
@@ -327,6 +383,7 @@ def test_el_impuesto_va_una_vez_sobre_el_pago_del_boleto(con, cfg, monkeypatch, 
     c = r["conjunta"]
     assert c["ev_media"] == pytest.approx(c["p_media"] * 15.0 * 0.93 - 1) and c["ev_conservador"] == pytest.approx(c["p_conservadora"] * 15.0 * 0.93 - 1)
     assert c["cuota_justa_conservadora"] == pytest.approx(1 / c["p_conservadora"] / 0.93)
+    _minima_hacia_arriba(c, c["cuota_justa_conservadora"])
     assert all(x["cuota"] == pytest.approx(6.0) and x["ev_conservador"] == pytest.approx(x["p_conservadora"] * 6.0 * 0.93 - 1) for x in c["sin_cada_partido"])
     cm = r["completo"]
     assert cm is None                                                                     # todo va por el motor V3: no hay resumen aproximado
@@ -347,6 +404,8 @@ def test_el_resumen_aproximado_tambien_va_despues_de_impuestos(con, cfg):  # noq
     c, cm = r["conjunta"], r["completo"]
     assert cm["ev_media"] == pytest.approx(cm["p_media"] * 11.7 * 0.93 - 1) and cm["ev_conservador"] == pytest.approx(cm["p_conservadora"] * 11.7 * 0.93 - 1)
     assert cm["cuota_justa"] == pytest.approx(1 / cm["p_media"] / 0.93) and c["ev_conservador"] > UMBRAL
+    _minima_hacia_arriba(cm, cm["cuota_justa"])
+    _minima_hacia_arriba(c, c["cuota_justa_conservadora"])
     _sin_stake(c, "solo se calculó una parte de tu boleto")                                # el bloque V3 no es el boleto que se apuesta
 
 

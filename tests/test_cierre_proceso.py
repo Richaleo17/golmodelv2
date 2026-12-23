@@ -22,11 +22,12 @@ from psycopg.conninfo import make_conninfo
 from golmodel import db, migraciones
 from golmodel.config import cargar
 from golmodel.ingesta.proveedores.base import ErrorTransitorio
+from golmodel.ingesta.proveedores.cadena import Eslabon
 from golmodel.ingesta.tipos import Capacidad
 from golmodel.jobs import cierre as job
 from golmodel.servicios import cierre
 from tests.test_cierre_job import AHORA, INICIO, _cadenas, _con_cuota_de_cierre, _cuota, _estado, _programar, conn  # noqa: F401
-from tests.test_integracion import dsn  # noqa: F401
+from tests.test_integracion import Falso, dsn  # noqa: F401
 
 RAIZ = Path(__file__).resolve().parents[1]
 TOPE_S = 60                                                  # solo se agota si algo se atoró
@@ -282,6 +283,27 @@ def test_los_partidos_que_dan_error_no_les_quitan_el_turno_a_los_demas(dsn, conn
     s = proceso(responder)
     assert job.un_ciclo(s) == {"ok": 0, "fallido": 0, "reintentar": 2}
     assert job.un_ciclo(s) == {"ok": 4, "fallido": 0, "reintentar": 2}
+
+
+def test_si_el_respaldo_da_la_cuota_no_cuenta_como_falla(dsn, conn, proceso):  # noqa: F811
+    """El primero de la cadena está caído y el segundo contesta: la vuelta no se corta. Cuando tampoco contesta el segundo, sí."""
+    partidos, consultas = _programar(conn, 8), []
+    sin_respaldo = {p["odds_api_id"] for p in partidos[5:]}
+
+    def respaldo(ext):
+        consultas.append(ext)
+        if ext in sin_respaldo:
+            raise ErrorTransitorio("api_football", "HTTP 503")
+        return [_cuota(ext)]
+
+    def caido(ext):
+        raise ErrorTransitorio("odds_api", "HTTP 503")
+
+    s = proceso(caido)
+    segundo = Falso("api_football", {Capacidad.CUOTAS_CIERRE}, lambda sol: respaldo(sol.ids_partido["odds_api"]))
+    s.cadenas[Capacidad.CUOTAS_CIERRE].eslabones.append(Eslabon(segundo))
+    assert job.un_ciclo(s) == {"ok": 5, "fallido": 0, "reintentar": 2} and len(consultas) == 7
+    assert _estado(dsn, partidos) == [("ok", 1)] * 5 + [("pendiente", 1)] * 2 + [("pendiente", 0)]
 
 
 # ------------------------------------------------------------------ apagarse

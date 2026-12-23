@@ -28,6 +28,8 @@ TIPOS_FUTBOL = ("actualizar_todo", "solo_cuotas", "solo_alineaciones", "recalcul
 CANDADOS = {**dict.fromkeys(TIPOS_FUTBOL, CLAVE_BLOQUEO),
             "nfl": 727_110, "nba": 727_111, "tenis": 727_112, "tenis_calendario": 727_112, "parlays_registro": 727_113}
 CLAVE_CIERRE = 727_120    # el proceso de cuotas de cierre, que no deja fila en `ejecuciones`
+# Cada cuánto pregunta la base si sigue ahí quien tiene un candado. Si se perdió la red sin despedirse, lo suelta a los 3 minutos, no a las 2 horas.
+SIGUE_AHI = {"tcp_keepalives_idle": 60, "tcp_keepalives_interval": 20, "tcp_keepalives_count": 6}
 
 
 class Ocupado(Exception):
@@ -38,8 +40,9 @@ class SinRespuesta(psycopg.OperationalError):
     """La base no contestó a tiempo ni cortó la sentencia. La conexión queda cerrada y no se sabe si lo último se guardó."""
 
 
-# Con lo que termina una sentencia que pasó de su límite: la cortó la base (por tiempo o por esperar una fila) o se dejó de esperar.
-CORTES = (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable, SinRespuesta)
+# Con lo que termina una sentencia que pasó de su límite: la cortó la base (por tiempo, por esperar una fila o porque dos se esperaban entre sí) o se
+# dejó de esperar.
+CORTES = (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected, SinRespuesta)
 
 
 def _hasta(gen: Generator, limite: float) -> Generator:
@@ -128,9 +131,11 @@ def espera_corta(conn: psycopg.Connection, segundos: float) -> Iterator[None]:
 @contextlib.contextmanager
 def bloqueo(dsn: str | None = None, clave: int = CLAVE_BLOQUEO) -> Iterator[psycopg.Connection]:
     """Conexión dedicada que mantiene el advisory lock `clave` durante toda la ejecución; `Ocupado` si ya lo tiene otra sesión, de este proceso
-    o de otro. Es de la sesión: si el proceso muere, la base lo suelta."""
+    o de otro. Es de la sesión: si el proceso muere, o se pierde la red (`SIGUE_AHI`), la base lo suelta."""
     conn = conectar(dsn, autocommit=True)
     try:
+        for nombre, valor in SIGUE_AHI.items():
+            conn.execute("SELECT set_config(%s, %s, false)", (nombre, str(valor)))
         ok = conn.execute("SELECT pg_try_advisory_lock(%s) AS ok", (clave,)).fetchone()["ok"]
         if not ok:
             raise Ocupado("Ya hay una actualización en curso")

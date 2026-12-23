@@ -389,13 +389,15 @@ def test_la_cuota_minima_se_pinta_como_llega_del_servidor():
     js = (WEB / "app.js").read_text(encoding="utf-8")
     assert not re.search(r"\.cuota_min\b", js) and js.count(".cuota_min_mostrar") >= 2 and ".momio_min" in js
     assert js.count("${cuotaMin(") == 2 and "CUOTA MÍN. ${num(m.cuota_min_mostrar)}" in js
+    assert "cuota_justa_conservadora" not in js and not re.search(r"\bcm\.cuota_justa\b", js)                      # el boleto leído: solo la de mostrar
 
 
 def test_lo_que_no_descuenta_impuestos_lo_dice():
     """Ticket V3 sigue en bruto: cada cifra lleva el aviso, y los textos generales no prometen más de lo que hay. El boleto leído y los parlays ya son netos."""
     js = (WEB / "app.js").read_text(encoding="utf-8")
     for rotulo in ("Cuota mín. conserv. con impuestos</div>", "EV conservador después de impuestos</div>", "EV después de impuestos con ${cm.cuota_parcial",
-                   ": EV después de impuestos con la prob. media ${", '${num(cm.cuota_justa)}</div><div class="l">Cuota mín. con impuestos</div>',
+                   ": EV después de impuestos con la prob. media ${", '${num(cm.cuota_min_mostrar)}</div><div class="l">Cuota mín. con impuestos</div>',
+                   '${num(c.cuota_min_mostrar)}</div><div class="l">Cuota mín. conserv. con impuestos</div>',
                    "<th>Probabilidad</th><th>Cuota justa antes de impuestos</th>", "la cuota justa indicada, que está antes de impuestos", '<div class="l">EV antes de impuestos</div>',
                    "Este stake está calculado antes de impuestos y ya cuenta en tu tope diario."):
         assert rotulo in js, rotulo

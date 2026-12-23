@@ -999,3 +999,63 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **ESPN ya da los resultados de la Champions femenil** (`uefa.wchampions`). Se puede activar antes o después del guion: ESPN no crea partidos, y sus
   nombres llevan «Femenil» antes de buscarse, así que no encuentran a un club varonil.
 * **Tabla de nombres de la Femenil:** dos canónicos no eran el nombre de ningún equipo (Guadalajara y Pumas). Ahora sí, y una prueba lo cuida.
+
+### 2026-12-22 (q) · La agenda del automático no se atasca ni repite lo que cuesta
+
+* **Motivo:** si el contenedor moría a media corrida, la fila seguía «en curso» y no empezaba otra en tres horas. Una completa en error se repetía cada
+  minuto, y una a medias no se repetía en todo el día. Por la mañana se consultaban las cuotas dos veces seguidas, y la calibración semanal dejaba
+  esperando una hora a las cuotas y las previas.
+* **Corridas sin proceso:** cada vuelta cierra las que llevan más de 2 minutos sin nadie que tenga su candado, y relanza la completa donde iba. Lo mismo
+  si se cae la base: cuando vuelve, la corrida deja de estorbar en 2 o 3 minutos. `GET /estado` ya no escribe: solo las cuenta.
+* **Reintentos:** 15 minutos después de terminar, hasta 3 al día, y solo lo que falló (`auto.reintento_min`, `auto.reintentos_max`).
+* **Créditos:** no se repite antes de su turno nada que ya los pudo gastar: ni la consulta general de cuotas, ni la NFL, ni el tenis. La excepción es la
+  consulta que murió con su proceso, que no guardó nada: se repite una vez.
+* **Calibración semanal:** a las 02:00 (`auto.semanal_hora`), sola, cada 7 días de calendario. Antes caía al octavo día, porque contaba desde que terminó
+  la anterior. Con el botón «Actualizar datos» se hace como siempre, si ya toca.
+* **El botón dice la verdad:** contesta 202 cuando la corrida ya empezó, y 409 si hay otra. Antes podía contestar 202 y dejar una corrida en error.
+* **Datos ya guardados:** no se tocan, y no lleva migración: la fila nace con el candado tomado, así que no puede haber dos.
+
+### 2026-12-22 (r) · La app pinta el dinero, no lo calcula
+
+* **Qué cambia:** las cuotas justas de córners, jugadores, NBA, NFL y tenis, y el momio americano de tenis, las calcula el servidor. La app solo
+  multiplica el monto que escribe la persona por lo que se cobra o se gana por unidad.
+* **Los números son los mismos.** El momio americano redondea al más cercano y, a la mitad exacta, al de mayor número, como ya lo hacía la app.
+* **Un cambio de redondeo:** las dos cuotas mínimas de «Analizar mi boleto» se leen redondeadas hacia arriba, como en las demás pantallas. Con 51.09 %
+  el mínimo es 2.1047: se leía 2.10, que ya pierde, y ahora 2.11.
+* **La API solo agrega campos.** Una app anterior funciona igual con el servidor nuevo. Una nueva con el servidor anterior muestra «—» en esas cuotas
+  hasta que termina el despliegue.
+* **En pantalla:** un monto negativo se lee «-$6.07» y el ejemplo del momio cabe completo en un celular de 375 px. La nota de córners y tarjetas ya no
+  menciona al árbitro, que no entra en el partido que se predice.
+
+### 2026-12-23 (a) · La app avisa si uno de sus procesos deja de trabajar
+
+* **Motivo:** si el proceso de cierre o el hilo automático se quedaban atorados, nadie se enteraba hasta que faltaban cuotas. Tampoco se veía cuánta
+  memoria ni cuánta base se está usando.
+* **Una tabla y no solo una consulta:** el hilo automático puede pasar horas sin nada que hacer, y eso no deja filas atrasadas que contar. Por eso cada
+  proceso reescribe su fila de `latidos`. Los cierres atrasados se cuentan además, porque un proceso puede dar señal y no estar tomando cuotas.
+* **Sin falsas alarmas:** el margen es por proceso, y mayor si la última señal dice que va a la mitad de una etapa. Un aviso que suena sin motivo deja
+  de leerse.
+* **Solo avisa:** la sonda que mira Render sigue sin consultar nada. Reiniciar la app por un aviso podría dejarla reiniciándose sin fin.
+* **Costo medido:** unos 3,500 latidos al día, de 0.1 ms cada uno en la base de pruebas; la tabla no pasa de 32 kB. Leer la memoria y el tamaño de la
+  base suma menos de 1 ms a `/estado`.
+* **El tamaño de la base no tiene aviso:** el espacio contratado no está en el repositorio. Con ese dato se le puede poner un tope.
+* **La última actualización completa** se muestra etapa por etapa: antes, la calibración semanal o un reintento de una sola etapa parecían la completa.
+
+### 2026-12-23 (b) · Cada porcentaje dice de dónde sale
+
+* **Origen:** cada probabilidad de fútbol llega con `origen` y `origen_texto`: mercado, derivada del mercado o modelo propio, y cuánto pesa cada uno. Si
+  faltó Pinnacle, dice que es un consenso.
+* **Ninguna probabilidad cambia.** Los factores de club decían el efecto entero y se aplicaba una fracción: ahora dicen el aplicado. Las predicciones ya
+  guardadas conservan su texto.
+* **Parlays:** la comparación con varias casas se llama así, «mismo mercado». Una jugada que las casas no cotizan ya no sale «confirmada», sino
+  «derivada»; el veto y las reservas no cambian. El registro distingue la regla nueva por su versión (`cerebro2-parlays-v2`).
+* **Confianza:** en pantalla es «DATOS x/10» y «Muy probable» sustituye a «Segura». En «solo mercado» ya no depende del historial de los equipos, que no
+  entra en esa probabilidad: por eso pueden entrar a los parlays partidos que antes quedaban fuera. Ninguno queda fuera por este cambio.
+* **Otros deportes y boleto leído:** NFL, NBA y tenis lo dicen en cada partido, y «Analizar mi boleto» en cada pierna y en cada cambio que propone. Los
+  pies que describían una sola mezcla para toda la lista se quitan: hay partidos con solo el modelo, con solo el mercado o con el momio de otra casa.
+* **Dashboard y Datos:** se quitan «vs ayer» y «días aprendiendo», que eran azar de un día a otro, y «calibrado: sí» cambia por el peso del modelo propio.
+* **Ticket V3:** dice de dónde sale su probabilidad según la predicción con la que se armó, también en los ya guardados. Si esa predicción no está, dice que
+  no quedó guardado.
+* **Avisos de las actualizaciones:** `/estado` trae en `avisos_24h` los distintos del último día, con su etapa, en cuántas corridas salieron y la hora de la
+  última vez. Antes solo se veían los de la última corrida, y hay decenas al día.
+* **La API solo agrega campos** y un valor de estado; una app anterior sigue mostrando números correctos.

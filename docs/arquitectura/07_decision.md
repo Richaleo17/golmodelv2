@@ -51,8 +51,8 @@ de excepciones de abajo.
   fórmula general, con devolución (push) o sin ella; sin devolución, `p_pierde = 1 − p_gana` y se reduce a
   `(1 + umbral) / p_gana`. La pantalla muestra su equivalente en cuota bruta de la casa (la neta entre 0.93), redondeado
   hacia arriba. Ejemplo: gana 0.50, pierde 0.30, se devuelve 0.20 y el umbral es 4%: neta 1.68, bruta 1.81.
-- **Lo que ya se cumple en el fútbol:** la cuota mínima del panel, el detalle, los mosaicos y los parlays sale de una sola
-  función, `motor/valor.py::cuota_minima`, con el umbral de cada selección. El servidor la redondea hacia arriba, en decimal
+- **Lo que ya se cumple en el fútbol:** la cuota mínima del panel, el detalle, los mosaicos, los parlays y el boleto leído sale
+  de una sola función, `motor/valor.py::cuota_minima`, con el umbral de cada selección. El servidor la redondea hacia arriba, en decimal
   y en americano (`momios.py::momio_minimo`), y las pantallas solo la pintan. EV, umbral, «con valor», Kelly y stake salen de
   la cuota neta. La cuota que se guarda y se muestra es la que publica la casa.
 - **«Analizar mi boleto»** (`servicios/boleto.py`) usa la p de decisión: las λ del mercado o, si no ajustan, la conjunta llevada
@@ -69,12 +69,13 @@ de excepciones de abajo.
 
 ## Excepciones conocidas de R29, R30 y R32
 Igual que las demás listas, solo se encogen ([README](README.md), «Cómo se cambia la arquitectura»). La prueba de
-arquitectura comprueba R29 y R30 en Python y, de R32, quién elige con una rejilla. A mano se revisan `web/app.js`, si la
-cuota va en neto y los valores fijos del YAML; el modo sombra lo comprueban las pruebas de cada calibrador.
+arquitectura comprueba R29 y R30 en Python y, de R32, quién elige con una rejilla; `web/app.js` lo comprueba
+`tests/test_pwa_no_calcula.py`. A mano se revisan si la cuota va en neto y los valores fijos del YAML; el modo sombra lo
+comprueban las pruebas de cada calibrador.
 
 | Regla | Dónde se incumple hoy |
 |---|---|
-| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py`, `web/app.js` |
+| R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py` |
 | R30 | `servicios/prediccion.py`, `servicios/sugerencias.py`, `servicios/captura.py`, `servicios/vistas.py`, `servicios/liquidacion.py`, `integracion/candidatas.py`, `integracion/mercados_extendidos.py`, `api/main.py` |
 | R32 · los elige el código en cada calibración | α de clubes (`servicios/modelo.py::calibrar_alpha`), ξ y `w_xg` (`servicios/modelo.py::calibrar`), Elo (`modelos/elo_clubes.py`) |
 | R32 · valores fijos de `config/config.yaml`, puestos antes de esta norma | α de selecciones nacionales (`selecciones_modelo.alpha`) y los demás coeficientes de `selecciones_modelo`; `modelo.xg_tiros`; la regularización (`modelo.l2_lambda_inicial`, `modelo.l2_ascendidos` y las claves `l2` de cada modelo); `mercado.metodo_devig`; `corners`, `tarjetas` y `props`; `factores_partido`, `nfl` y `tenis` |
@@ -138,6 +139,11 @@ que esté validado para apostar.
    hasta pasar su prueba prerregistrada.
 8. **Nombres.** «Cerebro 2» son dos componentes ([ADR 0010](adr/0010-dos-auditores-cerebro-2.md)): el **auditor de riesgo
    del ticket** y el **auditor de piernas**. Al escribir código, documentos o textos de pantalla, di cuál.
+9. **De dónde sale cada probabilidad del panel y del boleto leído** (`servicios/prediccion.py::procedencia`): «mercado» si esa jugada tiene
+   precio propio, «derivada» si se calcula con las λ de esos precios y «modelo» si solo la da el modelo propio. En «solo
+   mercado» nada es del modelo, salvo la mezcla de selecciones nacionales, que dice su peso.
+10. **El auditor de piernas compara precios; no da una segunda opinión**: lee el mismo mercado del que sale la probabilidad.
+    «confirmada» pide que las casas coticen esa jugada; si las dos cuentas salen de otras cuotas, el estado es «derivada».
 
 ## Las 15 invariantes
 Son **promesas del producto, no el estado del código**: ninguna tarea las debilita. Donde hoy falta algo se marca «en

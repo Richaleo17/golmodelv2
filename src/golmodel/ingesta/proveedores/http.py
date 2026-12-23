@@ -21,6 +21,7 @@ from golmodel.ingesta.proveedores.base import (
 # registrar(proveedor, endpoint, costo, http_status, restante_reportado)
 Registrador = Callable[[str, str, int, int | None, int | None], None]
 
+ESPERA_MAX_S = 30.0                                         # lo más que se espera porque un 429 lo pide
 MAX_SALTOS = 20                                             # redirecciones seguidas en una llamada
 NO_SE_ARMA = (UnicodeError, httpx.InvalidURL)               # una llave o una dirección con algo que no se puede enviar
 _NOMBRE = r"key|token|auth|secret|passw"                    # así se llaman las cabeceras y los parámetros que llevan una llave
@@ -99,8 +100,7 @@ def _recibir(cliente: httpx.Client, peticion: httpx.Request, timeout_s: float, h
             if time.monotonic() >= hasta:
                 return None
             bloques.append(bloque)
-    r.stream = httpx.ByteStream(b"".join(bloques))
-    r.read()                                                # ya sin red: descomprime
+    r.stream = httpx.ByteStream(b"".join(bloques))          # ya sin red; la descomprime quien la usa
     return r
 
 
@@ -112,6 +112,12 @@ def _enviar(cliente: httpx.Client, peticion: httpx.Request, con_llave: bool, tim
             break
         peticion = r.next_request
     return r
+
+
+def _pide_esperar(r: httpx.Response | None) -> float:
+    """Los segundos que pide un 429 en `Retry-After`; 0 si no los dice en segundos."""
+    pide = r.headers["retry-after"] if r is not None and r.status_code == 429 and "retry-after" in r.headers else ""
+    return min(float(pide), ESPERA_MAX_S) if pide.isdecimal() else 0.0
 
 
 class ClienteHTTP:
@@ -161,7 +167,7 @@ class ClienteHTTP:
         for intento in range(self.reintentos + 1):
             peticion = _armar(self.proveedor, lambda: self._http.build_request("GET", ruta, params=params, headers=headers))
             con_llave = bool(self._secretos or _llaves([*peticion.headers.items(), *peticion.url.params.multi_items()]))
-            r, fallo = _probar(httpx.TransportError, lambda: _enviar(self._http, peticion, con_llave, self.timeout_s, hasta))
+            r, fallo = _probar(httpx.RequestError, lambda: _enviar(self._http, peticion, con_llave, self.timeout_s, hasta))
             if r is None:                                   # timeout, DNS, conexión, o se acabó el plazo
                 self.registrar(self.proveedor, punto, 0, None, None)
                 motivo = f"red: {fallo or 'plazo agotado'}"
@@ -169,14 +175,19 @@ class ClienteHTTP:
                 c = costo(r) if callable(costo) else costo
                 self.registrar(self.proveedor, punto, c, r.status_code, restante(r) if restante else None)
                 if r.status_code < 400 and r.next_request is None:
-                    return r
+                    _, ilegible = _probar(httpx.DecodingError, r.read)
+                    if not ilegible:
+                        return r
+                    clase, detalle = ErrorFormato, f": respuesta ilegible ({ilegible})"          # ya se cobró: no se vuelve a pedir
+                else:
+                    clase, detalle = ErrorPermanente, ": redirección que no se sigue" if r.next_request else ""
                 if r.status_code == 429 or r.status_code >= 500:
                     motivo = f"HTTP {r.status_code}"
                 elif r.status_code in (401, 403):
                     raise ErrorPlan(self.proveedor, f"HTTP {r.status_code}: llave inválida o fuera del plan")
                 else:
-                    raise ErrorPermanente(self.proveedor, f"HTTP {r.status_code} en {punto}" + (": redirección que no se sigue" if r.next_request else ""))
-            espera = self.espera_base_s * (2**intento)
+                    raise clase(self.proveedor, f"HTTP {r.status_code} en {punto}{detalle}")
+            espera = max(self.espera_base_s * (2**intento), _pide_esperar(r))
             if intento == self.reintentos or time.monotonic() + espera >= hasta:      # el siguiente intento ya no cabe
                 break
             self._dormir(espera)

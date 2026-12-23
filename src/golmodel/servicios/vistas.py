@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -15,10 +16,10 @@ from golmodel.modelos.matriz import Matriz, matriz_marcadores
 from golmodel.modelos.mercados import PUSH
 from golmodel.momios import cuota_min_mostrada
 from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, cuota_minima, ev_neto, p_suficiente
-from golmodel.servicios import pronostico_selecciones
+from golmodel.servicios import pronostico_selecciones, salud
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
 from golmodel.servicios.prediccion import (
-    EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, motivo_sin_stake, p_decision, stake_comprometido, vigente,
+    EVENTOS_CIERRAN, EVENTOS_LIBERAN, INSUMOS_MERCADO, MOTIVO_ERROR, SQL_DECISION, motivo_sin_stake, p_decision, procedencia, stake_comprometido, vigente,
 )
 from golmodel import db, repositorio as repo
 
@@ -37,27 +38,6 @@ def _matriz(arr: list[float], lh: float, la: float, rho: float) -> Matriz:
     return Matriz(np.array(arr).reshape(n, n), lh, la, rho, False, 0.0)
 
 
-def limpiar_huerfanas(conn, gracia_min: int = 2) -> int:
-    """Marca como interrumpidas las ejecuciones 'en_curso' que ya nadie está corriendo.
-
-    Si el contenedor de la API se reinicia a media actualización, el hilo muere y el registro
-    queda 'en_curso' para siempre (y la UI bloquea los botones). Una ejecución viva siempre
-    tiene tomado el candado de su tipo (db.CANDADOS): si está libre, la ejecución es huérfana.
-    """
-    tomados = db.candados_tomados(conn)
-    return repo.cerrar_interrumpidas(conn, [tipo for tipo, clave in db.CANDADOS.items() if clave not in tomados], gracia_min)
-
-
-def _ultima_ejecucion(conn) -> dict | None:
-    """La del fútbol: la de cada deporte sale en su pestaña."""
-    e = conn.execute("SELECT * FROM ejecuciones WHERE estado <> 'en_curso' AND tipo = ANY(%s) ORDER BY id DESC LIMIT 1",
-                     (list(db.TIPOS_FUTBOL),)).fetchone()
-    if e:
-        e["etapas"] = conn.execute("""SELECT etapa, estado, error, resumen FROM ejecucion_etapas
-                                      WHERE ejecucion_id = %s ORDER BY orden""", (e["id"],)).fetchall()
-    return e
-
-
 def _omitidos_por_error(conn) -> list[int]:
     """Partidos que el último recálculo terminado omitió por una excepción (no los que no tienen historial).
     Se busca la última corrida CON recálculo: una de solo alineaciones no borra el aviso."""
@@ -65,6 +45,20 @@ def _omitidos_por_error(conn) -> list[int]:
                         ORDER BY ejecucion_id DESC LIMIT 1""").fetchone()
     omitidos = ((r["resumen"] if r else None) or {}).get("omitidos") or []
     return [o["partido_id"] for o in omitidos if o["motivo"].startswith(MOTIVO_ERROR)]
+
+
+def avisos_recientes(conn, ahora: datetime, zona: ZoneInfo) -> list[dict]:
+    """Los avisos distintos de las corridas del fútbol que empezaron en las últimas 24 horas, el más reciente primero: en qué etapa salieron, en cuántas
+    corridas y a qué hora la última vez. `ultima_ejecucion` solo trae los de una, y hay decenas al día. No entran las notas de cada pick o ticket
+    («s:…», «p:…», «v3:…»): van con su apuesta."""
+    filas = conn.execute("""
+        SELECT x.aviso #>> '{}' AS aviso, t.etapa, count(DISTINCT e.id) AS corridas, max(coalesce(t.terminada_en, e.iniciada_en)) AS ultima
+        FROM ejecuciones e JOIN ejecucion_etapas t ON t.ejecucion_id = e.id CROSS JOIN LATERAL (
+            SELECT jsonb_path_query(t.resumen, 'lax $.avisos[*] ? (@.type() == "string")')
+            UNION ALL SELECT jsonb_path_query(t.resumen, 'lax $.mercado.avisos[*] ? (@.type() == "string")')) x(aviso)
+        WHERE e.tipo = ANY(%s) AND e.iniciada_en >= %s AND x.aviso #>> '{}' !~ '^(s|p|v3):'
+        GROUP BY 1, 2 ORDER BY ultima DESC, etapa, aviso""", (list(db.TIPOS_FUTBOL), ahora - timedelta(hours=24))).fetchall()
+    return [{**f, "ultima": f["ultima"].astimezone(zona).strftime("%d/%m %H:%M")} for f in filas]
 
 
 def cobertura_ligas(conn, cfg: dict, ahora: datetime) -> list[dict]:
@@ -118,9 +112,10 @@ def calibracion(conn) -> dict | None:
 
 
 def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
-           registrador: repo.RegistradorApi | None = None) -> dict:
+           registrador: repo.RegistradorApi | None = None, procesos: Iterable[str] = repo.PROCESOS) -> dict:
+    """`procesos`: de cuáles se espera señal de vida."""
     zona = ZoneInfo(cfg["zona_horaria"])
-    interrumpidas = limpiar_huerfanas(conn)
+    interrumpidas = repo.huerfanas(conn)                                  # aquí solo se cuentan: las cierra el automático o quien actualice
     fres = {r["etapa"]: r["ultima_ok"] for r in conn.execute("SELECT * FROM v_frescura")}
     frescura = {}
     for etapa, etiqueta in ETIQUETA_FUENTE.items():
@@ -154,6 +149,8 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
                        "reintenta cada minuto.")
     if n := registrador.rechazadas if registrador else 0:
         alertas.append(f"La base rechazó {n} registro{'s' if n > 1 else ''} de llamadas a proveedores; el detalle está en el registro del servidor.")
+    vida, memoria = salud.trabajos(conn, cfg, ahora, procesos), salud.memoria(cfg)
+    alertas += salud.avisos(cfg, vida, memoria)
     f = cfg["fuentes"]
     consumo = repo.consumo_actual(conn, registrador)
     limites = {"api_football": ("dia", f["api_football"]["limite_diario"]),
@@ -162,8 +159,8 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
                 "usado": int((consumo.get(p) or {}).get("hoy_utc" if per == "dia" else "mes_utc") or 0),
                 "restante_reportado": (consumo.get(p) or {}).get("restante_reportado")}
             for p, (per, lim) in limites.items()}
-    en_curso = conn.execute("SELECT id, tipo, iniciada_en FROM ejecuciones WHERE estado = 'en_curso' AND tipo = ANY(%s) "
-                            "ORDER BY id DESC LIMIT 1", (list(db.TIPOS_FUTBOL),)).fetchone()        # es la que apaga los botones del fútbol
+    en_curso = conn.execute("SELECT id, tipo, iniciada_en FROM ejecuciones WHERE estado = 'en_curso' AND tipo = ANY(%s) AND id <> ALL(%s) "
+                            "ORDER BY id DESC LIMIT 1", (list(db.TIPOS_FUTBOL), interrumpidas)).fetchone()       # es la que apaga los botones del fútbol
     v = conn.execute("SELECT id, creado_en, tipo_ajuste, hiperparametros FROM versiones_modelo "
                      "WHERE origen = 'produccion' ORDER BY creado_en DESC LIMIT 1").fetchone()
     return {
@@ -178,8 +175,11 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
         "crs_modo_ajuste": cfg["crs"]["ajuste_favorito"]["modo"],
         "casa_manual": cfg["mercado"]["casa_manual_nombre"],
         "impuestos": perfil_activo().resumen(),                  # el perfil con el que salen el EV, el stake y la cuota mínima
-        "ejecuciones_interrumpidas": interrumpidas,
-        "ultima_ejecucion": _ultima_ejecucion(conn),
+        "ejecuciones_interrumpidas": len(interrumpidas),
+        "trabajos_atrasados": [t for t in vida["trabajos"] if t["atrasado"]], "cierres_atrasados": vida["cierres_atrasados"],
+        "memoria": memoria, "bd_mb": salud.bd_mb(conn),
+        "ultima_ejecucion": repo.ultima_de_futbol(conn),        # la de cada deporte sale en su pestaña
+        "avisos_24h": avisos_recientes(conn, ahora, zona),
         "cobertura_ligas": cobertura_ligas(conn, cfg, ahora),
         "calibracion": calibracion(conn),
         # Ligas activas sin partidos jugados cargados: sus nombres no se pueden resolver todavía
@@ -351,6 +351,28 @@ def decision_v3(conn, d: date) -> dict | None:
             "advertencia": beta["banner"] if sello else ADVERTENCIA_V3, "beta": beta, "sello": sello}
 
 
+SIN_ORIGEN = {"origen": None, "origen_texto": "no quedó guardado"}
+
+
+def _origen_v3(pred: dict | None) -> dict:
+    """De dónde sale la p de una pierna: de la matriz de la predicción con la que se armó el ticket (`integracion/candidatas.py`). Es la del modelo propio,
+    salvo en una competición solo mercado, que hoy ya no entra a los tickets. Sin esa predicción, o si no trae cómo distinguirlas, no se sabe."""
+    if pred is None or pred["solo_mercado"] is None:
+        return SIN_ORIGEN
+    return procedencia("derivada", pred["alpha"], pred["consenso"]) if pred["solo_mercado"] else procedencia("modelo")
+
+
+def _origen_del_ticket(bloques: list[dict]) -> dict:
+    """El de sus piernas si es el mismo en todas; si no, los nombra."""
+    textos = list(dict.fromkeys(b["origen_texto"] for b in bloques if b["origen"]))
+    sin = sum(b["origen"] is None for b in bloques)
+    if not textos:
+        return SIN_ORIGEN
+    if sin:
+        textos.append(f"en {sin} de {len(bloques)} partidos no quedó guardado")
+    return {"origen": bloques[0]["origen"] if len(textos) == 1 else None, "origen_texto": "; ".join(textos)}
+
+
 def _ticket_v3_como_parlay(conn, dec: dict) -> dict:
     """Misma forma que una fila de `parlays_sugeridos` (la UI y la API ya la consumen) + campos V3. Presentación, no modelo."""
     t = dec["ticket"]
@@ -361,14 +383,18 @@ def _ticket_v3_como_parlay(conn, dec: dict) -> dict:
         nombres = conn.execute("""SELECT el.nombre AS local, ev.nombre AS visitante FROM partidos p
                                   JOIN equipos el ON el.id = p.local_id JOIN equipos ev ON ev.id = p.visitante_id
                                   WHERE p.id = %s""", (pt["partido_id"],)).fetchone() or {"local": "?", "visitante": "?"}
-        alerta = conn.execute("""SELECT crs_alerta FROM predicciones WHERE partido_id = %s AND origen = 'produccion'
+        pred = conn.execute("""SELECT crs_alerta, cr_scores ? '_solo_mercado' AS solo_mercado,
+                                      coalesce((cr_scores #>> '{_selecciones,alpha}')::float8, 0) AS alpha,
+                                      EXISTS (SELECT 1 FROM predicciones_seleccion s WHERE s.prediccion_id = p.id AND s.seleccion = ANY(%s)
+                                              AND s.p_mercado_consenso) AS consenso
+                               FROM predicciones p WHERE partido_id = %s AND origen = 'produccion'
                                  AND creada_en <= %s ORDER BY creada_en DESC, id DESC LIMIT 1""",
-                              (pt["partido_id"], dec["info_asof"])).fetchone()
+                            (list(INSUMOS_MERCADO), pt["partido_id"], dec["info_asof"])).fetchone()
         bloques.append({"orden": k, "partido_id": pt["partido_id"], **nombres, "tipo": "sgp" if len(sels) == 2 else "simple",
                         "seleccion_a": sels[0], "seleccion_b": sels[1] if len(sels) > 1 else None,
                         "p_adj": pt["p_calibrada"], "p_calibrada": pt["p_calibrada"], "p_conservadora": pt["p_conservadora"],
                         "cuota": pt["cuota"], "crs_total": pt["crs_total"],
-                        "crs_alerta": alerta["crs_alerta"] if alerta else "INSUFICIENTE"})
+                        "crs_alerta": pred["crs_alerta"] if pred else "INSUFICIENTE", **_origen_v3(pred)})
     return {"id": None, "fuente": "v3", "ranking": 1, "n_bloques": t["n"], "dia": dec["dia"],
             "p_parlay": t["p_conservadora"], "p_media": t["p_media"], "p_independencia": t["p_independencia"], "lift": t["lift"],
             "cuota_combinada": t["cuota_combinada"], "cuota_justa": 1.0 / t["p_conservadora"], "ev": t["ev_cons"],
@@ -377,6 +403,7 @@ def _ticket_v3_como_parlay(conn, dec: dict) -> dict:
             "sello": dec.get("sello"), "beta": dec.get("beta"),
             "estado": dec["estado"], "techo_estado": dec["techo_estado"], "modo_experimental": dec["modo_experimental"],
             "calibrado_con": dec["calibrado_con"], "advertencia": dec["advertencia"], "bloques": bloques,
+            **_origen_del_ticket(bloques),
             "resultado": None, "ganancia_u": None, "ganancia_simples_u": None}
 
 

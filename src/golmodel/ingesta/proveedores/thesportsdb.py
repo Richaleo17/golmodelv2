@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from golmodel.ingesta.proveedores.base import ErrorTransitorio, Proveedor
+from golmodel.ingesta.proveedores.base import ErrorPlan, ErrorProveedor, ErrorTransitorio, Incompletos, Proveedor, no_se_entendio
 from golmodel.ingesta.proveedores.http import ClienteHTTP
 from golmodel.ingesta.tipos import Capacidad, PartidoExterno, Solicitud
 
@@ -95,25 +95,44 @@ class TheSportsDb(Proveedor):
         self._cache[k] = (self._reloj(), cuerpo)
         return cuerpo
 
-    def _dias_liga(self, liga: str, desde: date, hasta: date) -> list[PartidoExterno]:
-        """Partidos día por día (próximos días). «Próximos de la liga» con la llave gratuita trae muy pocos:
-        así salen todos los de la ventana. Un día que responda 429 se omite sin perder los demás."""
+    def _parte(self, ruta: str, params: dict, liga: str, que: str, faltan: dict[str, ErrorProveedor]) -> list[PartidoExterno]:
+        """Los partidos de una de las consultas. Si falla o no se entiende, `que` queda en `faltan` con su error y lo de las otras se conserva; una
+        llave que no sirve no es de una consulta: sale."""
+        propia = IDS_LIGA.get(liga)
+        try:
+            evs = [e for e in (self._get(ruta, params) or {}).get("events") or []
+                   if propia is None or str(e.get("idLeague") or propia) == propia]   # por si la API ignora «l»
+            return parse_eventos({"events": evs}, liga)
+        except ErrorPlan:
+            raise
+        except ErrorProveedor as e:
+            faltan[que] = e
+        except Exception as e:                      # noqa: BLE001 — una respuesta que el parser no esperaba
+            faltan[que] = no_se_entendio(self.nombre, e)
+        return []
+
+    def _dias_liga(self, liga: str, desde: date, hasta: date, faltan: dict[str, ErrorProveedor]) -> list[PartidoExterno]:
+        """Partidos día por día, con una pausa entre consultas. Con dos días seguidos en `faltan` ya no se piden los que quedan."""
         salida: list[PartidoExterno] = []
-        d, primero = desde, True
-        while d <= hasta:
-            if not primero:
+        dias = [desde + timedelta(days=k) for k in range((hasta - desde).days + 1)]
+        seguidos = 0
+        for k, d in enumerate(dias):
+            if k:
                 self._dormir(self.pausa_s)
-            primero = False
-            try:
-                cuerpo = self._get("/eventsday.php", {"d": d.isoformat(), "l": NOMBRES_LIGA[liga]})
-            except ErrorTransitorio:
-                d += timedelta(days=1)
-                continue
-            evs = [e for e in (cuerpo or {}).get("events") or []
-                   if str(e.get("idLeague") or IDS_LIGA[liga]) == IDS_LIGA[liga]]   # por si la API ignora «l»
-            salida.extend(parse_eventos({"events": evs}, liga))
-            d += timedelta(days=1)
+            salida += self._parte("/eventsday.php", {"d": d.isoformat(), "l": NOMBRES_LIGA[liga]}, liga, d.isoformat(), faltan)
+            seguidos = seguidos + 1 if d.isoformat() in faltan else 0
+            if seguidos == 2:
+                faltan.update({x.isoformat(): faltan[d.isoformat()] for x in dias[k + 1:]})
+                break
         return salida
+
+    def _completos(self, salida: list[PartidoExterno], faltan: dict[str, ErrorProveedor], pedidas: int) -> list[PartidoExterno]:
+        """Lo obtenido, con el aviso de lo que faltó. Si no contestó nada, es una falla y no una lista vacía."""
+        if not faltan:
+            return salida
+        if len(faltan) == pedidas:                  # lo que no es de la red se dice como fue: no se arregla con volver a preguntar
+            raise next((e for e in faltan.values() if not e.transitorio), ErrorTransitorio(self.nombre, "no contestó ninguna consulta"))
+        return Incompletos(salida, f"{self.nombre} no entregó {len(faltan)} de {pedidas} consultas: {', '.join(faltan)}.")
 
     def temporada(self, liga: str, temporada: str) -> list[PartidoExterno]:
         """Temporada completa (histórico de ligas sin CSV de football-data). La llave gratuita puede recortar
@@ -134,26 +153,22 @@ class TheSportsDb(Proveedor):
         if s.liga in IDS_LIGA:
             # Ligas con id: 2 consultas (próximos y últimos partidos de la liga) en vez de una por día. La llave
             # gratuita responde 429 si se le pide día por día para todas las ligas.
-            salida = []
-            for ruta in ("/eventsnextleague.php", "/eventspastleague.php"):
-                cuerpo = self._get(ruta, {"id": IDS_LIGA[s.liga]})
-                salida.extend(parse_eventos(cuerpo or {}, s.liga))
+            salida, faltan, pedidas = [], {}, 2
+            for ruta, que in (("/eventsnextleague.php", "próximos"), ("/eventspastleague.php", "últimos")):
+                salida += self._parte(ruta, {"id": IDS_LIGA[s.liga]}, s.liga, que, faltan)
             if s.capacidad is Capacidad.FIXTURES:
                 d0, d1 = max(desde, hoy), min(hasta, hoy + timedelta(days=self.dias_adelante))
-                salida.extend(self._dias_liga(s.liga, d0, d1))
+                salida.extend(self._dias_liga(s.liga, d0, d1, faltan))
+                pedidas += max((d1 - d0).days + 1, 0)
             unicos = {p.id_externo or (p.local, p.visitante, p.inicio): p for p in salida}
             salida = [p for p in unicos.values() if desde <= p.inicio.date() <= hasta]
             if s.capacidad is Capacidad.RESULTADOS:
                 salida = [p for p in salida if p.estado == "finalizado"]
-            return salida
+            return self._completos(salida, faltan, pedidas)
         if (hasta - desde).days > self.max_dias:
             desde = hasta - timedelta(days=self.max_dias)
-        salida: list[PartidoExterno] = []
-        d = desde
-        while d <= hasta:
-            cuerpo = self.http.get_json("/eventsday.php", {"d": d.isoformat(), "l": NOMBRES_LIGA[s.liga]})
-            salida.extend(parse_eventos(cuerpo or {}, s.liga))
-            d += timedelta(days=1)
+        faltan = {}
+        salida = self._dias_liga(s.liga, desde, hasta, faltan)
         if s.capacidad is Capacidad.RESULTADOS:
             salida = [p for p in salida if p.estado == "finalizado"]
-        return salida
+        return self._completos(salida, faltan, (hasta - desde).days + 1)

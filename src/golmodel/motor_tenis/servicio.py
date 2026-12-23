@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 from psycopg.rows import tuple_row
 
+from golmodel.momios import decimal_a_americano
+from golmodel.motor.valor import cuota_justa
 from golmodel.motor_tenis import modelo as md
 from golmodel.motor_tenis.datos import FuenteTenis, _plano, claves_nombre_completo, resolver, resultados_espn
 
@@ -305,6 +307,17 @@ def _nombre(clave: str, original: str | None = None) -> str:
     return original or clave.title()
 
 
+def _procedencia(x: dict, alfa: float, *, derivada: bool = False) -> dict:
+    """De dónde sale la probabilidad final de un partido y, con `derivada`, la de sus sets, que se calculan desde ella."""
+    if x["p_final"] is None:
+        return {"origen": None, "origen_texto": None}
+    if x["p_mercado"] is None:
+        return {"origen": "modelo", "origen_texto": "modelo propio"}
+    pesos = f"mercado {1 - alfa:.0%} · modelo {alfa:.0%}" if x["modelo_confiable"] else ""
+    texto = (f"derivada: {pesos}" if pesos else "derivada del mercado") if derivada else pesos or "mercado"
+    return {"origen": "derivada" if derivada else "mercado", "origen_texto": texto + (f", momio de {x['casa']}" if x["casa"] else "")}
+
+
 def pronosticos(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> list[dict]:
     t = cfg["tenis"]
     est, _, _, torneos, conocidos = _estado(conn, cfg)
@@ -330,16 +343,20 @@ def pronosticos(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> li
             p_fin = p_mod if conoce else None
         else:
             p_fin = alfa * p_mod + (1 - alfa) * p_mk if conoce else p_mk
+        justa1, justa2 = (None, None) if p_fin is None else (cuota_justa(p_fin), cuota_justa(1 - p_fin))
         inicio = e["inicio"].astimezone(zona)
         salida.append({"id": e["odds_api_id"], "tour": tour, "torneo": e["torneo"], "superficie": sup, "best_of": e["best_of"],
                        "categoria": categoria(e["torneo"], tour, e["sport_key"]),
                        "inicio": inicio.isoformat(), "jugador1": e["jugador1"], "jugador2": e["jugador2"],
                        "elo1": round(est.general.get((tour, k1), 1500.0)), "elo2": round(est.general.get((tour, k2), 1500.0)),
                        "partidos1": n1, "partidos2": n2, "p_modelo": p_mod, "p_mercado": p_mk, "p_final": p_fin,
+                       "cuota_justa1": justa1, "cuota_justa2": justa2,
+                       "momio_americano1": justa1 and decimal_a_americano(justa1), "momio_americano2": justa2 and decimal_a_americano(justa2),
                        "cuota1": float(e["cuota1"]) if e["cuota1"] else None, "cuota2": float(e["cuota2"]) if e["cuota2"] else None,
                        "casa": e["casa"], "modelo_confiable": conoce,
                        "sets": md.mercados_sets(p_fin, int(e["best_of"] or 3)) if p_fin is not None else None,
                        "fuente": "modelo + mercado" if (conoce and p_mk is not None) else ("solo mercado" if p_mk is not None else "solo modelo")})
+        salida[-1].update(_procedencia(salida[-1], alfa))
     return salida
 
 
@@ -399,6 +416,7 @@ def dashboard(conn, cfg: dict, ahora: datetime) -> dict:
 def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: float) -> list[dict]:
     """Piernas «Gana <jugador>» para «Qué meter» / «Soñadoras»: solo partidos con momio y jugadores con historial suficiente."""
     u = float(cfg["valor"]["umbral_edge"])
+    alfa = float(cfg["tenis"].get("peso_modelo", 0.3))
     dias = max(1, (hasta - ahora).days + 1)
     salida = []
     for x in pronosticos(conn, cfg, ahora, dias=dias):
@@ -414,8 +432,8 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
                        "dia_texto": f"{('lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom')[inicio.weekday()]} {inicio.day:02d}/{inicio.month:02d}",
                        "hora": inicio.strftime("%H:%M"), "inicio": inicio.isoformat(), "liga": f"🎾 {x['tour'].upper()} · {x['torneo']}",
                        "partido": f"{x['jugador1']} vs {x['jugador2']}", "tipo": "tenis_gana", "jugada": f"Gana {quien}",
-                       "detalle": f"gana el partido ({x['superficie']}, a {x['best_of']} sets)", "p": p, "cuota_justa": 1 / p,
-                       "cuota_min": (1 + u) / p, "confianza": None, "fuente": x["fuente"],
+                       "detalle": f"gana el partido ({x['superficie']}, a {x['best_of']} sets)", "p": p, "cuota_justa": cuota_justa(p),
+                       "cuota_min": (1 + u) / p, "confianza": None, "fuente": x["fuente"], "origen": x["origen"], "origen_texto": x["origen_texto"],
                        "cuota": x["cuota1"] if j1 else x["cuota2"]})
         st = x.get("sets")
         if not st:
@@ -429,6 +447,6 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
         for tipo, jugada, detalle, pe in extra:
             if pe < p_min:
                 continue
-            salida.append({**salida[-1], "tipo": tipo, "jugada": jugada, "detalle": detalle, "p": pe, "cuota_justa": 1 / pe,
-                           "cuota_min": (1 + u) / pe, "cuota": None})
+            salida.append({**salida[-1], "tipo": tipo, "jugada": jugada, "detalle": detalle, "p": pe, "cuota_justa": cuota_justa(pe),
+                           "cuota_min": (1 + u) / pe, "cuota": None, **_procedencia(x, alfa, derivada=True)})
     return salida
