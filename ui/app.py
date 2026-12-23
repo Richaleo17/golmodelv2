@@ -448,7 +448,7 @@ if estado.get("ligas_sin_historico"):
 for prov, info in (estado.get("interruptores") or {}).items():
     st.info(explicar_pausa(prov, info))
 if estado.get("ejecuciones_interrumpidas"):
-    st.info("Se cerró una actualización que quedó interrumpida por un reinicio. Ya puedes actualizar de nuevo.")
+    st.info("Una actualización quedó interrumpida por un reinicio. Ya puedes actualizar de nuevo.")
 for a in estado["alertas"]:
     st.warning(a)
 

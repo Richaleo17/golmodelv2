@@ -18,7 +18,6 @@ from golmodel.jobs.servicio import Servicio
 from golmodel.motor_nba import servicio as nba
 from golmodel.motor_nfl import servicio as nfl
 from golmodel.motor_tenis import servicio as tenis
-from golmodel.servicios import vistas
 
 
 def _sin_filtros() -> dict:
@@ -61,7 +60,7 @@ DEPORTES = (
 def _actualizacion(request: Request, conn, tipo: str) -> dict:
     """La última actualización de otro deporte, como la ve quien pregunta."""
     a = repo.ultima_ejecucion(conn, tipo)
-    if a and a["estado"] == "en_curso" and vistas.limpiar_huerfanas(conn):       # la que se quedó sin proceso no sigue «en curso»
+    if a and a["estado"] == "en_curso" and repo.cerrar_huerfanas(conn):         # la que se quedó sin proceso no sigue «en curso»
         a = repo.ultima_ejecucion(conn, tipo)
     a = a or {"estado": "inactivo", "resumen": None, "error": None, "inicio": None}
     return lector.para_rol(request, {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in a.items()}, lector.actualizacion)

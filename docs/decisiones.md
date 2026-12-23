@@ -999,3 +999,18 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **ESPN ya da los resultados de la Champions femenil** (`uefa.wchampions`). Se puede activar antes o después del guion: ESPN no crea partidos, y sus
   nombres llevan «Femenil» antes de buscarse, así que no encuentran a un club varonil.
 * **Tabla de nombres de la Femenil:** dos canónicos no eran el nombre de ningún equipo (Guadalajara y Pumas). Ahora sí, y una prueba lo cuida.
+
+### 2026-12-22 (q) · La agenda del automático no se atasca ni repite lo que cuesta
+
+* **Motivo:** si el contenedor moría a media corrida, la fila seguía «en curso» y no empezaba otra en tres horas. Una completa en error se repetía cada
+  minuto, y una a medias no se repetía en todo el día. Por la mañana se consultaban las cuotas dos veces seguidas, y la calibración semanal dejaba
+  esperando una hora a las cuotas y las previas.
+* **Corridas sin proceso:** cada vuelta cierra las que llevan más de 2 minutos sin nadie que tenga su candado, y relanza la completa donde iba. Lo mismo
+  si se cae la base: cuando vuelve, la corrida deja de estorbar en 2 o 3 minutos. `GET /estado` ya no escribe: solo las cuenta.
+* **Reintentos:** 15 minutos después de terminar, hasta 3 al día, y solo lo que falló (`auto.reintento_min`, `auto.reintentos_max`).
+* **Créditos:** no se repite antes de su turno nada que ya los pudo gastar: ni la consulta general de cuotas, ni la NFL, ni el tenis. La excepción es la
+  consulta que murió con su proceso, que no guardó nada: se repite una vez.
+* **Calibración semanal:** a las 02:00 (`auto.semanal_hora`), sola, cada 7 días de calendario. Antes caía al octavo día, porque contaba desde que terminó
+  la anterior. Con el botón «Actualizar datos» se hace como siempre, si ya toca.
+* **El botón dice la verdad:** contesta 202 cuando la corrida ya empezó, y 409 si hay otra. Antes podía contestar 202 y dejar una corrida en error.
+* **Datos ya guardados:** no se tocan, y no lleva migración: la fila nace con el candado tomado, así que no puede haber dos.

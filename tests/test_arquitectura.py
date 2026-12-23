@@ -177,14 +177,12 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
     },
     "R6": set(),
     "R7": {
-        "jobs/automatico.py: .execute(": 8,
+        "jobs/automatico.py: .execute(": 5,
     },
     "R8": set(),
     "R9": set(),
     "R10": {
         "ingesta/pipeline.py escribe alineaciones",
-        "ingesta/pipeline.py escribe ejecuciones",
-        "jobs/automatico.py escribe ejecuciones",
     },
     "R10b": set(),
     "R11": set(),

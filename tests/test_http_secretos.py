@@ -22,7 +22,7 @@ from golmodel.ingesta.proveedores.base import ErrorFormato, ErrorPermanente, Err
 from golmodel.ingesta.proveedores.cadena import Cadena, Eslabon, Interruptor
 from golmodel.ingesta.proveedores.http import ClienteHTTP
 from golmodel.ingesta.tipos import Capacidad, Solicitud
-from golmodel.jobs import cierre
+from golmodel.jobs import automatico, cierre
 from golmodel.motor_nfl.datos import FuenteNFL
 
 LLAVE = "LLAVE+INVENTADA/123"                                       # con signos: en una dirección viaja codificada
@@ -280,6 +280,7 @@ def test_una_conexion_mal_escrita_no_se_repite(caplog, monkeypatch, dsn):
     monkeypatch.setenv("DATABASE_URL", dsn)
     monkeypatch.setenv("GOLMODEL_AUTO", "1")
     monkeypatch.setattr(main, "_servicio", None)
+    monkeypatch.setattr(automatico, "arrancar", lambda servicio: None)        # el hilo volvería a intentarlo cuando esta prueba ya terminó
     main._arrancar_automatico()
     assert f"No arrancó el job automático: No se pudo abrir la base donde se anotan las llamadas ({type(e.value).__name__})" in caplog.text
     _limpio(caplog.text)

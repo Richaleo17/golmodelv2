@@ -37,17 +37,6 @@ def _matriz(arr: list[float], lh: float, la: float, rho: float) -> Matriz:
     return Matriz(np.array(arr).reshape(n, n), lh, la, rho, False, 0.0)
 
 
-def limpiar_huerfanas(conn, gracia_min: int = 2) -> int:
-    """Marca como interrumpidas las ejecuciones 'en_curso' que ya nadie está corriendo.
-
-    Si el contenedor de la API se reinicia a media actualización, el hilo muere y el registro
-    queda 'en_curso' para siempre (y la UI bloquea los botones). Una ejecución viva siempre
-    tiene tomado el candado de su tipo (db.CANDADOS): si está libre, la ejecución es huérfana.
-    """
-    tomados = db.candados_tomados(conn)
-    return repo.cerrar_interrumpidas(conn, [tipo for tipo, clave in db.CANDADOS.items() if clave not in tomados], gracia_min)
-
-
 def _ultima_ejecucion(conn) -> dict | None:
     """La del fútbol: la de cada deporte sale en su pestaña."""
     e = conn.execute("SELECT * FROM ejecuciones WHERE estado <> 'en_curso' AND tipo = ANY(%s) ORDER BY id DESC LIMIT 1",
@@ -120,7 +109,7 @@ def calibracion(conn) -> dict | None:
 def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
            registrador: repo.RegistradorApi | None = None) -> dict:
     zona = ZoneInfo(cfg["zona_horaria"])
-    interrumpidas = limpiar_huerfanas(conn)
+    interrumpidas = repo.huerfanas(conn)                                  # aquí solo se cuentan: las cierra el automático o quien actualice
     fres = {r["etapa"]: r["ultima_ok"] for r in conn.execute("SELECT * FROM v_frescura")}
     frescura = {}
     for etapa, etiqueta in ETIQUETA_FUENTE.items():
@@ -162,8 +151,8 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
                 "usado": int((consumo.get(p) or {}).get("hoy_utc" if per == "dia" else "mes_utc") or 0),
                 "restante_reportado": (consumo.get(p) or {}).get("restante_reportado")}
             for p, (per, lim) in limites.items()}
-    en_curso = conn.execute("SELECT id, tipo, iniciada_en FROM ejecuciones WHERE estado = 'en_curso' AND tipo = ANY(%s) "
-                            "ORDER BY id DESC LIMIT 1", (list(db.TIPOS_FUTBOL),)).fetchone()        # es la que apaga los botones del fútbol
+    en_curso = conn.execute("SELECT id, tipo, iniciada_en FROM ejecuciones WHERE estado = 'en_curso' AND tipo = ANY(%s) AND id <> ALL(%s) "
+                            "ORDER BY id DESC LIMIT 1", (list(db.TIPOS_FUTBOL), interrumpidas)).fetchone()       # es la que apaga los botones del fútbol
     v = conn.execute("SELECT id, creado_en, tipo_ajuste, hiperparametros FROM versiones_modelo "
                      "WHERE origen = 'produccion' ORDER BY creado_en DESC LIMIT 1").fetchone()
     return {
@@ -178,7 +167,7 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
         "crs_modo_ajuste": cfg["crs"]["ajuste_favorito"]["modo"],
         "casa_manual": cfg["mercado"]["casa_manual_nombre"],
         "impuestos": perfil_activo().resumen(),                  # el perfil con el que salen el EV, el stake y la cuota mínima
-        "ejecuciones_interrumpidas": interrumpidas,
+        "ejecuciones_interrumpidas": len(interrumpidas),
         "ultima_ejecucion": _ultima_ejecucion(conn),
         "cobertura_ligas": cobertura_ligas(conn, cfg, ahora),
         "calibracion": calibracion(conn),

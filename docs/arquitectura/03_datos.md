@@ -71,12 +71,12 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `dashboard_registro` | `servicios/aciertos.py` | — |
 | | `parlays_sugeridos`, `parlay_bloques`, `parlay_eventos`, `backtest_runs` | **sin escritor** en el repo | — |
 | Usuarios | `usuarios_app`, `accesos_app`, `acciones_admin` | `usuarios.py` | — |
-| Operación | `ejecuciones`, `ejecucion_etapas` | `repositorio.py` | `ingesta/pipeline.py`, `jobs/automatico.py` (`ejecuciones`) |
+| Operación | `ejecuciones`, `ejecucion_etapas` | `repositorio.py` | — |
 | | `llamadas_api` | `repositorio.py` | — |
 | | `migraciones` | `migraciones.py` | — |
 | Otros deportes | `nfl_*`, `nba_*`, `tenis_*` | el `servicio.py` de su paquete `motor_<x>/` (R13) | — |
 
-**Se cumple hoy: en parte**: 6 escrituras ajenas en 5 tablas. **(objetivo)** Todas pasan por funciones del dueño.
+**Se cumple hoy: en parte**: una escritura ajena, en `alineaciones`. **(objetivo)** Todas pasan por funciones del dueño.
 
 **(objetivo)** Las tablas nuevas de la remodelación y su dueño están en el
 [ADR 0018](adr/0018-tablas-nuevas-de-la-remodelacion.md). Cada una entra a la tabla de arriba en el cambio que la crea.

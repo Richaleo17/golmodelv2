@@ -37,8 +37,26 @@ corre en local salvo con `GOLMODEL_AUTO=1` (`jobs/automatico.py::arrancar`).
 
 **`jobs/trabajos.py` lanza los trabajos.** `correr` lo hace en el hilo de quien llama y `lanzar`, en uno nuevo; los dos
 siguen el mismo orden: candado, fila, trabajo, cierre de la fila y se suelta el candado. Si el candado está ocupado, no
-corren ni dejan fila. Un error del trabajo queda en su fila y no detiene a los que siguen. El fútbol conserva su camino: la
-fila la crea quien lo pide y el candado lo toma el pipeline; `lanzar_futbol` solo pone el hilo.
+corren ni dejan fila: el botón contesta 409. Un error del trabajo queda en su fila y no detiene a los que siguen. El fútbol
+sigue el mismo orden con `correr_futbol` y `lanzar_futbol`; sus etapas las corre `Pipeline.ejecutar`, en la misma conexión
+que tiene el candado: si se corta, la corrida se detiene.
+
+**La agenda del automático** (`jobs/automatico.py::decidir`, sección `auto` de `config/config.yaml`). Una vuelta por minuto;
+cada una lanza a lo más una corrida:
+- **Primero cierra las corridas sin proceso** (R22). Morir con su proceso no es fallar: casi siempre es un despliegue. La
+  completa, la previa y la consulta de cuotas se relanzan en esa vuelta; la completa sigue donde iba. Si vuelve a morir,
+  cuenta como intento.
+- **Reintentos de la completa:** 15 min después de terminar (`reintento_min`), hasta 3 veces al día (`reintentos_max`), y solo
+  las etapas que fallaron. Si fallaron los resultados, también la liquidación.
+- **Lo que gasta créditos no se repite antes de su turno.** La consulta general de cuotas que falló espera su cadencia, y
+  la NFL y el tenis van una vez por completa, aunque esta se reintente o la lance también otro contenedor.
+- **Una sola consulta general por la mañana:** la de la completa. Si le falta menos de `previa.adelantar_general_min`, nadie
+  más la hace.
+- **La calibración semanal va sola**, a partir de `semanal_hora`, porque tarda cerca de una hora con el candado del fútbol.
+  Toca a los `modelo.calibracion_semanal_dias` días de calendario. Si hay un partido o la completa en las siguientes
+  `horas_cerca`, espera a la otra noche, pero solo una. En `ejecuciones` es una `actualizar_todo` con una sola etapa.
+- **Si la completa termina en `error`**, los otros deportes y el registro de parlays no corren detrás de ella.
+- **El hilo arranca siempre.** Si la base no contesta al arrancar la API, vuelve a pedir el `Servicio` en cada vuelta.
 
 **Las cuotas de cierre** (`servicios/cierre.py::procesar_pendientes`) van una por una, cada una guardada por separado:
 - **Reclamo:** antes de consultar se suma el intento y se escribe en `ultimo_error` que quedó a la mitad; el resultado lo reemplaza. Si el
@@ -95,8 +113,9 @@ Un trabajo de fondo es cualquier cosa que tarda más que una petición o que cor
 1. toma el candado de su tipo antes de escribir y lo suelta al terminar;
 2. tiene su fila en `ejecuciones` (tipo, quién lo disparó, inicio, fin, estado, error);
 3. si su proceso muere, la fila se cierra como `error` **cuando el candado de su tipo está libre**. Nunca por el solo
-   hecho de que arranque otro contenedor: el que tiene el candado sigue vivo. La cierra `servicios/vistas.py::limpiar_huerfanas`,
-   que mira el candado de cada tipo, o el siguiente trabajo que toma ese candado.
+   hecho de que arranque otro contenedor: el que tiene el candado sigue vivo. La cierra `repositorio.py::cerrar_huerfanas`,
+   que mira el candado de cada tipo y deja 2 min de margen, o el siguiente trabajo que toma ese candado. La llaman cada
+   vuelta del automático y la pestaña de cada deporte. `GET /estado` solo las cuenta (`huerfanas`): leer no escribe.
 
 Las llamadas a proveedores se anotan en la corrida del hilo que las hace (`repositorio.py::EJECUCION_ACTUAL`, una variable de
 contexto: cada hilo tiene la suya).

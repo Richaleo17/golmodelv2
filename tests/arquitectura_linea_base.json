@@ -28,14 +28,12 @@
     ],
     "R6": [],
     "R7": {
-      "jobs/automatico.py: .execute(": 8
+      "jobs/automatico.py: .execute(": 5
     },
     "R8": [],
     "R9": [],
     "R10": [
-      "ingesta/pipeline.py escribe alineaciones",
-      "ingesta/pipeline.py escribe ejecuciones",
-      "jobs/automatico.py escribe ejecuciones"
+      "ingesta/pipeline.py escribe alineaciones"
     ],
     "R10b": [],
     "R11": [],

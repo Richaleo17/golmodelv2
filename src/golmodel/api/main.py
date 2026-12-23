@@ -216,11 +216,12 @@ def _arrancar_automatico() -> None:
     from golmodel.jobs import automatico
     if os.environ.get("RENDER") or os.environ.get("GOLMODEL_AUTO") == "1":
         try:
-            automatico.arrancar(servicio())
+            servicio()
         except migraciones.Fallo:                                                # la base no quedó al día: uvicorn sale con error y no sirve
             raise
-        except Exception as e:                                                   # noqa: BLE001 — la API sigue sin el hilo
-            logging.getLogger(__name__).warning("No arrancó el job automático: %s", e)
+        except Exception as e:                                                   # noqa: BLE001 — la API sigue, y el hilo lo vuelve a intentar
+            logging.getLogger(__name__).warning("No arrancó el job automático: %s. Se vuelve a intentar en un minuto y medio.", e)
+        automatico.arrancar(servicio)
 
 
 def servicio() -> Servicio:
@@ -286,16 +287,11 @@ def post_actualizar(tipo: str, request: Request, s: Servicio = Depends(servicio)
     if tipo not in ETAPAS:
         raise HTTPException(404, f"tipo desconocido; usa {list(ETAPAS)}")
     s.sincronizar_presupuestos(conn)
-    vistas.limpiar_huerfanas(conn)
     conn.commit()
     try:
-        eid = repo.nueva_ejecucion(conn, tipo, ETAPAS[tipo], s.pipeline.costo_estimado(tipo))
-        _anotar(request, conn, "actualizar", f"ejecucion:{eid}", None, {"tipo": tipo})
-        conn.commit()
-    except psycopg.errors.UniqueViolation:
-        conn.rollback()
+        eid = trabajos.lanzar_futbol(s, tipo, lambda c, eid: _anotar(request, c, "actualizar", f"ejecucion:{eid}", None, {"tipo": tipo}))
+    except (db.Ocupado, psycopg.errors.UniqueViolation):
         raise HTTPException(409, "Ya hay una actualización en curso")
-    trabajos.lanzar_futbol(s, tipo, eid)
     return {"ejecucion_id": eid}
 
 

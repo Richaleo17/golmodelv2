@@ -6,6 +6,7 @@ pasaron >= 7 días) -> lesiones -> alineaciones -> cuotas -> recálculo Módulo 
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import traceback
 from collections import defaultdict
@@ -15,6 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import psycopg
 
 from golmodel.ingesta.competiciones import elegir_competiciones
 from golmodel import db, repositorio as repo
@@ -59,6 +61,7 @@ class Estado:
     modelo: tuple | None = None
     resumen: dict = field(default_factory=dict)
     tipo: str | None = None                       # tipo de la ejecución en curso (la previa limita las cuotas a los partidos próximos)
+    semanal: bool | None = None                   # ¿el reajuste calibra? None: si ya toca
 
     @property
     def zona(self) -> ZoneInfo:
@@ -104,7 +107,7 @@ class Pipeline:
         return None
 
     # -------------------------------------------------------------- costo
-    def costo_estimado(self, tipo: str) -> dict[str, int]:
+    def costo_estimado(self, tipo: str, etapas: list[str] | None = None) -> dict[str, int]:
         conn = db.conectar(self.dsn)
         try:
             ahora = self.reloj()
@@ -121,7 +124,7 @@ class Pipeline:
                     for k, v in cad.costo_estimado(Solicitud(cap, kw.pop("liga", "EPL"), **kw)).items():
                         total[k] += v * n
             ligas = self.cfg["ligas_activas"]
-            etapas = ETAPAS[tipo]
+            etapas = ETAPAS[tipo] if etapas is None else etapas
             if "resultados_xg" in etapas:
                 for l in ligas:
                     sumar(Capacidad.FIXTURES, liga=l)
@@ -144,17 +147,19 @@ class Pipeline:
             conn.close()
 
     # -------------------------------------------------------------- ejecución
-    def ejecutar(self, tipo: str, *, ejecucion_id: int | None = None) -> int:
-        etapas = ETAPAS[tipo]
-        with db.bloqueo(self.dsn):
-            conn = db.conectar(self.dsn)
+    def ejecutar(self, tipo: str, *, ejecucion_id: int | None = None, conn=None, etapas: list[str] | None = None, semanal: bool | None = None) -> int:
+        """`conn` ya tiene el candado del fútbol y `ejecucion_id` es su fila (`jobs/trabajos.py::correr_futbol`); sin ellos se ponen aquí. Todo va en la
+        conexión del candado: si se corta, la corrida se detiene con ella en vez de seguir sin candado al lado de otra."""
+        etapas = ETAPAS[tipo] if etapas is None else etapas
+        with db.bloqueo(self.dsn) if conn is None else contextlib.nullcontext(conn) as conn:
+            if ejecucion_id is None:
+                with conn.transaction():
+                    ejecucion_id = repo.nueva_ejecucion(conn, tipo, etapas, self.costo_estimado(tipo, etapas))
+            conn.autocommit = False
             try:
-                if ejecucion_id is None:
-                    ejecucion_id = repo.nueva_ejecucion(conn, tipo, etapas, self.costo_estimado(tipo))
-                    conn.commit()
                 repo.EJECUCION_ACTUAL.set(ejecucion_id)
                 st = Estado(conn, self.cfg, self.reloj(), ResolverEquipos(conn), repo.ligas(conn))
-                st.tipo = tipo
+                st.tipo, st.semanal = tipo, semanal
                 for nombre in etapas:
                     repo.etapa(conn, ejecucion_id, nombre, "en_curso")
                     conn.commit()
@@ -172,14 +177,22 @@ class Pipeline:
                 repo.cerrar_ejecucion(conn, ejecucion_id)
                 conn.commit()
             except Exception:
-                conn.rollback()
-                conn.execute("UPDATE ejecuciones SET estado='error', terminada_en=now() WHERE id=%s", (ejecucion_id,))
-                conn.commit()
+                with contextlib.suppress(psycopg.Error):
+                    conn.rollback()
+                self._cerrar_a_medias(ejecucion_id, repo.marcar_interrumpida if conn.closed else repo.marcar_error)
                 raise
             finally:
                 repo.EJECUCION_ACTUAL.set(None)
-                conn.close()
         return ejecucion_id
+
+    def _cerrar_a_medias(self, ejecucion_id: int, marcar: Callable) -> None:
+        """Con otra conexión: la de la corrida pudo cortarse. Sin base queda «en curso», y la cierra quien revise después que nadie tiene su candado."""
+        try:
+            with contextlib.closing(db.conectar(self.dsn, sentencia_s=10)) as c:
+                marcar(c, ejecucion_id)
+                c.commit()
+        except psycopg.Error:
+            log.exception("No se pudo cerrar la ejecución %s", ejecucion_id)
 
     def _obtener(self, cap: Capacidad, sol: Solicitud):
         cad = self.cadenas.get(cap)
@@ -278,9 +291,8 @@ class Pipeline:
         return liquidacion.liquidar(st.conn, self.cfg, st.ahora)
 
     def _etapa_reajuste_modelo(self, st: Estado) -> dict:
-        ultima = svc_modelo.ultima_version(st.conn, "semanal")
-        semanal = ultima is None or (st.ahora - ultima["creado_en"]) >= timedelta(
-            days=self.cfg["modelo"]["calibracion_semanal_dias"])
+        dias = svc_modelo.dias_sin_calibrar(st.conn, st.ahora, st.zona)
+        semanal = dias is None or (dias >= self.cfg["modelo"]["calibracion_semanal_dias"] if st.semanal is None else st.semanal)
         cuotas_pre = pd.DataFrame(st.conn.execute("""
             SELECT q.partido_id, q.seleccion, q.cuota::float8 AS cuota FROM cuotas q
             JOIN casas_apuestas c ON c.id = q.casa_id
@@ -406,7 +418,7 @@ class Pipeline:
         from golmodel.jobs import automatico as au
         a = self.cfg.get("auto") or {}
         adelanto = (a.get("previa") or {}).get("adelantar_general_min")
-        if adelanto is None:
+        if adelanto is None or au.viene_la_completa(conn, self.cfg, ahora):
             return False
         ultima = au.ultima_general_cuotas(conn)
         return ultima is None or ahora - ultima >= au.cadencia_cuotas(conn, a, ahora) - timedelta(minutes=float(adelanto))

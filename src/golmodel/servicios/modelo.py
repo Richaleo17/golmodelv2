@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -40,6 +41,13 @@ def ultima_version(conn: psycopg.Connection, tipo: str | None = None) -> dict | 
     return conn.execute("""SELECT * FROM versiones_modelo WHERE origen = 'produccion'
                            AND (%s::text IS NULL OR tipo_ajuste = %s) ORDER BY creado_en DESC LIMIT 1""",
                         (tipo, tipo)).fetchone()
+
+
+def dias_sin_calibrar(conn, ahora: datetime, zona: ZoneInfo) -> int | None:
+    """Días de calendario desde la última calibración semanal (None: nunca). Por horas no servía: se guarda al terminar, casi una hora después de
+    empezar, y a la misma hora del séptimo día todavía faltaba esa hora."""
+    v = ultima_version(conn, "semanal")
+    return None if v is None else (ahora.astimezone(zona).date() - v["creado_en"].astimezone(zona).date()).days
 
 
 def hiperparametros_vigentes(conn, cfg: dict) -> dict:

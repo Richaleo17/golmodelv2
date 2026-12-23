@@ -38,8 +38,9 @@ class SinRespuesta(psycopg.OperationalError):
     """La base no contestó a tiempo ni cortó la sentencia. La conexión queda cerrada y no se sabe si lo último se guardó."""
 
 
-# Con lo que termina una sentencia que pasó de su límite: la cortó la base (por tiempo o por esperar una fila) o se dejó de esperar.
-CORTES = (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable, SinRespuesta)
+# Con lo que termina una sentencia que pasó de su límite: la cortó la base (por tiempo, por esperar una fila o porque dos se esperaban entre sí) o se
+# dejó de esperar.
+CORTES = (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected, SinRespuesta)
 
 
 def _hasta(gen: Generator, limite: float) -> Generator:

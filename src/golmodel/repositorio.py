@@ -553,6 +553,7 @@ EJECUCION_ACTUAL: ContextVar[int | None] = ContextVar("ejecucion_actual", defaul
 # La única etapa de un trabajo que no es del fútbol: guarda con qué resumen o error terminó. La base solo admite los nombres de `ejecucion_etapas`,
 # y este no lo usa ninguna corrida de fútbol, así que no cuenta como cuotas ni resultados frescos.
 ETAPA_TRABAJO = "cierre"
+INTERRUMPIDA = "interrumpida"               # así empieza el error de lo que no terminó porque murió su proceso o se cortó la base: no es una falla
 
 
 def nueva_ejecucion(conn, tipo: str, etapas: list[str], costo: dict, disparada_por: str = "usuario") -> int:
@@ -566,15 +567,13 @@ def nueva_ejecucion(conn, tipo: str, etapas: list[str], costo: dict, disparada_p
 
 def etapa(conn, ejecucion_id: int, nombre: str, estado: str, *, progreso: float | None = None,
           error: str | None = None, resumen: dict | None = None) -> None:
-    campos = ["estado = %(estado)s"]
+    campos = ["estado = %(estado)s", "error = %(error)s"]        # sin error se borra el que hubiera: otro contenedor pudo darla por interrumpida
     if estado == "en_curso":
         campos.append("iniciada_en = now()")
     if estado in ("ok", "error", "omitida"):
         campos += ["terminada_en = now()", "progreso = 1"]
     if progreso is not None:
         campos.append("progreso = %(progreso)s")
-    if error is not None:
-        campos.append("error = %(error)s")
     if resumen is not None:
         campos.append("resumen = %(resumen)s")
     conn.execute(f"UPDATE ejecucion_etapas SET {', '.join(campos)} WHERE ejecucion_id = %(e)s AND etapa = %(n)s",
@@ -610,6 +609,17 @@ def marcar_error(conn, ejecucion_id: int) -> None:
     conn.execute("UPDATE ejecuciones SET estado = 'error', terminada_en = now() WHERE id = %s", (ejecucion_id,))
 
 
+def _interrumpir_etapas(conn, ids: list[int], motivo: str) -> None:
+    conn.execute("""UPDATE ejecucion_etapas SET estado = 'error', terminada_en = now(), error = %s
+                    WHERE ejecucion_id = ANY(%s) AND estado IN ('pendiente','en_curso')""", (f"{INTERRUMPIDA}: {motivo}", ids))
+
+
+def marcar_interrumpida(conn, ejecucion_id: int) -> None:
+    """A la que se le cortó la base a la mitad."""
+    marcar_error(conn, ejecucion_id)
+    _interrumpir_etapas(conn, [ejecucion_id], "se cortó la conexión con la base durante la actualización")
+
+
 def cerrar_interrumpidas(conn, tipos: Iterable[str], gracia_min: int = 0) -> int:
     """Cierra como error las corridas en curso de esos tipos. Quien llama ya comprobó que nadie tiene su candado."""
     ids = [r["id"] for r in conn.execute("""
@@ -617,10 +627,49 @@ def cerrar_interrumpidas(conn, tipos: Iterable[str], gracia_min: int = 0) -> int
         WHERE estado = 'en_curso' AND tipo = ANY(%s) AND iniciada_en <= now() - make_interval(mins => %s)
         RETURNING id""", (list(tipos), gracia_min))]
     if ids:
-        conn.execute("""UPDATE ejecucion_etapas SET estado = 'error', terminada_en = now(),
-                        error = 'interrumpida: la API se reinició durante la actualización'
-                        WHERE ejecucion_id = ANY(%s) AND estado IN ('pendiente','en_curso')""", (ids,))
+        _interrumpir_etapas(conn, ids, "la API se reinició durante la actualización")
     return len(ids)
+
+
+GRACIA_MIN = 2              # el contenedor anterior crea su fila un instante antes de tomar el candado
+
+
+def _sin_candado(conn) -> list[str]:
+    """Los tipos cuyo candado nadie tiene. Una corrida viva siempre tiene el de su tipo (`db.CANDADOS`)."""
+    tomados = db.candados_tomados(conn)
+    return [tipo for tipo, clave in db.CANDADOS.items() if clave not in tomados]
+
+
+def huerfanas(conn) -> list[int]:
+    """Las corridas «en curso» que ya nadie está corriendo: su proceso murió. Solo las mira."""
+    return [r["id"] for r in conn.execute("""
+        SELECT id FROM ejecuciones WHERE estado = 'en_curso' AND tipo = ANY(%s) AND iniciada_en <= now() - make_interval(mins => %s)""",
+                                          (_sin_candado(conn), GRACIA_MIN))]
+
+
+def cerrar_huerfanas(conn) -> int:
+    """Las cierra como interrumpidas. Si nadie lo hace se quedan «en curso» para siempre, y mientras tanto no empieza otra."""
+    return cerrar_interrumpidas(conn, _sin_candado(conn), GRACIA_MIN)
+
+
+def estado_de(conn, ejecucion_id: int) -> str:
+    return conn.execute("SELECT estado FROM ejecuciones WHERE id = %s", (ejecucion_id,)).fetchone()["estado"]
+
+
+def corridas(conn, tipos: Iterable[str], desde: datetime | None = None, limite: int = 50) -> list[dict]:
+    """Las últimas que ya terminaron, de la más vieja a la más nueva. `etapas` dice cómo quedó cada una: hecha (o se omitió), fallida, interrumpida o
+    sin_empezar. `murio`: la corrida no terminó por su cuenta (`INTERRUMPIDA`). `general`: una previa que pidió las cuotas de todas las ligas."""
+    return conn.execute("""
+        SELECT e.tipo, e.estado, e.iniciada_en, coalesce(e.terminada_en, e.iniciada_en) AS terminada_en,
+               coalesce(bool_or(starts_with(t.error, %s)), false) AS murio,
+               coalesce(bool_or((t.resumen ->> 'completa')::boolean) FILTER (WHERE t.etapa = 'cuotas'), false) AS general,
+               coalesce(jsonb_object_agg(t.etapa, CASE WHEN t.estado IN ('ok','omitida') THEN 'hecha' WHEN t.iniciada_en IS NULL THEN 'sin_empezar'
+                                                       WHEN starts_with(t.error, %s) THEN 'interrumpida' ELSE 'fallida' END)
+                        FILTER (WHERE t.id IS NOT NULL), '{}') AS etapas
+        FROM (SELECT * FROM ejecuciones WHERE tipo = ANY(%s) AND estado <> 'en_curso' AND (%s::timestamptz IS NULL OR iniciada_en >= %s)
+              ORDER BY iniciada_en DESC, id DESC LIMIT %s) e LEFT JOIN ejecucion_etapas t ON t.ejecucion_id = e.id
+        GROUP BY e.id, e.tipo, e.estado, e.iniciada_en, e.terminada_en ORDER BY e.iniciada_en, e.id
+    """, (INTERRUMPIDA, INTERRUMPIDA, list(tipos), desde, desde, limite)).fetchall()
 
 
 def ultima_ejecucion(conn, tipo: str) -> dict | None:

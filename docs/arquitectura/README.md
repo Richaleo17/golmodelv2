@@ -56,7 +56,7 @@ y puesto al día con cada cambio que se une después.
 | R2 | Nadie importa a las entradas (`api`, `jobs`, `diag`); solo `api` puede importar `jobs` | en parte (1) |
 | R3 | Cero ciclos de import al cargar módulos | sí |
 | R6 | El cálculo (`modelos`, `motor`, `backtest`) no toca la base ni la red | sí |
-| R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | en parte (`.execute(`: 8 en `jobs/automatico.py`) |
+| R7 | Las entradas (`api/` y `jobs/`) no llevan SQL ni lógica de negocio: validan, llaman a un servicio y responden | en parte (`.execute(`: 5 en `jobs/automatico.py`) |
 | R18 | `api/main.py` no crece: tope de 31 rutas; las nuevas van en `api/rutas/<tema>.py` | sí |
 | R21 | La lógica no lee el reloj del sistema: recibe `ahora` como parámetro | en parte (3) |
 
@@ -64,7 +64,7 @@ y puesto al día con cada cambio que se une después.
 | # | Regla | Hoy |
 |---|---|---|
 | R9 | Nadie hace `UPDATE`, `DELETE` ni `TRUNCATE` sobre las 20 tablas inmutables. Única excepción: la purga de filas de backtest | sí |
-| R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (3 escrituras ajenas en 2 tablas) |
+| R10 | Cada tabla tiene un dueño: el archivo, o la lista cerrada de archivos, que puede escribirla | en parte (una escritura ajena: `alineaciones`) |
 | R10b | Una sola función del dueño de `partidos` decide el resultado confirmado y el cancelado, con una sola política | en parte (una función; la política depende de quién escribe) |
 | R11 | `src/` no escribe archivos: todo estado duradero vive en PostgreSQL | sí |
 | R16 | Solo las entradas y el orquestador confirman o deshacen transacciones (`commit` y `rollback`) | sí |
