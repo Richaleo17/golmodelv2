@@ -256,7 +256,7 @@ def _dia(fecha: str, s: Servicio) -> date:
 
 @app.get("/estado")
 def get_estado(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado())
+    e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado(), s.registrador)
     # Solo si cada llave está presente (nunca su valor)
     e["llaves"] = {k: bool(os.environ.get(k, "").strip())
                    for k in ("API_FOOTBALL_KEY", "ODDS_API_KEY", "FOOTBALL_DATA_ORG_KEY", "ANTHROPIC_API_KEY")}

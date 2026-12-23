@@ -40,6 +40,8 @@ FRASES: list[tuple[re.Pattern, str | None]] = [(re.compile(patron, banderas), ve
     (r"\d+ partidos? de «solo mercado» ya jugados? siguen? sin resultado\.", None, 0),
     # alertas de /estado (servicios/vistas.py)
     (r"\d+ partidos? jugados? sin resultado\.", None, 0),
+    (r"\d+ llamadas? a proveedores sin anotar en la base: ya cuentan? en el gasto y se reintenta cada minuto\.", None, 0),
+    (r"La base rechazó \d+ registros? de llamadas a proveedores; el detalle está en el registro del servidor\.", None, 0),
     (r"Cuotas vencidas: los picks se marcan 'Cuota no vigente' y no se generan parlays\.", None, 0),
     (r"Modelo con más de \d+ días sin reajuste\.", None, 0),
     (r"α sin muestra: se usa el mercado \([\w.:]+: \d+ de \d+ partidos(; [\w.:]+: \d+ de \d+ partidos)*\)\.", None, 0),

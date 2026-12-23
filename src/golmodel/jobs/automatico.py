@@ -162,6 +162,8 @@ def un_paso(s) -> str | None:
     """Revisa y, si toca, corre UNA actualización (bloqueante). Devuelve el tipo corrido."""
     from golmodel import repositorio as repo
     from golmodel.ingesta.pipeline import ETAPAS
+    if s.registrador:
+        s.registrador.vaciar()                              # lo que un corte de la base dejó sin anotar
     ahora = s.reloj()
     conn = db.conectar(s.dsn)
     try:

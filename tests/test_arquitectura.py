@@ -123,6 +123,7 @@ INVENTARIO_MEMORIA = {
     "integracion/mercados_extendidos.py: _CACHE_CORNERS", "integracion/mercados_extendidos.py: _CACHE_TARJETAS",
     "modelos/elo_clubes.py: _CACHE", "motor_nfl/servicio.py: _CACHE_ESTADO", "motor_nfl/servicio.py: _CACHE_SIM",
     "motor_tenis/servicio.py: _CACHE",
+    "repositorio.py: _REGISTRADORES",
 }
 
 # R15 · Quién lee YAML y quién lee variables de entorno.

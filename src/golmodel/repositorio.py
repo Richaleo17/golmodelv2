@@ -1,9 +1,15 @@
 """Acceso a datos: todas las escrituras y lecturas del pipeline pasan por aquí."""
 from __future__ import annotations
 
+import atexit
+import logging
+import threading
+import time
 import uuid
+from collections import deque
 from collections.abc import Iterable
 from contextvars import ContextVar
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import NamedTuple
 
@@ -13,6 +19,7 @@ import psycopg
 
 from golmodel.ingesta.tipos import PartidoExterno, nombre_femenil
 
+log = logging.getLogger(__name__)
 TOLERANCIA_EMPAREJAR = timedelta(hours=36)
 TOLERANCIA_XG = 0.05
 
@@ -592,20 +599,158 @@ def ultima_ejecucion(conn, tipo: str) -> dict | None:
                            WHERE e.tipo = %s ORDER BY e.id DESC LIMIT 1""", (tipo,)).fetchone()
 
 
-def registrador_api(dsn: str | None = None):
-    """Callback para ClienteHTTP: cada llamada queda en llamadas_api (conexión propia, autocommit), en la corrida del hilo que la hace."""
-    from golmodel.db import conectar
-    conn = conectar(dsn, autocommit=True)
+# ------------------------------------------------------------------ llamadas a proveedores
 
-    def registrar(proveedor, endpoint, costo, status, restante):
-        conn.execute("""INSERT INTO llamadas_api (proveedor, endpoint, costo, http_status, ejecucion_id,
-                        restante_reportado) VALUES (%s, %s, %s, %s, %s, %s)""",
-                     (proveedor, endpoint, costo, status, EJECUCION_ACTUAL.get(), restante))
-    return registrar
+TOPE_COLA = 500             # llamadas que esperan en memoria
+ESPERA_S = 15.0             # entre un intento fallido y el siguiente; mientras tanto las llamadas solo se forman
+PLAZO_S = 3                 # lo más que se espera a la base en cada paso (conectar, escribir, vaciar la cola)
+_REGISTRADORES: dict[str, RegistradorApi] = {}              # base -> su registrador, con la cola de llamadas sin anotar
 
 
-def consumo_actual(conn) -> dict[str, dict]:
-    return {r["proveedor"]: r for r in conn.execute("SELECT * FROM v_consumo_api")}
+@dataclass
+class _Llamada:
+    proveedor: str
+    endpoint: str
+    costo: int
+    status: int | None
+    restante: int | None
+    ejecucion: int | None
+    hora: datetime
+    id: int | None = None   # se aparta antes de escribir: si el corte deja la duda, repetir con el mismo id no agrega otra fila
+
+
+class RegistradorApi:
+    """Callback para ClienteHTTP: cada llamada queda en `llamadas_api`, en la corrida del hilo que la hace.
+
+    Toda llamada pasa por la cola y la escribe en ese momento quien la hizo. La conexión (propia, en autocommit) es de un hilo a la vez; quien la
+    encuentra ocupada deja su fila formada y sigue. Si se corta, se abre otra; si no se puede, la cola espera a la siguiente llamada o a `vaciar`,
+    que los procesos llaman cada minuto. Nada de esto le falla a quien hizo la llamada: ya la pagó y necesita la respuesta."""
+
+    def __init__(self, dsn: str):
+        self._dsn = psycopg.conninfo.make_conninfo(dsn, connect_timeout=PLAZO_S, tcp_user_timeout=PLAZO_S * 1000, keepalives_idle=PLAZO_S,
+                                                   keepalives_interval=PLAZO_S, keepalives_count=1)
+        self._cola: deque[_Llamada] = deque()
+        self._datos = threading.Lock()                       # para cambiar la cola; dura un instante
+        self._turno = threading.Lock()                       # para usar la conexión y quitar la primera de la cola; nadie lo espera
+        self._no_antes_de = 0.0
+        self._sin_base = False
+        self.rechazadas = 0
+        self._conn = self._conectar()
+
+    def __call__(self, proveedor: str, endpoint: str, costo: int, status: int | None, restante: int | None) -> None:
+        with self._datos:
+            self._cola.append(_Llamada(proveedor, endpoint, costo, status, restante, EJECUCION_ACTUAL.get(), ahora()))
+            if len(self._cola) > TOPE_COLA:
+                self._resumir()
+        self.vaciar()
+        if self._sin_base and costo:                         # si el proceso muere antes de escribirla, queda aquí
+            log.warning("Llamada sin anotar en la base: %s %s, costo %s, estado %s, restante %s", proveedor, endpoint, costo, status, restante)
+
+    def vaciar(self) -> None:
+        """Escribe lo que esté en la cola, hasta donde alcance el plazo. No espera a otro hilo ni lanza errores."""
+        limite = time.monotonic() + PLAZO_S
+        while self._cola and self._no_antes_de <= time.monotonic() < limite and self._turno.acquire(blocking=False):
+            try:
+                if self._cola:
+                    self._escribir_primera(self._cola[0])
+            finally:
+                self._turno.release()                        # y se vuelve a mirar la cola: alguien pudo formarse mientras tanto
+
+    def pendientes(self) -> list[_Llamada]:
+        with self._datos:
+            return [replace(f) for f in self._cola]
+
+    def atrasadas(self) -> int:
+        """Las que esperan porque falló la base; 0 si solo están por escribirse."""
+        return len(self._cola) if self._sin_base else 0
+
+    def _conectar(self) -> psycopg.Connection:
+        from golmodel.db import conectar
+        conn = conectar(self._dsn, autocommit=True)
+        conn.execute(f"SET statement_timeout = {PLAZO_S * 1000}")
+        return conn
+
+    def _escribir_primera(self, fila: _Llamada) -> None:
+        try:
+            try:
+                self._insertar(fila)
+            except (psycopg.IntegrityError, psycopg.DataError, psycopg.errors.QueryCanceled):
+                raise                                        # la conexión está bien
+            except psycopg.Error:
+                self._conn.close()
+                self._conn = self._conectar()
+                self._insertar(fila)
+        except psycopg.errors.ForeignKeyViolation:
+            fila.ejecucion = None                            # su corrida ya no existe: en la vuelta siguiente se anota sin ella
+            return
+        except psycopg.Error as e:
+            if not isinstance(e, (psycopg.IntegrityError, psycopg.DataError)):
+                self._no_antes_de, self._sin_base = time.monotonic() + ESPERA_S, True
+                log.warning("No se pudo anotar en la base: %s. Llamadas en espera: %d", type(e).__name__, len(self._cola))
+                return
+            self._rechazar(fila)
+        except Exception:                                    # noqa: BLE001 — una fila que ni siquiera se puede enviar
+            self._rechazar(fila)
+        else:
+            self._sin_base = False
+        with self._datos:
+            self._cola.popleft()
+
+    def _insertar(self, fila: _Llamada) -> None:
+        if fila.id is None:
+            fila.id = self._conn.execute("SELECT nextval('llamadas_api_id_seq') AS id").fetchone()["id"]
+        self._conn.execute("""INSERT INTO llamadas_api (id, proveedor, endpoint, costo, http_status, ejecucion_id, restante_reportado, realizada_en)
+                              VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING""",
+                           (fila.id, fila.proveedor, fila.endpoint, fila.costo, fila.status, fila.ejecucion, fila.restante, fila.hora))
+
+    def _rechazar(self, fila: _Llamada) -> None:
+        self.rechazadas += 1
+        log.exception("La base no aceptó una llamada y queda fuera: %s", fila)
+
+    def _resumir(self) -> None:
+        """La cola se llenó: se junta en una fila por proveedor y día (UTC), que es como se cuenta el gasto. Se pierde el detalle, no el costo.
+        La primera no se toca: puede estar escribiéndose."""
+        primera, *resto = self._cola
+        juntas: dict[tuple, _Llamada] = {}
+        for f in resto:
+            clave = f.proveedor, f.hora.date()
+            if (j := juntas.get(clave)) is None:
+                juntas[clave] = replace(f)
+                continue
+            juntas[clave] = replace(f, endpoint="(varias llamadas)", costo=j.costo + f.costo, status=None,
+                                    restante=j.restante if f.restante is None else f.restante,
+                                    ejecucion=f.ejecucion if f.ejecucion == j.ejecucion else None)
+        self._cola = deque([primera, *juntas.values()])
+        log.warning("La cola de llamadas sin anotar se llenó: %d quedan resumidas en %d", len(resto), len(juntas))
+
+
+def registrador_api(dsn: str | None = None) -> RegistradorApi:
+    """El registrador de esa base: uno por proceso. Al crearlo se conecta, y ahí sí falla si no hay base."""
+    from golmodel.db import url
+    base = dsn or url()
+    if base not in _REGISTRADORES:
+        _REGISTRADORES[base] = RegistradorApi(base)
+        atexit.register(_REGISTRADORES[base].vaciar)
+    return _REGISTRADORES[base]
+
+
+def consumo_actual(conn, registrador: RegistradorApi | None = None) -> dict[str, dict]:
+    """El gasto de cada proveedor. Con `registrador`, cuenta también lo que tiene en la cola: es la misma cuenta que `v_consumo_api`, con esas filas."""
+    cola = registrador.pendientes() if registrador else []      # antes que la base: una fila que se escribe entre las dos lecturas no se escapa
+    if not cola:
+        return {r["proveedor"]: r for r in conn.execute("SELECT * FROM v_consumo_api")}
+    return {r["proveedor"]: r for r in conn.execute("""
+        WITH cola AS (SELECT * FROM unnest(%s::bigint[], %s::text[], %s::int[], %s::int[], %s::timestamptz[])
+                                    AS c (id, proveedor, costo, restante_reportado, realizada_en)),
+        todas AS (SELECT proveedor, costo, restante_reportado, realizada_en FROM llamadas_api
+                  UNION ALL SELECT proveedor, costo, restante_reportado, realizada_en FROM cola c
+                  WHERE NOT EXISTS (SELECT 1 FROM llamadas_api l WHERE l.id = c.id))
+        SELECT proveedor,
+               sum(costo) FILTER (WHERE realizada_en >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS hoy_utc,
+               sum(costo) FILTER (WHERE realizada_en >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS mes_utc,
+               (array_agg(restante_reportado ORDER BY realizada_en DESC) FILTER (WHERE restante_reportado IS NOT NULL))[1] AS restante_reportado
+        FROM todas GROUP BY proveedor""", ([f.id for f in cola], [f.proveedor for f in cola], [f.costo for f in cola],
+                                           [f.restante for f in cola], [f.hora for f in cola]))}
 
 
 def a_float(x) -> float | None:

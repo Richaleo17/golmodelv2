@@ -118,7 +118,7 @@ Notas:
 | Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NBA y el registro de parlays quedan completos o no quedan. En NFL y tenis, que bajan datos durante minutos, `jobs/deportes.py` confirma además cada etapa (regla 1) |
 | Registro de accesos (`usuarios.py::Control`) | una por fila, que abre y cierra ahí mismo | su propio `with conn.transaction():` |
 | Proceso de cierre | una por ciclo | la entrada, al terminar el ciclo. Cada partido va en su propio punto de guardado: si uno falla, se deshace solo ese |
-| Registrador de llamadas | una por proceso, en `autocommit` | cada inserción sola |
+| Registrador de llamadas | una por proceso, en `autocommit`, con plazo de 3 s; se abre de nuevo si se corta ([04](04_procesos.md)) | cada inserción sola |
 | Diagnóstico | una por petición | reservado (regla 4) |
 
 Reglas:

@@ -83,6 +83,7 @@ def main() -> None:  # pragma: no cover - proceso de larga vida
     provs = construir_proveedores(cfg, dict(os.environ), registrar=reg)
     cadenas = construir_cadenas(cfg, provs, construir_presupuestos(cfg))
     while True:
+        reg.vaciar()                                        # lo que un corte de la base dejó sin anotar
         conn = db.conectar()
         try:
             r = procesar_pendientes(conn, cfg, cadenas, datetime.now(timezone.utc))
