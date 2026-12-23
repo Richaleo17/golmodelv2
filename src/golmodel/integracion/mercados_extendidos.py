@@ -28,6 +28,7 @@ from golmodel.repositorio import cuotas_vigentes, ya_empezo
 
 _CACHE_CORNERS: dict = {}               # liga -> (corte, modelo)
 _CACHE_TARJETAS: dict = {}
+DEL_MODELO = {"origen": "modelo", "origen_texto": "modelo propio"}      # de dónde sale toda probabilidad de córners, tarjetas y jugadores
 MERCADOS_GOLES = ("1X2:1", "1X2:X", "1X2:2", "OU:1.5:over", "OU:2.5:over", "OU:2.5:under", "OU:3.5:under", "BTTS:si", "BTTS:no",
                   "ANOTA:local:si", "ANOTA:visitante:si", "DC:1X", "DC:X2")
 
@@ -125,7 +126,7 @@ def _mosaicos(lineas: dict[str, tuple[float, str, float]], cfg: dict, perfil: Pe
     return [{"clave": k, "titulo": titulos[k], "pick": f"{lado} de {linea}", "p": p, "umbral": u,
              **cuota_min_mostrada(cuota_minima(p, u, perfil=perfil)),
              "cuota_min_estimada": True, "aprox": False,
-             "nivel": "ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA"} for k, (linea, lado, p) in lineas.items()]
+             "nivel": "ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA", **DEL_MODELO} for k, (linea, lado, p) in lineas.items()]
 
 
 def mosaicos_extra(conn, cfg: dict, liga: str, liga_id: int, local_id: int, visitante_id: int, arbitro: str | None,
@@ -214,7 +215,7 @@ def mercados_partido(conn, partido_id: int, cfg: dict, ahora: datetime, *, con_j
     if f is None:
         raise KeyError(partido_id)
     out = {"partido_id": partido_id, "liga": f["liga"], "local": f["local"], "visitante": f["visitante"],
-           "corners": None, "tarjetas": None, "jugadores": [], "avisos": [], "partido_ext": None}
+           "corners": None, "tarjetas": None, "jugadores": [], "avisos": [], "partido_ext": None, **DEL_MODELO}
     if f["prediccion_id"] is None:
         out["avisos"].append("Sin predicción del modelo de goles para este partido: córners y props necesitan sus λ.")
         return out

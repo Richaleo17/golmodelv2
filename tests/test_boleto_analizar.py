@@ -269,6 +269,47 @@ def test_la_nota_dice_de_donde_sale_la_probabilidad_igual_que_el_diario(con, cfg
         assert f["p_mostrar"] == pytest.approx(de_las_casas)
 
 
+@pytest.mark.parametrize("alpha, sels, origen, texto", [
+    (0.0, ("1X2:1",), "mercado", "mercado"), (0.2, ("1X2:1",), "mercado", "mercado 80% · modelo 20%"),
+    (0.0, ("1X2:1", "OU:2.5:over"), "derivada", "derivada del mercado"), (0.2, ("1X2:1", "OU:2.5:over"), "derivada", "derivada: mercado 80% · modelo 20%"),
+    (0.0, ("OU:4.5:over",), "derivada", "derivada del mercado")])
+def test_cada_pierna_dice_el_origen_de_su_probabilidad(con, cfg, alpha, sels, origen, texto):  # noqa: F811
+    p, t = _partidos(con, _dia(con))[0], _despues(con)
+    _predecir(con, p["id"], MODELO, MERCADO, alpha=alpha, creada=t)
+    r = bo.analizar(con, cfg, _cfg(), t, [_leg(p, x, 2.10) for x in sels], cuota_total=3.0)
+    f = r["piernas"][0]
+    assert (f["origen"], f["origen_texto"]) == (origen, texto)
+    cambios = [x for b in (r["conjunta"], r["independiente"]) if b for x in b["sugerencias"] if x["tipo"] == "bajar"]
+    assert (cambios or len(sels) > 1) and all(x["origen"] in ("mercado", "derivada") and x["origen_texto"] for x in cambios)
+
+
+def test_una_pierna_de_selecciones_dice_cuanto_pesa_el_modelo(con, cfg, monkeypatch):  # noqa: F811
+    p, c, t, *_ = _nacional(con, cfg, monkeypatch, alpha=0.35)
+    de = {s: bo.analizar(con, c, _cfg(), t, [_leg(p, s, 2.10)])["piernas"][0]["origen_texto"] for s in ("1X2:1", "OU:4.5:under")}
+    assert de == {"1X2:1": "mercado 65% · modelo 35%", "OU:4.5:under": "derivada: mercado 65% · modelo 35%"}
+
+
+@pytest.mark.parametrize("de_consenso", ["1X2:1", "OU:2.5:over"])
+def test_una_pierna_sin_la_casa_de_referencia_lo_dice(de_consenso):
+    """La de una selección con precio, por su precio; la derivada, por los precios de los que sale."""
+    filas = {s: {"p_adj": 0.5, "alpha": 0.0, "p_mercado_consenso": s == de_consenso} for s in ("1X2:1", "OU:2.5:over")}
+    de = {s: bo._origen(s, sels=filas, cfg={"mercado": {"alpha_por_defecto": 0.0}}, alpha_extra=0.0)["origen_texto"]
+          for s in (("1X2:1",), ("OU:2.5:over",), ("1X2:1", "OU:2.5:over"), ("OU:4.5:under",), ("BTTS:si",))}
+    assert de == {("1X2:1",): "mercado" + ", sin Pinnacle" * (de_consenso == "1X2:1"), ("OU:2.5:over",): "mercado" + ", sin Pinnacle" * (de_consenso == "OU:2.5:over"),
+                  **{s: "derivada del mercado, sin Pinnacle" for s in (("1X2:1", "OU:2.5:over"), ("OU:4.5:under",), ("BTTS:si",))}}
+
+
+def test_una_linea_fuera_del_catalogo_no_dice_que_es_solo_de_las_casas_si_pesa_el_modelo(con, cfg):  # noqa: F811
+    p, t = _partidos(con, _dia(con))[0], _despues(con)
+    _predecir(con, p["id"], MODELO, MERCADO, creada=t)
+    def pierna(alpha):
+        c = {**cfg, "mercado": {**cfg["mercado"], "alpha_por_defecto": alpha}}
+        return bo.analizar(con, c, _cfg(), t, [_leg(p, "OU:4.5:under", 1.20)])["piernas"][0]
+    solo, mezcla = pierna(0.0), pierna(0.2)
+    assert "sacada de las cuotas de las casas (sin margen)" in solo["nota"] and solo["fuente"] is None
+    assert "mercado 80% · modelo 20%" in mezcla["nota"] and "sacada de las cuotas" not in mezcla["nota"] and "modelo 20%" in mezcla["fuente"]
+
+
 # ------------------------------------------------------------------ sin matriz de mercado y sin mercado
 def test_matriz_no_usable_reescala_la_conjunta(con, cfg):  # noqa: F811
     ps = _partidos(con, _dia(con))[:2]

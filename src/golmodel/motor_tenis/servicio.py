@@ -307,6 +307,17 @@ def _nombre(clave: str, original: str | None = None) -> str:
     return original or clave.title()
 
 
+def _procedencia(x: dict, alfa: float, *, derivada: bool = False) -> dict:
+    """De dónde sale la probabilidad final de un partido y, con `derivada`, la de sus sets, que se calculan desde ella."""
+    if x["p_final"] is None:
+        return {"origen": None, "origen_texto": None}
+    if x["p_mercado"] is None:
+        return {"origen": "modelo", "origen_texto": "modelo propio"}
+    pesos = f"mercado {1 - alfa:.0%} · modelo {alfa:.0%}" if x["modelo_confiable"] else ""
+    texto = (f"derivada: {pesos}" if pesos else "derivada del mercado") if derivada else pesos or "mercado"
+    return {"origen": "derivada" if derivada else "mercado", "origen_texto": texto + (f", momio de {x['casa']}" if x["casa"] else "")}
+
+
 def pronosticos(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> list[dict]:
     t = cfg["tenis"]
     est, _, _, torneos, conocidos = _estado(conn, cfg)
@@ -345,6 +356,7 @@ def pronosticos(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> li
                        "casa": e["casa"], "modelo_confiable": conoce,
                        "sets": md.mercados_sets(p_fin, int(e["best_of"] or 3)) if p_fin is not None else None,
                        "fuente": "modelo + mercado" if (conoce and p_mk is not None) else ("solo mercado" if p_mk is not None else "solo modelo")})
+        salida[-1].update(_procedencia(salida[-1], alfa))
     return salida
 
 
@@ -404,6 +416,7 @@ def dashboard(conn, cfg: dict, ahora: datetime) -> dict:
 def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: float) -> list[dict]:
     """Piernas «Gana <jugador>» para «Qué meter» / «Soñadoras»: solo partidos con momio y jugadores con historial suficiente."""
     u = float(cfg["valor"]["umbral_edge"])
+    alfa = float(cfg["tenis"].get("peso_modelo", 0.3))
     dias = max(1, (hasta - ahora).days + 1)
     salida = []
     for x in pronosticos(conn, cfg, ahora, dias=dias):
@@ -420,7 +433,7 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
                        "hora": inicio.strftime("%H:%M"), "inicio": inicio.isoformat(), "liga": f"🎾 {x['tour'].upper()} · {x['torneo']}",
                        "partido": f"{x['jugador1']} vs {x['jugador2']}", "tipo": "tenis_gana", "jugada": f"Gana {quien}",
                        "detalle": f"gana el partido ({x['superficie']}, a {x['best_of']} sets)", "p": p, "cuota_justa": cuota_justa(p),
-                       "cuota_min": (1 + u) / p, "confianza": None, "fuente": x["fuente"],
+                       "cuota_min": (1 + u) / p, "confianza": None, "fuente": x["fuente"], "origen": x["origen"], "origen_texto": x["origen_texto"],
                        "cuota": x["cuota1"] if j1 else x["cuota2"]})
         st = x.get("sets")
         if not st:
@@ -435,5 +448,5 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
             if pe < p_min:
                 continue
             salida.append({**salida[-1], "tipo": tipo, "jugada": jugada, "detalle": detalle, "p": pe, "cuota_justa": cuota_justa(pe),
-                           "cuota_min": (1 + u) / pe, "cuota": None})
+                           "cuota_min": (1 + u) / pe, "cuota": None, **_procedencia(x, alfa, derivada=True)})
     return salida

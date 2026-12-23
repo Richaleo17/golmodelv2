@@ -221,8 +221,9 @@ def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> d
             if f.get("p_mercado") is not None:
                 f["p_final"] = alfa * f["p_modelo"] + (1 - alfa) * f["p_mercado"]
                 f["ev"] = mk.ev(f["p_final"], f["p_push"], f["cuota"], perfil)
+                f.update(origen="mercado", origen_texto=f"mercado {1 - alfa:.0%} · modelo {alfa:.0%}")
             else:
-                f["p_final"] = f["p_modelo"]
+                f.update(p_final=f["p_modelo"], origen="modelo", origen_texto="modelo propio")
             f["valor"] = bool(f.get("p_mercado") is not None and f["p_final"] - f["p_mercado"] >= umbral and f.get("ev", -1) > 0)
         if linea_sp is not None and linea_t is not None:                 # mercados extra desde la LÍNEA (medidos contra el cierre)
             salida["derivados"] = dv.derivados(-float(linea_sp), float(linea_t))

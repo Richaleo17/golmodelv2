@@ -131,6 +131,7 @@ ESTADO = {
                      "casa_manual", "impuestos", "ejecuciones_interrumpidas", "cobertura_ligas", "calibracion", "ligas_sin_historico",
                      "cobertura_xg", "llaves", "trabajos_atrasados", "cierres_atrasados", "memoria", "bd_mb"), _igual),
     "alertas": _frases,
+    "avisos_24h": lambda avisos: [{**_solo(a, ("etapa", "corridas", "ultima")), "aviso": frase(a["aviso"])} for a in avisos],
     "interruptores": _pausas,
     "ultima_ejecucion": lambda e: ejecucion(e) if e else None,
 }

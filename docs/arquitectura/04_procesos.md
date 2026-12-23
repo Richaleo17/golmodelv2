@@ -113,7 +113,8 @@ las corridas del fútbol, y el hilo automático solo espera a esas.
 
 La calibración semanal y los reintentos son una `actualizar_todo` con una parte de las etapas. Para no confundirlos con la completa,
 `/estado` y `/diag/etapas` muestran cada etapa como quedó la última vez que le tocó
-(`repositorio.py::etapas_de_la_completa`), con el estado del conjunto.
+(`repositorio.py::etapas_de_la_completa`), con el estado del conjunto. Los avisos de todas las corridas
+del fútbol de las últimas 24 horas van aparte, en `avisos_24h` (`servicios/vistas.py::avisos_recientes`).
 
 ## Las reglas
 

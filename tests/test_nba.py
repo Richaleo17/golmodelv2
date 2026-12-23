@@ -170,6 +170,22 @@ def test_semana_probabilidades_descanso_y_sin_nivel_alto_con_suplentes(bd):
     assert {r["tipo"] for r in bkn["recomendadas"]} >= {"ml", "spread_alt"} and bkn["recomendadas"][1]["jugada"].startswith("Orlando Magic +")
 
 
+def test_la_probabilidad_nombra_a_la_casa_que_dio_la_linea(bd):
+    S.actualizar(bd, FuenteFalsa(), CFG, AHORA)
+    def textos():
+        sem = S.semana(bd, CFG, AHORA)
+        con_linea = [g for g in sem["juegos"] if "prob" in g]
+        assert con_linea and "DraftKings" not in sem["nota"]
+        assert all(x["origen"] == "mercado" for g in con_linea for x in (g["favorito"], *g["recomendadas"]))
+        return ({x["origen_texto"] for g in con_linea for x in (g["favorito"], *g["recomendadas"])}
+                | {l["fuente"] for l in S.piernas_parlay(bd, CFG, AHORA, AHORA + timedelta(days=2), 0.55)})
+    assert textos() == {"línea de DraftKings"}
+    bd.execute("UPDATE nba_juegos SET linea_proveedor = 'Otra Casa'")
+    assert textos() == {"línea de Otra Casa"}
+    bd.execute("UPDATE nba_juegos SET linea_proveedor = NULL")
+    assert textos() == {"línea del mercado"}
+
+
 def test_estrellas_fuera_activan_el_aviso_y_sacan_el_partido_de_los_boletos(bd):
     S.actualizar(bd, FuenteFalsa(estrellas=True), CFG, AHORA)
     g = {x["id"]: x for x in S.semana(bd, CFG, AHORA)["juegos"]}["401909305"]

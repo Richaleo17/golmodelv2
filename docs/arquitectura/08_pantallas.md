@@ -56,12 +56,17 @@ Una ruta de la API que ninguna pantalla usa se conecta o se retira.
    y filtra. Lo único que puede multiplicar es el monto que escribe la persona por el pago por unidad que mandó la API.
    **Se cumple hoy: en parte.** El dinero ya cumple en toda la PWA: cuotas justas, mínimas y momios llegan hechos. Lo
    comprueban `tests/test_pwa_no_calcula.py` (`web/app.js` no tiene cuentas de más), `tests/test_pwa_sin_navegador.py` (lo que
-   se pinta) y `tests/test_api_contrato_bd.py` (los campos llegan). `web/app.js` todavía saca cuatro promedios y conteos del
+   se pinta) y `tests/test_api_contrato_bd.py` (los campos llegan). `web/app.js` todavía saca tres promedios y conteos del
    Dashboard y el complemento de algunas probabilidades (1 − p) (objetivo: que lleguen hechos).
    - Si una jugada vale la pena lo dice el servicio (`valor`), y si su cuota mínima es estimada, también
      (`cuota_min_estimada`). La pantalla no compara la cuota de la casa con la mínima para decidirlo.
 3. **Dice de dónde sale cada número.** Un momio «justo» (1/p) se rotula como tal y no se presenta como el que paga la
-   casa; un porcentaje dice si es del mercado o del modelo ([07_decision.md](07_decision.md)). (objetivo)
+   casa; un porcentaje dice si es del mercado, derivado de él o del modelo propio ([07_decision.md](07_decision.md)).
+   **Se cumple hoy: en parte.** Cumplen Diario, Ranking, Qué meter, Boletos de 7, Soñadoras, «Analizar mi boleto», NFL, NBA y
+   tenis: el servidor manda `origen` y `origen_texto`, y la pantalla los pinta (`tests/test_textos.py`). Un pie de página no
+   describe una mezcla que no vale para todos los renglones. El Ticket V3 lo dice en la PWA; falta pintarlo
+   en el de Streamlit (objetivo).
+   - La probabilidad del mercado no se presenta como ventaja, ni la confianza (respaldo de los datos) como seguridad de acertar.
 4. **No guarda estado de negocio en el cliente.** En el navegador solo viven la sesión y preferencias. El service worker
    guarda solo la parte estática (`web/sw.js`).
 5. **Escapa todo texto que no escribió el código** antes de ponerlo en la página. Lo comprueban `tests/test_pwa_escapes.py` y

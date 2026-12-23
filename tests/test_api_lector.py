@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from golmodel import acceso
+from golmodel import acceso, repositorio as repo
 from golmodel.api import lector, main
 from golmodel.ingesta.proveedores.base import ErrorPermanente, ErrorTransitorio, SinPresupuesto
 from golmodel.ingesta.proveedores.cadena import Cadena, Eslabon, Interruptor, validador_casa_referencia
@@ -219,6 +220,40 @@ def test_las_alertas_del_lector_no_llevan_ids_y_el_administrador_las_conserva(ap
     assert len(a) == len(l) == 4 and "(id 901, 902)" in a[-1]
     assert l == [*a[:-1], "Recálculo incompleto: 2 partidos sin predicción nueva por un error."]
     assert any(all(f"{g}: 12 de" in x for g in GRUPOS_ALPHA) for x in l) and any(x.startswith("Cuotas vencidas") for x in l)
+
+
+SIN_REFERENCIA = "sin cuotas de pinnacle; p_mercado = mediana sin margen de las casas disponibles y α queda como no calibrado."
+
+
+def _hace(c, eid: int, horas: float) -> None:
+    c.execute("UPDATE ejecuciones SET iniciada_en = now() - make_interval(mins => %s), terminada_en = NULL WHERE id = %s", (int(horas * 60), eid))
+    c.execute("UPDATE ejecucion_etapas SET terminada_en = now() - make_interval(mins => %s) WHERE ejecucion_id = %s", (int(horas * 60), eid))
+    c.commit()
+
+
+def test_estado_trae_avisos_de_corridas_anteriores(api_bd, ver):  # noqa: F811
+    """Lo que avisó una corrida se sigue viendo un día, aunque después haya otras: ni la semanal ni un reintento, que son una parte de la completa, lo borran
+    ni se lo apropian."""
+    _, c = api_bd
+    assert ver(acceso.ADMIN, "/estado")["avisos_24h"] == []
+    una = {"avisos": [SIN_REFERENCIA, SIN_REFERENCIA], "mercado": {"avisos": ["Champions League: KeyError"]}}
+    picks = {"avisos": ["s:7:1X2:1: límite diario alcanzado", "v3:2026-11-28: límite diario alcanzado", "Modelo con 9 días sin reajuste"]}
+    for horas, tipo, etapas in ((30, "actualizar_todo", [("cuotas", "ok", None, {"avisos": ["aviso de anteayer"]})]),
+                                (6, "actualizar_todo", [("cuotas", "ok", None, una), ("recalculo_modulos", "ok", None, picks)]),
+                                (4, "solo_cuotas", [("cuotas", "ok", None, {"avisos": [SIN_REFERENCIA]})]),
+                                (3, "actualizar_todo", [("cuotas", "ok", None, {"avisos": []})]),                          # un reintento
+                                (2, "actualizar_todo", [("reajuste_modelo", "ok", None, {"tipo": "semanal"})]),            # la semanal
+                                (2, "nfl", [(repo.ETAPA_TRABAJO, "ok", None, {"avisos": ["EPA 2025: no disponible"]})]),
+                                (1, "solo_alineaciones", [("alineaciones", "error", "KeyError: x", None)])):
+        _hace(c, corrida(c, tipo, etapas), horas)
+    a = ver(acceso.ADMIN, "/estado")
+    assert [(x["aviso"], x["etapa"], x["corridas"]) for x in a["avisos_24h"]] == [
+        (SIN_REFERENCIA, "cuotas", 2), ("Champions League: KeyError", "cuotas", 1), ("Modelo con 9 días sin reajuste", "recalculo_modulos", 1)]
+    horas = [x["ultima"] for x in a["avisos_24h"]]
+    assert all(re.fullmatch(r"\d\d/\d\d \d\d:\d\d", h) for h in horas) and horas[0] != horas[1] == horas[2]
+    assert a["ultima_ejecucion"]["tipo"] == "solo_alineaciones"
+    l = ver(acceso.LECTOR, "/estado")["avisos_24h"]
+    assert l == [x | {"aviso": lector.AVISO} if "KeyError" in x["aviso"] else x for x in a["avisos_24h"]]
 
 
 def test_una_alerta_nueva_se_anuncia_sin_su_texto_hasta_que_se_agregue_a_la_lista():

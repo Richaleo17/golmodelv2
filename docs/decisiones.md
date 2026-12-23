@@ -1040,3 +1040,22 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   base suma menos de 1 ms a `/estado`.
 * **El tamaño de la base no tiene aviso:** el espacio contratado no está en el repositorio. Con ese dato se le puede poner un tope.
 * **La última actualización completa** se muestra etapa por etapa: antes, la calibración semanal o un reintento de una sola etapa parecían la completa.
+
+### 2026-12-23 (b) · Cada porcentaje dice de dónde sale
+
+* **Origen:** cada probabilidad de fútbol llega con `origen` y `origen_texto`: mercado, derivada del mercado o modelo propio, y cuánto pesa cada uno. Si
+  faltó Pinnacle, dice que es un consenso.
+* **Ninguna probabilidad cambia.** Los factores de club decían el efecto entero y se aplicaba una fracción: ahora dicen el aplicado. Las predicciones ya
+  guardadas conservan su texto.
+* **Parlays:** la comparación con varias casas se llama así, «mismo mercado». Una jugada que las casas no cotizan ya no sale «confirmada», sino
+  «derivada»; el veto y las reservas no cambian. El registro distingue la regla nueva por su versión (`cerebro2-parlays-v2`).
+* **Confianza:** en pantalla es «DATOS x/10» y «Muy probable» sustituye a «Segura». En «solo mercado» ya no depende del historial de los equipos, que no
+  entra en esa probabilidad: por eso pueden entrar a los parlays partidos que antes quedaban fuera. Ninguno queda fuera por este cambio.
+* **Otros deportes y boleto leído:** NFL, NBA y tenis lo dicen en cada partido, y «Analizar mi boleto» en cada pierna y en cada cambio que propone. Los
+  pies que describían una sola mezcla para toda la lista se quitan: hay partidos con solo el modelo, con solo el mercado o con el momio de otra casa.
+* **Dashboard y Datos:** se quitan «vs ayer» y «días aprendiendo», que eran azar de un día a otro, y «calibrado: sí» cambia por el peso del modelo propio.
+* **Ticket V3:** dice de dónde sale su probabilidad según la predicción con la que se armó, también en los ya guardados. Si esa predicción no está, dice que
+  no quedó guardado.
+* **Avisos de las actualizaciones:** `/estado` trae en `avisos_24h` los distintos del último día, con su etapa, en cuántas corridas salieron y la hora de la
+  última vez. Antes solo se veían los de la última corrida, y hay decenas al día.
+* **La API solo agrega campos** y un valor de estado; una app anterior sigue mostrando números correctos.

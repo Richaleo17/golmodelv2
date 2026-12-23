@@ -173,6 +173,7 @@ def test_servicio_tenis_carga_pronostica_y_arma_piernas(bd):
     assert p["jugador1"] == "A Jugador00" and p["modelo_confiable"] and p["fuente"] == "modelo + mercado"
     a = CFG["tenis"]["peso_modelo"]
     assert p["p_final"] == pytest.approx(a * p["p_modelo"] + (1 - a) * p["p_mercado"])
+    assert (p["origen"], p["origen_texto"]) == ("mercado", f"mercado {1 - a:.0%} · modelo {a:.0%}, momio de pinnacle")
     assert p["superficie"] == "Hard"                          # «ATP Finals» → regla de config
     assert sem["ranking"]["atp"]["general"] and sem["desempeno"]["atp"]["partidos"] > 1000
     assert "mercado" in sem["desempeno"]["atp"]
@@ -181,6 +182,7 @@ def test_servicio_tenis_carga_pronostica_y_arma_piernas(bd):
     legs = tenis.piernas_parlay(bd, CFG, ahora, ahora + timedelta(days=3), 0.0)
     assert {l["partido_id"] for l in legs} == {"tenis:ev1"} and legs[0]["jugada"].startswith("Gana ")      # «Gana» + mercados por set
     assert {l["tipo"] for l in legs} >= {"tenis_gana", "tenis_set1"} and all(0 < l["p"] < 1 for l in legs)
+    assert {(l["tipo"] == "tenis_gana", l["origen"], l["origen_texto"]) for l in legs} == {(True, "mercado", p["origen_texto"]), (False, "derivada", "derivada: " + p["origen_texto"])}
     from golmodel.servicios.parlays_usuario import una_por_partido
     assert len(una_por_partido(legs)) == 1
     assert tenis.piernas_parlay(bd, CFG, ahora, ahora + timedelta(days=3), 0.99) == []
@@ -273,6 +275,21 @@ def test_parse_espn_tenis_singles_y_estados():
     assert r["e:2"]["ganador"] == "jugador08 a" and r["e:2"]["comentario"] == "Retired" and r["e:1"]["superficie"] == "Grass"
 
 
+def test_el_origen_cambia_con_lo_que_hubo(bd):
+    """Poco historial: solo el momio, y de la casa que lo dio. Sin las dos cosas no hay pronóstico y tampoco origen."""
+    from golmodel.motor_tenis import servicio as tenis
+    ahora = datetime(2026, 11, 18, 12, tzinfo=timezone.utc)
+    tenis.actualizar(bd, FuenteFalsa(ahora), CFG, ahora)
+    pocos = {**CFG, "tenis": {**CFG["tenis"], "min_partidos_modelo": 10 ** 6}}
+    bd.execute("UPDATE tenis_eventos SET casa = 'otra'")
+    x = tenis.pronosticos(bd, pocos, ahora)[0]
+    assert x["p_final"] == x["p_mercado"] and (x["origen"], x["origen_texto"]) == ("mercado", "mercado, momio de otra")
+    assert {l["origen_texto"] for l in tenis.piernas_parlay(bd, pocos, ahora, ahora + timedelta(days=3), 0.0)} == {"mercado, momio de otra", "derivada del mercado, momio de otra"}
+    bd.execute("UPDATE tenis_eventos SET cuota1 = NULL, cuota2 = NULL, casa = NULL")
+    x = tenis.pronosticos(bd, pocos, ahora)[0]
+    assert x["p_final"] is None and (x["origen"], x["origen_texto"]) == (None, None)
+
+
 def test_servicio_completa_con_espn(bd):
     from golmodel.motor_tenis import servicio as tenis
     ahora = datetime(2026, 11, 18, 12, tzinfo=timezone.utc)
@@ -293,6 +310,7 @@ def test_servicio_completa_con_espn(bd):
     assert "espn:5" in ev and ev["espn:5"]["cuota1"] is None and "espn:6" not in ev  # el que ya trae momio no se duplica
     ps = {p["id"]: p for p in tenis.pronosticos(bd, CFG, ahora)}
     assert ps["espn:5"]["fuente"] == "solo modelo" and ps["espn:5"]["p_final"] is not None and ps["ev1"]["p_mercado"] is not None
+    assert (ps["espn:5"]["origen"], ps["espn:5"]["origen_texto"]) == ("modelo", "modelo propio")
     assert all(not l["partido_id"].startswith("tenis:espn") for l in tenis.piernas_parlay(bd, CFG, ahora, ahora + timedelta(days=3), 0.0))
     tenis.actualizar(bd, ConESPN(ahora), CFG, ahora)                               # idempotente
     assert bd.execute("SELECT count(*) AS n FROM tenis_partidos WHERE id LIKE 'e:%%'").fetchone()["n"] == 2

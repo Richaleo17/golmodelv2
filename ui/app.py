@@ -430,7 +430,7 @@ def chip_fuente(n: str) -> str:
 
 
 st.markdown('<div class="marcador"><h1>⚽ gol<span>model</span>v2</h1>'
-            '<div class="lema">PROBABILIDADES CALIBRADAS · VALOR SIN MARGEN · RIESGO CONTROLADO</div>'
+            '<div class="lema">CADA PORCENTAJE DICE DE DÓNDE SALE</div>'
             + "".join(chip_fuente(n) for n in ("Resultados", "Modelo", "Lesiones", "Cuotas"))
             + f'<span class="chip">CDMX {esc(estado["ahora_local"])}</span>'
             + ('' if ROL == acceso.ADMIN else '<span class="chip viejo">👀 Solo consulta</span>') + '</div>',
@@ -632,12 +632,12 @@ def tarjeta_diario(p: dict) -> str:
     if p.get("rompe"):
         badges += '<span class="chip rojo">💥 rompe parlays</span>'
     h = (f'<div class="mc"><span class="mc-code">{esc(cod)}</span>{punto}'
-         f'<div class="mc-top"><span>{esc(liga)}</span><span>{esc(p["hora"])}{final} · CONF {esc(p["confianza"])}/10</span></div>'
+         f'<div class="mc-top"><span>{esc(liga)}</span><span>{esc(p["hora"])}{final} · DATOS {esc(p["confianza"])}/10</span></div>'
          f'<div class="mc-eq">{esc(p["local"])} vs {esc(p["visitante"])}</div>'
          f'<div class="mc-badges">{badges}</div>')
-    h += fila_ind("GANA", f'{esc(g["favorito"])} <small>empate {g["empate"]:.0%}</small>', g["p"])
-    h += fila_ind("PRIMER GOL", f'{esc(pg["equipo"])} <small>(aprox.)</small>', pg["p"])
-    h += fila_ind("EL OTRO ANOTA", f'{esc(ot["equipo"])} <small>aunque pierda, ≥1 gol</small>', ot["p"])
+    h += fila_ind("GANA", f'{esc(g["favorito"])} <small>empate {g["empate"]:.0%} · {esc(g["origen_texto"])}</small>', g["p"])
+    h += fila_ind("PRIMER GOL", f'{esc(pg["equipo"])} <small>(aprox.) · {esc(pg["origen_texto"])}</small>', pg["p"])
+    h += fila_ind("EL OTRO ANOTA", f'{esc(ot["equipo"])} <small>aunque pierda, ≥1 gol · {esc(ot["origen_texto"])}</small>', ot["p"])
     ge = p["goles_esperados"]
     h += (f'<div class="dia-foot">Forma {esc(p["local"])} <span class="forma">{html_forma(p["forma"]["local"])}</span> · '
           f'{esc(p["visitante"])} <span class="forma">{html_forma(p["forma"]["visitante"])}</span><br>'
@@ -675,9 +675,9 @@ def fila_jugada(x: dict, con_partido: bool = True) -> str:
     return (f'<div class="jug-fila {esc(x["categoria"])}">'
             f'<div class="meta">{esc(x["hora"])} · {esc(liga)} · {esc(x["partido"])}</div>'
             f'<div class="jug-nom">{esc(x["jugada"])}<small>{esc(x["detalle"])}</small></div>'
-            f'<div class="jug-num"><b style="color:{color_p(x["p"])}">{x["p"]:.0%}</b> de acertar · cuota justa {x["cuota_justa"]:.2f} · '
-            f'{texto_cuota_min(x)} · {{ETIQ}} · confianza {esc(x["confianza"])}/10</div>{ver}{sosp}</div>'
-            ).replace("{ETIQ}", esc({"segura": "🛡️ Segura", "equilibrada": "⚖️ Equilibrada", "arriesgada": "🎲 Arriesgada"}[x["categoria"]]))
+            f'<div class="jug-num"><b style="color:{color_p(x["p"])}">{x["p"]:.0%}</b> de acertar ({esc(x["origen_texto"])}) · cuota justa {x["cuota_justa"]:.2f} · '
+            f'{texto_cuota_min(x)} · {{ETIQ}} · respaldo de los datos {esc(x["confianza"])}/10</div>{ver}{sosp}</div>'
+            ).replace("{ETIQ}", esc({"segura": "🟢 Muy probable", "equilibrada": "⚖️ Equilibrada", "arriesgada": "🎲 Arriesgada"}[x["categoria"]]))
 
 
 def _sin_acentos(t: str) -> str:
@@ -752,8 +752,8 @@ if VISTA == 0:
                 lista.sort(key=lambda p: -(p.get("confianza") or -1))
             elif orden_d == "Ventaja":
                 lista.sort(key=lambda p: -(p["gana"]["margen"] if p["prediccion"] else -1))
-            st.caption("Cada porcentaje es la probabilidad (mezcla de modelo y mercado) de que ocurra eso. "
-                       "Confianza = qué tan respaldados están los datos, no la probabilidad de acertar. "
+            st.caption("Cada porcentaje es la probabilidad de que ocurra eso y dice de dónde sale: mercado (el precio de las casas sin su margen: "
+                       "no es una ventaja), derivada (calculada con esos precios) o modelo propio. Confianza (DATOS x/10) = qué tan respaldados están los datos, no la probabilidad de acertar. "
                        "«Primer gol» es una estimación aproximada.")
             if orden_d == "Hora":
                 lista.sort(key=lambda p: p["hora"])
@@ -761,14 +761,14 @@ if VISTA == 0:
                 st.markdown(tarjeta_diario(p), unsafe_allow_html=True)
 
 if VISTA == 1:
-    titulo('02', 'QUÉ METER', 'Las jugadas del día con su probabilidad real, su cuota justa y la <b>cuota mínima</b> que debe publicar tu casa para que valga la pena, con los impuestos ya descontados. Ninguna jugada es segura.')
+    titulo('02', 'QUÉ METER', 'Las jugadas del día con su probabilidad, su cuota justa y la <b>cuota mínima</b> que debe publicar tu casa para que valga la pena, con los impuestos ya descontados. Ninguna jugada es segura.')
     if pan is None:
         st.error(f"No se pudieron armar las sugerencias: {err_pan}")
     else:
         st.info("**Cuota mínima** = la cuota más baja a la que la jugada deja ganancia a la larga. Si tu casa paga menos, "
                 "no la metas aunque sea probable. Ninguna jugada es segura: un 80% falla 1 de cada 5 veces.")
         top = [x for x in pan["mejores"] if x["categoria"] == "segura"][:3] or pan["mejores"][:3]
-        st.markdown("### 🎯 Apuesta por esto hoy")
+        st.markdown("### 🎯 Lo más probable de hoy")
         if not top:
             st.warning("Todavía no hay jugadas: faltan predicciones o cuotas de referencia. Presiona **Actualizar datos** "
                        "y revisa «Datos → Última actualización».")
@@ -790,7 +790,8 @@ if VISTA == 1:
         if not pan["rompe"]:
             st.caption("Hoy ningún partido muestra señales de riesgo claras.")
         for r in pan["rompe"]:
-            alt_html = (f'<div class="ok">Mejor úsalo así: {esc(r["alternativa"]["jugada"])} · {r["alternativa"]["p"]:.0%} · '
+            de_donde = f' ({esc(r["alternativa"]["origen_texto"])})' if (r["alternativa"] or {}).get("origen_texto") else ""
+            alt_html = (f'<div class="ok">Más probable: {esc(r["alternativa"]["jugada"])} · {r["alternativa"]["p"]:.0%}{de_donde} · '
                    f'{texto_cuota_min(r["alternativa"])}</div>') if r["alternativa"] else ""
             st.markdown(f'<div class="jug-fila arriesgada"><div class="meta">{esc(r["hora"])} · '
                         f'{esc(nl(r["liga"]))} · {esc(r["partido"])}</div>'

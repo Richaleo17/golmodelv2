@@ -20,7 +20,7 @@ FOTO = {"700 / img.width", "1100 / img.width", "img.width * k", "img.height * k"
         "y0 / k", "h / k"}
 AVANCE = {"100 * hechas / et.length", "c.usado / c.limite"}
 # Conteos y promedios de aciertos del Dashboard: no son dinero, pero también tienen que llegar hechos (objetivo). Solo se encoge.
-PENDIENTES = {"conDato.reduce(…) / conDato.length", "deltas.reduce(…) / deltas.length", "m.aciertos_esperados / m.partidos", "c.pct_real * c.partidos"}
+PENDIENTES = {"conDato.reduce(…) / conDato.length", "m.aciertos_esperados / m.partidos", "c.pct_real * c.partidos"}
 CUENTAS = PERMITIDOS | DIBUJO | FOTO | AVANCE | PENDIENTES
 _DINERO = re.compile(r"cuota|momio|pago|ganancia|stake|just[ao]|monto|premio|cobr", re.I)
 

@@ -139,6 +139,11 @@ que esté validado para apostar.
    hasta pasar su prueba prerregistrada.
 8. **Nombres.** «Cerebro 2» son dos componentes ([ADR 0010](adr/0010-dos-auditores-cerebro-2.md)): el **auditor de riesgo
    del ticket** y el **auditor de piernas**. Al escribir código, documentos o textos de pantalla, di cuál.
+9. **De dónde sale cada probabilidad del panel y del boleto leído** (`servicios/prediccion.py::procedencia`): «mercado» si esa jugada tiene
+   precio propio, «derivada» si se calcula con las λ de esos precios y «modelo» si solo la da el modelo propio. En «solo
+   mercado» nada es del modelo, salvo la mezcla de selecciones nacionales, que dice su peso.
+10. **El auditor de piernas compara precios; no da una segunda opinión**: lee el mismo mercado del que sale la probabilidad.
+    «confirmada» pide que las casas coticen esa jugada; si las dos cuentas salen de otras cuotas, el estado es «derivada».
 
 ## Las 15 invariantes
 Son **promesas del producto, no el estado del código**: ninguna tarea las debilita. Donde hoy falta algo se marca «en

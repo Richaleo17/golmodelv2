@@ -200,6 +200,9 @@ def test_servicio_nfl_carga_y_predice_con_cuotas(bd):
     ml = mercados[("Moneyline", "local")]
     a = CFG["nfl"]["peso_modelo"]
     assert ml["p_final"] == pytest.approx(a * ml["p_modelo"] + (1 - a) * ml["p_mercado"])
+    assert (ml["origen"], ml["origen_texto"]) == ("mercado", f"mercado {1 - a:.0%} · modelo {a:.0%}")
+    sin_cuota = [m for m in nfl.semana(bd, CFG, ahora, 12)["juegos"][0]["mercados"] if m.get("p_mercado") is None]
+    assert sin_cuota and {(m["origen"], m["origen_texto"]) for m in sin_cuota} == {("modelo", "modelo propio")}
     assert sem["temporada"] == 2026 and len(sem["ranking_elo"]) == 32
     assert "desempeno" in sem and "destacados" in sem
     assert sem["destacados"]["mas_seguro"]["p_pick"] >= sem["destacados"]["moneda_al_aire"]["p_pick"]
@@ -336,6 +339,7 @@ def test_mercados_extra_nfl_medidos():
     rec = {r["tipo"]: r for r in dv.recomendadas(d, "Steelers", "Eagles", 3.5)}
     assert rec["equipo_total"]["jugada"].startswith("Steelers: más de") and 0.75 <= rec["equipo_total"]["p"] < 0.95
     assert rec["mitad_spread"]["jugada"].startswith("1.ª mitad: Steelers +")
+    assert {(r["origen"], r["origen_texto"]) for r in rec.values()} == {("derivada", "derivada de la línea de Las Vegas")}
     vis = {r["tipo"]: r for r in dv.recomendadas(dv.derivados(-6.0, 47.0), "Steelers", "Eagles", -6.0)}
     assert vis["equipo_total"]["jugada"].startswith("Eagles: más de")                   # el visitante es el favorito
 

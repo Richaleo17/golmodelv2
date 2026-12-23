@@ -10,7 +10,7 @@ const num = (x, d = 2) => (x == null ? "—" : Number(x).toFixed(d));
 /* Las cuotas y los momios llegan calculados y redondeados del servidor; aquí solo se pintan. El americano, como lo muestra Caliente: «+350», «−600». */
 const momioAm = (m) => (m == null ? "—" : `${m > 0 ? "+" : "−"}${Math.abs(m)}`);
 const momioMin = (x) => momioAm(x.momio_min);
-const cuotaMin = (x) => (x.cuota_min_mostrar == null ? "—" : `${num(x.cuota_min_mostrar)} <small class="meta">(${momioMin(x)})</small>`);
+const cuotaMin = (x) => (x.cuota_min_mostrar == null ? "—" : `${num(x.cuota_min_mostrar)} <small class="meta">(${momioMin(x)})${x.cuota_min_estimada ? " estimada" : ""}</small>`);
 const cuotaAm = (d, m) => (d == null ? "—" : `${num(d)} <small class="meta">(${momioAm(m)})</small>`);
 const hoyMX = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
 /* Escudos (ESPN). La URL se arma aquí con un patrón fijo y solo un número o una abreviatura validados: nunca HTML ni URLs del
@@ -196,6 +196,11 @@ async function refrescarEstado() {
 const codigo = (n) => ((String(n).normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\./g, " ").trim().split(/\s+/)[0] || "???").slice(0, 3)).toUpperCase();
 const nombreLiga = (p, nombres) => LIGAS[p.liga] || (nombres || {})[p.liga] || p.liga_nombre || p.liga;
 
+/* De dónde sale un porcentaje, como lo manda el servidor. Un servidor anterior no lo trae: no se pinta nada. */
+const deDonde = (x) => (x && x.origen_texto ? ` (${esc(x.origen_texto)})` : "");
+const UNIDAD = "«u» son unidades de tu banca, no son pesos.";
+const RIESGO = { ALTA: "alto", MEDIA: "medio", BAJA: "bajo" };
+
 function filaInd(lab, txt, p) {
   return `<div class="ind"><span class="lab">${lab}</span><span class="txt">${txt}</span><span class="pct" style="color:${colorP(p)}">${pct(p)}</span>` +
     `<div class="barra"><i style="width:${Math.max(2, Math.min(100, 100 * p)).toFixed(0)}%;background:${colorP(p)}"></i></div></div>`;
@@ -208,8 +213,9 @@ const nombreDia = (d) => new Date(d + "T12:00:00").toLocaleDateString("es-MX", {
 function mosaico(m) {
   const col = colorP(m.p);
   return `<div class="tile${m.clave === "primer_gol" ? " ancho" : ""}"><div class="tt">${esc(m.titulo)}${m.aprox ? " <small>(aprox.)</small>" : ""}${m.calibrado ? `<span class="cal" title="ajustado por la subrama de su KPI (antes ${pct(m.p_original)})">🧪 ${esc(m.calibrado)}</span>` : ""}</div><div class="tp">${esc(m.pick)}</div>` +
-    `<div class="tv"><b style="color:${col}">${pct(m.p)}</b><span class="nv ${esc(m.nivel)}">${esc(m.nivel)}</span></div>` +
-    `<div class="barra"><i style="width:${Math.max(2, Math.min(100, 100 * m.p)).toFixed(0)}%;background:${col}"></i></div><div class="tm">CUOTA MÍN. ${num(m.cuota_min_mostrar)}× · ${momioMin(m)}</div></div>`;
+    `<div class="tv"><b style="color:${col}">${pct(m.p)}</b><span class="nv ${esc(m.nivel)}">prob. ${esc(String(m.nivel).toLowerCase())}</span></div>` +
+    (m.origen_texto ? `<div class="to">${esc(m.origen_texto)}</div>` : "") +
+    `<div class="barra"><i style="width:${Math.max(2, Math.min(100, 100 * m.p)).toFixed(0)}%;background:${col}"></i></div><div class="tm">CUOTA MÍN. ${num(m.cuota_min_mostrar)}× · ${momioMin(m)}${m.cuota_min_estimada ? " · ESTIMADA" : ""}</div></div>`;
 }
 
 function tarjetaDiario(p, nombres) {
@@ -225,24 +231,24 @@ function tarjetaDiario(p, nombres) {
   let badges = `<span class="chip ${p.solo_mercado ? "viejo" : ""}">${esc(p.fuente)}</span>`;
   if (crs.alerta && crs.alerta !== "INSUFICIENTE") {
     const cl = { ALTA: "rojo", MEDIA: "viejo", BAJA: "ok" }[crs.alerta] || "ok";
-    badges += `<span class="chip ${esc(cl)}">CRS ${esc(crs.total ?? "—")} · riesgo ${esc(String(crs.alerta).toLowerCase())}</span>`;
+    badges += `<span class="chip ${esc(cl)}">CRS ${esc(crs.total ?? "—")} · riesgo ${esc(RIESGO[crs.alerta] || String(crs.alerta).toLowerCase())}</span>`;
   }
   if (p.rompe) badges += '<span class="chip rojo">💥 rompe parlays</span>';
-  let h = `<div class="mc">${cab}<div class="mc-top"><span>${punto}${esc(nombreLiga(p, nombres)).toUpperCase()}</span><span>${esc(p.hora)}${final} · CONF ${esc(p.confianza)}/10</span></div>` +
+  let h = `<div class="mc">${cab}<div class="mc-top"><span>${punto}${esc(nombreLiga(p, nombres)).toUpperCase()}</span><span>${esc(p.hora)}${final} · DATOS ${esc(p.confianza)}/10</span></div>` +
     `<div class="mc-eq">${escudoFut(p, "local")}${esc(p.local)} vs ${escudoFut(p, "visitante")}${esc(p.visitante)}</div><div class="mc-badges">${badges}</div>`;
   if (p.mercados && p.mercados.length) {
     h += `<div class="tiles">${p.mercados.map(mosaico).join("")}</div>`;
-    h += filaInd("PA(1) · PRIMER GOL", `${esc(pg.equipo)} <small>anota el primer gol del partido</small>`, pg.p);
-    h += filaInd("EL OTRO ANOTA", `${esc(ot.equipo)} <small>aunque pierda, ≥1 gol</small>`, ot.p);
+    h += filaInd("PA(1) · PRIMER GOL", `${esc(pg.equipo)} <small>anota el primer gol del partido${deDonde(pg)}</small>`, pg.p);
+    h += filaInd("EL OTRO ANOTA", `${esc(ot.equipo)} <small>aunque pierda, ≥1 gol${deDonde(ot)}</small>`, ot.p);
   } else {
-    h += filaInd("GANA", `${esc(g.favorito)} <small>empate ${pct(g.empate)}</small>`, g.p);
-    h += filaInd("PA(1) · PRIMER GOL", `${esc(pg.equipo)} <small>anota el primer gol (aprox.)</small>`, pg.p);
-    h += filaInd("EL OTRO ANOTA", `${esc(ot.equipo)} <small>aunque pierda, ≥1 gol</small>`, ot.p);
+    h += filaInd("GANA", `${esc(g.favorito)} <small>empate ${pct(g.empate)}${deDonde(g)}</small>`, g.p);
+    h += filaInd("PA(1) · PRIMER GOL", `${esc(pg.equipo)} <small>anota el primer gol (aprox.)${deDonde(pg)}</small>`, pg.p);
+    h += filaInd("EL OTRO ANOTA", `${esc(ot.equipo)} <small>aunque pierda, ≥1 gol${deDonde(ot)}</small>`, ot.p);
   }
   const ge = p.goles_esperados || {};
-  h += `<div class="dia-foot">Empate ${pct(g.empate)} · Forma ${esc(p.local)} <span class="forma">${htmlForma(p.forma && p.forma.local)}</span> · ${esc(p.visitante)} ` +
-    `<span class="forma">${htmlForma(p.forma && p.forma.visitante)}</span><br>Ventaja del favorito +${(100 * g.margen).toFixed(0)} pts sobre ${esc(g.rival)} · ` +
-    `Goles esperados ${num(ge.local, 1)}–${num(ge.visitante, 1)}</div>`;
+  h += `<div class="dia-foot">Empate ${pct(g.empate)}${deDonde(g)}<br>Forma ${esc(p.local)} <span class="forma">${htmlForma(p.forma && p.forma.local)}</span> · ${esc(p.visitante)} ` +
+    `<span class="forma">${htmlForma(p.forma && p.forma.visitante)}</span><br>El favorito va ${(100 * g.margen).toFixed(0)} pts arriba de ${esc(g.rival)}<br>` +
+    `Goles esperados ${num(ge.local, 1)}–${num(ge.visitante, 1)}${deDonde(ge)}</div>`;
   if (p.factores && p.factores.length) h += `<div class="meta">🏔️ ${p.factores.map(esc).join("<br>")}</div>`;
   if (p.rompe) h += `<div class="rompe">💥 ${esc((p.rompe.razones || []).join("; "))}</div>`;
   if (p.alineacion && p.alineacion.estado === "publicada") {
@@ -255,7 +261,7 @@ function tarjetaDiario(p, nombres) {
   }
   if (p.jugadas && p.jugadas.length) {
     const j = p.jugadas[0];
-    h += `<div class="jug">🎯 ${esc(j.jugada)} · ${pct(j.p)} · mete si paga ≥ <b>${cuotaMin(j)}</b></div>`;
+    h += `<div class="jug">🎯 ${esc(j.jugada)} · ${pct(j.p)}${deDonde(j)} · mete si paga ≥ <b>${cuotaMin(j)}</b></div>`;
   }
   if (!p.solo_mercado && p.estado === "programado") {
     h += `<details class="mx" data-pid="${esc(p.partido_id)}"><summary>🚩 Córners, tarjetas y jugadores</summary><div class="mx-cuerpo meta">Abre para calcular…</div></details>`;
@@ -284,6 +290,7 @@ function htmlMercadosExt(m) {
       (j.tiros_arco ? " · tiros al arco " + j.tiros_arco.map((t) => `${esc(t.minimo)}+ <b>${pct(t.p)}</b>`).join(" · ") : " · sin dato de tiros") + "</div>").join("");
   }
   if (m.avisos && m.avisos.length) h += m.avisos.map((a) => `<div class="meta">ℹ ${esc(a)}</div>`).join("");
+  if (h && m.origen_texto) h = `<div class="meta">De dónde salen estos porcentajes: ${esc(m.origen_texto)}.</div>` + h;
   return h || '<div class="meta">Sin mercados extra para este partido.</div>';
 }
 
@@ -338,7 +345,7 @@ function barrasRanking(titulo, filas, pie) {
 function rankingFutbol(lista, nombres) {
   const k = S.rkMercado;
   const titulo = (RK_MERCADOS.find((x) => x[0] === k) || [k, k])[1];
-  const filas = [];
+  const filas = [], de = (x) => (x && x.origen_texto ? " · " + x.origen_texto : "");          // barrasRanking escapa el renglón completo
   lista.forEach((p) => {
     if (!p.prediccion || p.estado === "finalizado") return;
     const tile = (p.mercados || []).find((m) => m.clave === k);
@@ -349,18 +356,18 @@ function rankingFutbol(lista, nombres) {
       const eqN = k === "ganador" ? p.gana.favorito : p.primer_gol.equipo;
       const otroLado = (l) => (l === "local" ? "visitante" : l === "visitante" ? "local" : null);
       const lado = eqN === p.gana.favorito ? p.gana.lado : otroLado(p.gana.lado);     // por lado, no por nombre (los nombres pueden diferir)
-      filas.push({ eq: eqN, rival: p.gana.rival, lugar: (lado ? lado === "local" : enCasa) ? "en casa" : "de visita", p: pr, sub: cuando, ico: lado ? icoFut(p, lado) : null });
+      filas.push({ eq: eqN, rival: p.gana.rival, lugar: (lado ? lado === "local" : enCasa) ? "en casa" : "de visita", p: pr, sub: cuando + de(tile || (k === "ganador" ? p.gana : p.primer_gol)), ico: lado ? icoFut(p, lado) : null });
     } else if (k === "otro") {
       if (!p.otro_anota || p.otro_anota.p == null) return;
-      filas.push({ eq: p.otro_anota.equipo, rival: p.gana.favorito, lugar: enCasa ? "de visita" : "en casa", p: p.otro_anota.p, sub: cuando,
+      filas.push({ eq: p.otro_anota.equipo, rival: p.gana.favorito, lugar: enCasa ? "de visita" : "en casa", p: p.otro_anota.p, sub: cuando + de(p.otro_anota),
         ico: p.gana.lado === "local" ? icoFut(p, "visitante") : p.gana.lado === "visitante" ? icoFut(p, "local") : null });
     } else if (k === "corners" || k === "tarjetas") {
       if (!tile) return;
-      filas.push({ eq: `${p.local} – ${p.visitante}`, rival: "", lugar: tile.pick, p: tile.p, sub: cuando });
+      filas.push({ eq: `${p.local} – ${p.visitante}`, rival: "", lugar: tile.pick, p: tile.p, sub: cuando + de(tile) });
     } else {
       const pr = tile ? (tile.pick === "No" ? 1 - tile.p : tile.p) : (k === "ambos" ? p.btts : k === "mas25" ? p.over25 : null);
       if (pr == null) return;
-      filas.push({ eq: `${p.local} – ${p.visitante}`, rival: "", lugar: "", p: pr, sub: cuando });
+      filas.push({ eq: `${p.local} – ${p.visitante}`, rival: "", lugar: "", p: pr, sub: cuando + de(tile) });
     }
   });
   const filtradas = filas.filter((f) => f.p >= (S.fPmin || 0));
@@ -397,12 +404,13 @@ async function vDiario() {
     `<input id="q" type="text" placeholder="🔎 Buscar equipo" value="${esc(S.q)}" aria-label="Buscar equipo"></div>` +
     chips("chips-estado", [["todos", "Todos"], ["pend", "Por jugar"]], S.fEstado, "estado") +
     chips("chips-pmin", [[0, "Cualquier %"], [0.6, "≥ 60%"], [0.7, "≥ 70%"], [0.8, "≥ 80%"]], S.fPmin, "pmin") +
-    (S.dvista === "ranking" ? "" : `<div class="fila"><select id="orden" aria-label="Ordenar">${[["Hora", "Ordenar por hora"], ["Probabilidad", "Ordenar por probabilidad"], ["Confianza", "Ordenar por confianza"]]
+    (S.dvista === "ranking" ? "" : `<div class="fila"><select id="orden" aria-label="Ordenar">${[["Hora", "Ordenar por hora"], ["Probabilidad", "Ordenar por probabilidad"], ["Confianza", "Ordenar por respaldo de datos"]]
       .map(([o, txt]) => `<option value="${esc(o)}" ${o === S.orden ? "selected" : ""}>${esc(txt)}</option>`).join("")}</select></div>`) +
     `<div class="fila"><span id="f-cuenta" class="meta"></span><button id="f-limpiar" class="btn mini" type="button">Limpiar filtros</button></div></div>`;
   const html = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">01</b> Diario</h2>` +
-    `<p class="lead">Los partidos de hoy y de los próximos días, con la opinión del modelo en cada mercado: quién gana, primer gol, más de 1.5 / 2.5, ambos anotan, menos de 3.5. ` +
-    `Cada tarjeta trae su porcentaje, el nivel (ALTA / MEDIA / BAJA) y la <b>cuota mínima</b> que debe publicar tu casa para que convenga: la de estas tarjetas ya trae descontados los impuestos.</p>` +
+    `<p class="lead">Los partidos de hoy y de los próximos días, con la probabilidad de cada mercado: quién gana, primer gol, más de 1.5 / 2.5, ambos anotan, menos de 3.5. ` +
+    `Cada porcentaje dice de dónde sale: <b>mercado</b> = el precio de las casas sin su margen (no es una ventaja); <b>derivada</b> = calculada con esos precios; ` +
+    `<b>modelo propio</b> = solo nuestros datos. También trae la <b>cuota mínima</b> que debe publicar tu casa para que convenga: la de estas tarjetas ya trae descontados los impuestos.</p>` +
     `<div class="chips" id="chips-rango">${botonesRango}</div>` +
     `<div class="chips" id="chips-dvista">${[["tarjetas", "🗂️ Tarjetas"], ["ranking", "📊 Ranking"]].map(([k, t]) => `<button class="chip" type="button" data-dvista="${esc(k)}" aria-pressed="${S.dvista === k}">${esc(t)}</button>`).join("")}</div>` +
     `<div class="card" id="aciertos-box"><p class="meta">Cargando aciertos por mercado…</p></div>` +
@@ -411,7 +419,7 @@ async function vDiario() {
       `Prueba «7 días», cambia la fecha o ve a <b>Datos → Actualizar datos</b> (puede haber descanso de selecciones o ligas sin jornada).</div>` :
       (S.dvista === "ranking" ? `<div class="chips" id="chips-rk">${RK_MERCADOS.map(([k, t]) => `<button class="chip" type="button" data-rk="${esc(k)}" aria-pressed="${S.rkMercado === k}">${esc(t)}</button>`).join("")}</div>` : "") +
       filtros +
-      `<p class="meta" style="margin:8px 0">Confianza = qué tan respaldados están los datos, no la probabilidad de acertar. «Primer gol» es una estimación aproximada. Córners y tarjetas: ligas europeas con estadísticas.</p>` +
+      `<p class="meta" style="margin:8px 0">DATOS x/10 = qué tan respaldados están los datos, no la probabilidad de acertar. «Primer gol» es una estimación aproximada. Córners y tarjetas: ligas europeas con estadísticas.</p>` +
       `<div id="lista-diario"></div>`);
   return {
     html,
@@ -471,8 +479,8 @@ async function vDiario() {
 // ------------------------------------------------------------------ Qué meter
 
 
-/* Parlays del responsable (2026-11-13; menú abierto y Cerebro 2 el 2026-11-27): la jugada más segura de cada partido, auditada por
-   Cerebro 2 con el consenso de varias casas, hasta 3 días, sin repetir partidos entre opciones. */
+/* Parlays del responsable (2026-11-13; menú abierto y Cerebro 2 el 2026-11-27): la jugada más probable de cada partido, comparada
+   con el consenso de varias casas, hasta 3 días, sin repetir partidos entre opciones. */
 async function parlaysUsuario() {
   const k = "pu:" + S.dia;
   if (!S.cache[k]) {
@@ -502,27 +510,25 @@ function mercadoDe(p) {
   return i > 0 ? { m: j.slice(0, i).toUpperCase(), chips: ["90'"], sel: j.slice(i + 2) } : { m: String(p.detalle || "").toUpperCase(), chips: [], sel: j };
 }
 
-/* Veredicto de Cerebro 2 por pierna: confirmada (✓), con reservas (⚠) o sin auditar (NBA/NFL/tenis: una sola fuente de líneas). */
-const C2_TXT = { confirmada: "✓ Cerebro 2", con_reservas: "⚠ Cerebro 2", sin_auditar: "Cerebro 2: sin auditar" };
+/* Comparación de cada pierna con el precio de varias casas (auditor de piernas): el texto llega hecho. Un servidor anterior solo trae la nota. */
 function c2Pierna(p) {
   const c = p.c2;
   if (!c) return "";
   const cls = c.estado === "confirmada" ? "ok" : c.estado === "con_reservas" ? "res" : "sin";
-  const det = c.p != null ? ` ${pct(c.p)}${c.casas ? ` · ${esc(c.casas)} casas` : ""}` : "";
-  return `<div class="dtk-c2 ${cls}">${esc(C2_TXT[c.estado] || "Cerebro 2")}${det}${c.estado !== "confirmada" && c.nota ? ` · ${esc(c.nota)}` : ""}</div>`;
+  return `<div class="dtk-c2 ${cls}">${esc(c.texto || c.nota || "Sin comparar con otras casas")}</div>`;
 }
 
 function htmlPiernaDraftea(p) {
   const { m, chips, sel } = mercadoDe(p);
   const alts = (p.alternativas || []).length
-    ? `<div class="dtk-alt">Si no la encuentras: ${p.alternativas.map((a) => `${esc(a.jugada)} ${pct(a.p)}`).join(" · ")}</div>` : "";
+    ? `<div class="dtk-alt">Si no la encuentras: ${p.alternativas.map((a) => `${esc(a.jugada)} ${pct(a.p)}${deDonde(a)}`).join(" · ")}</div>` : "";
   const [loc, vis] = String(p.partido || "").split(" vs ");
   const eq = (nombre, lado) => `<div class="dtk-eq">${escudoFut(p, lado)}<span>${esc(nombre || "")}</span></div>`;
   return `<div class="dtk-p"><div class="dtk-est">${esc(p.dia_texto)} · ${esc(p.hora)} · ${esc(p.liga)}</div>` +
     `<div class="dtk-mer"><span class="dtk-m">${esc(m)}</span>${chips.map((c) => `<span class="dtk-chip">${esc(c)}</span>`).join("")}` +
     `<b class="dtk-sel">${esc(sel)}</b><span class="dtk-x">justo ${num(p.cuota_justa)}x</span></div>` +
     (vis ? eq(loc, "local") + eq(vis, "visitante") : eq(p.partido, "local")) +
-    `<div class="meta">${pct(p.p)} · mete si paga ≥ ${cuotaMin(p)}</div>` + c2Pierna(p) + alts + `</div>`;
+    `<div class="meta">${pct(p.p)}${deDonde(p)} · mete si paga ≥ ${cuotaMin(p)}</div>` + c2Pierna(p) + alts + `</div>`;
 }
 
 function htmlParlay(x) {
@@ -536,7 +542,7 @@ function htmlParlay(x) {
     `<div class="dtk-pago"><span>Ganancia neta</span> <b class="dtk-gan">—</b><p class="dtk-res meta"></p></div>` +
     piernas.map(htmlPiernaDraftea).join("") +
     `<div class="dtk-pie">${esc(x.n)} piernas · sale ${pct(x.p, 1)} · 1 de cada ${esc(n1)} · a momio justo cobrarías <b class="dtk-justo">—</b> después de impuestos` +
-    (x.c2_confirmadas != null ? ` · Cerebro 2 confirmó ${esc(x.c2_confirmadas)} de ${esc(x.n)}` : "") + `</div></div>`;
+    (x.c2_confirmadas != null ? ` · mismo precio en varias casas: ${esc(x.c2_confirmadas)} de ${esc(x.n)}` : "") + `</div></div>`;
 }
 
 function htmlSeccionParlays(d, clave, vacio) {
@@ -551,9 +557,9 @@ function htmlSeccionParlays(d, clave, vacio) {
 async function vMeter() {
   const { d, error } = await parlaysUsuario();
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">03</b> Qué meter</h2>` +
-    `<p class="lead">2 a 3 parlays de 3 a 5 partidos. De cada partido sale la jugada más segura de todo el menú: <b>Gana</b>, <b>doble oportunidad</b>, ` +
-    `<b>PA(1)</b> (anota el primer gol), goles, ambos anotan o el otro anota, y que pague al menos 1.08. <b>Dos cerebros</b>: la app propone y el ` +
-    `<b>Cerebro 2</b> la recalcula con el consenso de varias casas; si no la respalda, no entra. También NFL, NBA y tenis. Se mezclan ligas y hasta 3 días; ` +
+    `<p class="lead">2 a 3 parlays de 3 a 5 partidos. De cada partido sale la jugada más probable de todo el menú: <b>Gana</b>, <b>doble oportunidad</b>, ` +
+    `<b>PA(1)</b> (anota el primer gol), goles, ambos anotan o el otro anota, y que pague al menos 1.08. Cada una se compara con el precio de varias casas: ` +
+    `es el <b>mismo mercado</b>, no una segunda opinión, y no dice que la apuesta convenga; si los precios no cuadran, no entra. También NFL, NBA y tenis. Se mezclan ligas y hasta 3 días; ` +
     `las opciones no comparten partidos: si se cae una, no tumba a las otras.</p>`;
   if (error) return fallo("Qué meter", "No se pudieron armar los parlays: " + error);
   return { html: cab + htmlSeccionParlays(d, "que_meter", "Todavía no hay suficientes partidos para armar parlays"), boletos: d.que_meter };
@@ -596,7 +602,6 @@ function tarjetaKpi(k) {
   return `<div class="kpi">` +
     `<div class="kpi-top"><div class="kpi-anillo">${anillo(k.pct, col)}<b style="color:${col}">${k.pct == null ? "—" : pct(k.pct, 1)}</b></div>` +
     `<div class="kpi-txt"><div class="kpi-tit">${esc(k.titulo)}</div><div class="kpi-num">${esc(k.aciertos)}/${esc(k.total)} acertados</div>` +
-    `<div class="delta ${claseDelta(k.delta_ayer)}">${k.delta_ayer == null ? "sin dato de ayer" : signoPts(k.delta_ayer) + " vs ayer"}</div>` +
     `<div class="meta">desde el inicio ${signoPts(k.delta_inicio)} · últimos 7 días ${pct(k.pct_7d, 1)} (${esc(k.total_7d)})</div></div></div>` +
     curva(k.serie || [], k.linea_base) + `<div class="kpi-chips">${vsMk}${vsBase}</div>` + tablaRangos(k.rangos || []) + cajaLaboratorio(k.laboratorio) + `</div>`;
 }
@@ -647,20 +652,16 @@ async function vDashboard() {
   if (S.deporte === "nba") return { html: cabDashboard() + dashboardNba(await api("GET", "/nba/dashboard")) };
   const r = await api("GET", "/dashboard?dias=60");
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">02</b> Dashboard</h2>` +
-    `<p class="lead">Qué tan seguido se cumple lo que te muestra la app, KPI por KPI, y cómo va mejorando cada día que el modelo aprende. ` +
+    `<p class="lead">Qué tan seguido se cumple lo que te muestra la app, KPI por KPI. De un día a otro cambia por azar: fíjate en el total. ` +
     `Solo cuenta la predicción que viste <b>antes</b> de cada partido.</p>`;
   if (!r.ok) return fallo("Dashboard", "No se pudo armar el dashboard: " + r.error);
   const d = r.data, ks = d.kpis || [];
   const conDato = ks.filter((k) => k.pct != null);
   const media = conDato.length ? conDato.reduce((a, k) => a + k.pct, 0) / conDato.length : null;
-  const deltas = conDato.filter((k) => k.delta_ayer != null);
-  const mediaDelta = deltas.length ? deltas.reduce((a, k) => a + k.delta_ayer, 0) / deltas.length : null;
   const gana = conDato.filter((k) => k.vs_mercado != null && k.vs_mercado > 0).length;
-  const hero = `<div class="hero"><div class="hero-num"><span class="meta">SEGURIDAD PROMEDIO</span><b style="color:${media == null ? "var(--muted)" : colorP(media)}">${media == null ? "—" : pct(media, 1)}</b>` +
-    `<span class="delta ${claseDelta(mediaDelta)}">${mediaDelta == null ? "esperando el 2.º día de resultados" : signoPts(mediaDelta) + " vs ayer"}</span></div>` +
-    `<div class="hero-stats"><div><b>${esc(d.partidos)}</b><span>partidos acumulados</span></div><div><b>${esc((d.dias || []).length)}</b><span>días aprendiendo</span></div>` +
-    `<div><b>${conDato.length ? esc(gana + "/" + conDato.length) : "—"}</b><span>KPIs arriba del mercado</span></div></div>` +
-    ((d.mensajes || []).length ? `<div class="hero-msg">${d.mensajes.map((m) => "🧠 " + esc(m)).join("<br>")}</div>` : "") + `</div>`;
+  const hero = `<div class="hero"><div class="hero-num"><span class="meta">ACIERTO PROMEDIO</span><b style="color:${media == null ? "var(--muted)" : colorP(media)}">${media == null ? "—" : pct(media, 1)}</b></div>` +
+    `<div class="hero-stats"><div><b>${esc(d.partidos)}</b><span>partidos acumulados</span></div><div><b>${esc((d.dias || []).length)}</b><span>días medidos</span></div>` +
+    `<div><b>${conDato.length ? esc(gana + "/" + conDato.length) : "—"}</b><span>KPIs arriba del mercado</span></div></div></div>`;
   const vacio = d.partidos ? "" : `<div class="card"><b>Todavía no hay partidos terminados con predicción previa.</b><br><span class="meta">Se llena solo: cada partido que termine entra aquí. ` +
     `Mientras, cada tarjeta muestra la <b>línea base histórica</b> (walk-forward de 2,420 partidos) contra la que se medirá la mejora.</span></div>`;
   const ll = (x) => (x == null ? "—" : x.toFixed(3));
@@ -672,11 +673,11 @@ async function vDashboard() {
 
 function cabDashboard() {
   return `<h2><b class="mono" style="font-size:13px;color:var(--accent)">02</b> Dashboard</h2>` +
-    `<p class="lead">Qué tan seguido se cumple lo que te muestra la app y cómo va mejorando. Solo cuenta la predicción que viste <b>antes</b> de cada partido.</p>`;
+    `<p class="lead">Qué tan seguido se cumple lo que te muestra la app. Solo cuenta la predicción que viste <b>antes</b> de cada partido.</p>`;
 }
 
 function dashboardTenis(r) {
-  const base = dashboardNfl(r, { icono: "🎾", nombre: "Tenis", vs: "el mercado (Pinnacle)", clase: "kpi-tenis", unidad: "partidos",
+  const base = dashboardNfl(r, { icono: "🎾", nombre: "Tenis", vs: "el cierre del mercado", clase: "kpi-tenis", unidad: "partidos",
     accion: "Ve a Hoy → 🎾 Tenis → «Actualizar tenis»", base: "temporada pasada" });
   const d = r && r.ok ? r.data : {};
   const filas = [["ATP", (d.por_circuito || {}).atp], ["WTA", (d.por_circuito || {}).wta],
@@ -730,7 +731,7 @@ const TENIS_CATS = ["Grand Slam", "ATP", "WTA", "Copa Davis", "Billie Jean King 
 async function vTenis() {
   const r = await api("GET", "/tenis/semana");
   let h = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🎾</b> Tenis</h2><p class="lead">ATP y WTA: quién gana cada partido. ` +
-    `Modelo propio (Elo por superficie, calibrado con 2005-2026) mezclado con el momio de Pinnacle. Calendario y resultados recientes: ESPN.</p>`;
+    `Modelo propio (Elo por superficie, calibrado con 2005-2026) mezclado con el momio de las casas (Pinnacle si lo hay) cuando existe: cada partido dice de dónde sale su probabilidad. Calendario y resultados recientes: ESPN.</p>`;
   if (S.rol === "admin") h += `<div class="card"><button id="tenis-act" class="btn" type="button" style="width:100%">Actualizar tenis (resultados y momios ≈ 1 crédito por torneo)</button><div id="tenis-prog" class="meta"></div></div>`;
   if (!r.ok) return { html: h + `<div class="card"><p class="error">${esc(r.error)}</p></div>`, alMontar: montarTenis };
   const d = r.data, a = d.actualizacion || {};
@@ -768,10 +769,10 @@ async function vTenis() {
     const uno = x.p_final >= 0.5;
     const fecha = new Date(x.inicio).toLocaleString("es-MX", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "America/Mexico_City" });
     return { eq: uno ? x.jugador1 : x.jugador2, rival: uno ? x.jugador2 : x.jugador1, lugar: `${x.torneo} · ${SUP_ES[x.superficie] || x.superficie}`,
-      p: uno ? x.p_final : 1 - x.p_final, sub: fecha };
+      p: uno ? x.p_final : 1 - x.p_final, sub: fecha + (x.origen_texto ? " · " + x.origen_texto : "") };
   }).sort((a2, b2) => b2.p - a2.p);
   if (filas.length) h += `<h3>🎾 Mis pronósticos · quién gana</h3>` + barrasRanking(`${esc(S.tenisTour.toUpperCase())} · de mayor a menor`, filas,
-    "Probabilidad final = 30% Elo por superficie + 70% momio de Pinnacle (sin margen). Barra fuerte = 60% o más.");
+    "Probabilidad de ganar el partido: cada renglón dice de dónde sale. Barra fuerte = 60% o más.");
   let grupo = null;
   h += ps.map((x) => {
     const cab = x.torneo !== grupo ? `<h4 class="grupo-torneo">${esc(x.categoria || "")} · ${esc(x.torneo)}</h4>` : "";
@@ -782,13 +783,13 @@ async function vTenis() {
       `<td>${cuota ? num(cuota) : "—"}<br><small class="meta">justa ${justa}</small></td></tr>`;
     return cab + `<div class="mc"><div class="mc-top"><span>${esc(x.tour.toUpperCase())} · ${esc(x.torneo)}</span><span>${esc(fecha)}</span></div>` +
       `<div class="mc-eq">${esc(x.jugador1)} vs ${esc(x.jugador2)}</div>` +
-      `<div class="meta">${esc(SUP_ES[x.superficie] || x.superficie)} · a ${esc(x.best_of)} sets · ${esc(x.fuente)}${x.casa ? " · momio " + esc(x.casa) : ""}</div>` +
+      `<div class="meta">${esc(SUP_ES[x.superficie] || x.superficie)} · a ${esc(x.best_of)} sets · ${x.p_final == null ? "sin pronóstico" : x.origen_texto ? esc(x.origen_texto) : esc(x.fuente) + (x.casa ? " · momio " + esc(x.casa) : "")}</div>` +
       `<table class="nfl"><thead><tr><th>Jugador</th><th>Modelo</th><th>Mercado</th><th>Final</th><th>Cuota</th></tr></thead><tbody>` +
       fila(x.jugador1, x.p_modelo, x.p_mercado, x.p_final, x.cuota1, cuotaAm(x.cuota_justa1, x.momio_americano1), x.elo1, x.partidos1) +
       fila(x.jugador2, 1 - x.p_modelo, x.p_mercado != null ? 1 - x.p_mercado : null, x.p_final != null ? 1 - x.p_final : null, x.cuota2, cuotaAm(x.cuota_justa2, x.momio_americano2), x.elo2, x.partidos2) +
       `</tbody></table>${x.modelo_confiable ? "" : `<p class="meta">⚠ ${x.p_mercado != null ? "Uno de los jugadores tiene poco historial: se usa solo el mercado." : "Uno de los jugadores tiene poco historial y no hay momio: sin pronóstico."}</p>`}` +
       (x.modelo_confiable && x.p_mercado == null ? `<p class="meta">Sin momio en The Odds API (calendario de ESPN): pronóstico solo del Elo.</p>` : "") +
-      (x.sets ? `<p class="meta">🎾 Sets · 1.er set: ${esc(x.jugador1)} <b>${pct(x.sets.jugador1.set1)}</b> / ${esc(x.jugador2)} <b>${pct(x.sets.jugador2.set1)}</b> · ` +
+      (x.sets ? `<p class="meta">🎾 Sets, desde la probabilidad final · 1.er set: ${esc(x.jugador1)} <b>${pct(x.sets.jugador1.set1)}</b> / ${esc(x.jugador2)} <b>${pct(x.sets.jugador2.set1)}</b> · ` +
         `2-0: ${pct(x.sets.jugador1.dos_cero)} / ${pct(x.sets.jugador2.dos_cero)} · +1.5 sets: ${pct(x.sets.jugador1.mas_1_5)} / ${pct(x.sets.jugador2.mas_1_5)} · ` +
         `a 3 sets ${pct(x.sets.tres_sets)}</p>` : "") + `</div>`;
   }).join("");
@@ -797,7 +798,7 @@ async function vTenis() {
     const mk = m.mercado || {};
     h += `<h3>📈 ¿Cómo va el modelo? · ${esc(S.tenisTour.toUpperCase())} ${esc(new Date().getFullYear())}</h3><div class="card">` +
       `<p>Acierto del Elo: <b>${pct(m.pct_aciertos, 1)}</b> en ${esc(m.partidos)} partidos (esperaba ${num(m.aciertos_esperados, 0)} aciertos) · Brier ${num(m.brier, 3)}</p>` +
-      (mk.partidos ? `<p class="meta">Favorito del cierre de Pinnacle: ${pct(mk.pct_aciertos, 1)} · Brier ${num(mk.brier, 3)} · coincide con el Elo en ${pct(mk.coincide, 1)}</p>` : "") +
+      (mk.partidos ? `<p class="meta">Favorito del cierre del mercado (Pinnacle si lo hay): ${pct(mk.pct_aciertos, 1)} · Brier ${num(mk.brier, 3)} · coincide con el Elo en ${pct(mk.coincide, 1)}</p>` : "") +
       ((m.calibracion || []).length ? `<table class="nfl"><thead><tr><th>Confianza</th><th>Partidos</th><th>Dice</th><th>Real</th></tr></thead><tbody>` +
         m.calibracion.map((c) => `<tr><td>${esc(c.rango)}</td><td>${esc(c.partidos)}</td><td>${pct(c.prob_media)}</td><td><b style="color:${colorP(c.pct_real)}">${pct(c.pct_real)}</b></td></tr>`).join("") + `</tbody></table>` : "") + `</div>`;
   }
@@ -836,7 +837,7 @@ function montarTenis(v) {
 }
 
 // ------------------------------------------------------------------ NBA (mercado primero)
-/* La probabilidad sale de la línea de DraftKings (ESPN) con la dispersión medida en 3 temporadas de backtest: el modelo propio no mejoró
+/* La probabilidad sale de la línea que publica ESPN con la dispersión medida en 3 temporadas de backtest: el modelo propio no mejoró
    al mercado, así que no se usa. Lesiones y descanso se muestran y avisan; no mueven el número. */
 const cercanas = (lista, clave, objetivos) => {
   const vistas = new Set();
@@ -868,7 +869,7 @@ function tarjetaNba(x) {
   const fila = (lado, e) => bajas(lado).length ? `<div class="meta"><b>${esc(e.abrev)}</b>: ${bajas(lado).slice(0, 5).map((b) => `${b.estado === "Out" ? "❌" : "❓"} ${esc(b.jugador)}${b.clave ? " ⭐" : ""}`).join(" · ")}</div>` : "";
   const les = fila("local", x.local) + fila("visitante", x.visitante);
   if (les) h += `<details><summary>🩺 Lesiones (❌ fuera · ❓ duda · ⭐ jugador clave)</summary>${les}</details>`;
-  (x.recomendadas || []).forEach((r) => (h += `<div class="jug">🎯 ${esc(r.jugada)} · ${pct(r.p)} · cuota justa ${num(r.cuota_justa)}</div>`));
+  (x.recomendadas || []).forEach((r) => (h += `<div class="jug">🎯 ${esc(r.jugada)} · ${pct(r.p)}${deDonde(r)} · cuota justa ${num(r.cuota_justa)}</div>`));
   if (x.escalera && pr) {
     const obj = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3];
     const sl = cercanas(x.escalera.spreads_local, "p", obj), sv = cercanas(x.escalera.spreads_visitante, "p", obj);
@@ -900,7 +901,7 @@ function tarjetaNba(x) {
 
 async function vNba() {
   const r = await api("GET", "/nba/semana");
-  let h = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🏀</b> NBA</h2><p class="lead">Mercado primero: la probabilidad sale de la línea de DraftKings. ` +
+  let h = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🏀</b> NBA</h2><p class="lead">Mercado primero: la probabilidad sale de la línea de una casa, la que publica ESPN. ` +
     `Un modelo propio no la mejoró en 3 temporadas de prueba, así que no se usa. Las lesiones y el descanso avisan.</p>`;
   if (S.rol === "admin") h += `<div class="card"><button id="nba-act" class="btn" type="button" style="width:100%">Actualizar NBA (gratis)</button><div id="nba-prog" class="meta"></div></div>`;
   if (!r.ok) return { html: h + `<div class="card"><p class="error">${esc(r.error)}</p></div>`, alMontar: montarNba };
@@ -910,10 +911,10 @@ async function vNba() {
   const js = d.juegos || [];
   if (!js.length) h += `<div class="card meta">No hay juegos de NBA en los próximos días. Usa «Actualizar NBA».</div>`;
   const filas = js.filter((x) => x.favorito).map((x) => ({ eq: x.favorito.nombre, rival: x.favorito.nombre === x.local.nombre ? x.visitante.nombre : x.local.nombre,
-    lugar: `${x.dia_texto} ${x.hora}`, p: x.favorito.p, sub: x.nivel_lesiones === "alto" ? "⚠ baja importante" : "",
+    lugar: `${x.dia_texto} ${x.hora}`, p: x.favorito.p, sub: [x.nivel_lesiones === "alto" ? "⚠ baja importante" : "", x.favorito.origen_texto].filter(Boolean).join(" · "),
     ico: urlEscudo.nba(x.favorito.nombre === x.local.nombre ? x.local.abrev : x.visitante.abrev) })).sort((p, q) => q.p - p.p);
   if (filas.length) h += `<h3>🏀 Mis pronósticos · quién gana</h3>` + barrasRanking("NBA · de mayor a menor", filas,
-    "Probabilidad = línea de DraftKings con la dispersión medida en 3 temporadas (σ margen 13.3). Barra fuerte = 60% o más.");
+    "Probabilidad = la línea que dice cada renglón, con la dispersión medida en 3 temporadas (σ margen 13.3). Barra fuerte = 60% o más.");
   h += js.map(tarjetaNba).join("");
   return { html: h, alMontar: montarNba };
 }
@@ -1029,8 +1030,8 @@ async function vBoletos() {
 async function vSonadoras() {
   const { d, error } = await parlaysUsuario();
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">04</b> Soñadoras</h2>` +
-    `<p class="lead">2 a 3 parlays de 6 a 10 partidos para pagar más. Mismas reglas que «Qué meter»: la jugada más segura de cada partido de todo el menú, ` +
-    `auditada por el Cerebro 2, hasta 3 días y sin repetir partidos entre opciones. ` +
+    `<p class="lead">2 a 3 parlays de 6 a 10 partidos para pagar más. Mismas reglas que «Qué meter»: la jugada más probable de cada partido de todo el menú, ` +
+    `comparada con el precio de varias casas (el mismo mercado, no una segunda opinión), hasta 3 días y sin repetir partidos entre opciones. ` +
     `Son de alto riesgo: juega montos chicos.</p>`;
   if (error) return fallo("Soñadoras", "No se pudieron armar las soñadoras: " + error);
   return { html: cab + htmlSeccionParlays(d, "sonadoras", "Todavía no hay suficientes partidos para una soñadora de 6+"), boletos: d.sonadoras };
@@ -1072,7 +1073,7 @@ async function vNfl() {
 function nflDerivados(j) {
   const dv = j.derivados;
   if (!dv) return "";
-  let h = (j.recomendadas || []).map((r) => `<div class="jug">🎯 ${esc(r.jugada)} · ${pct(r.p)} · cuota justa ${num(r.cuota_justa)}</div>`).join("");
+  let h = (j.recomendadas || []).map((r) => `<div class="jug">🎯 ${esc(r.jugada)} · ${pct(r.p)}${deDonde(r)} · cuota justa ${num(r.cuota_justa)}</div>`).join("");
   const obj = [0.85, 0.7, 0.5];
   const eq = (lado, nom) => `<tr><td>${esc(nom)} (esperado ${num(dv.equipos[lado].esperado, 1)})</td><td>` +
     cercanas(dv.equipos[lado].lineas, "p_over", obj).map((l) => `+${num(l.linea, 1)} <b>${pct(l.p_over)}</b>`).join(" · ") + `</td></tr>`;
@@ -1082,7 +1083,7 @@ function nflDerivados(j) {
     `<p class="meta"><b>1.ª mitad</b> · gana ${esc(j.local)} ${pct(m.gana_local)} / ${esc(j.visitante)} ${pct(m.gana_visitante)} · 1x2: ${pct(m.x12.local)} · empate ${pct(m.x12.empate)} · ${pct(m.x12.visitante)}<br>` +
     `Spread ${esc(j.local)}: ${cercanas(m.spreads_local, "p", obj).map((l) => `${signo(l.linea)} <b>${pct(l.p)}</b>`).join(" · ")}<br>` +
     `Total (esperado ${num(m.total_esperado, 1)}): ${cercanas(m.totales, "p_over", obj).map((l) => `más de ${num(l.linea, 1)} <b>${pct(l.p_over)}</b>`).join(" · ")}</p>` +
-    `<p class="meta">Total del juego impar ${pct(dv.par_impar.impar)} · par ${pct(dv.par_impar.par)} (medido 2015-2025). Desde la línea de Las Vegas.</p></details>`;
+    `<p class="meta">Total del juego impar ${pct(dv.par_impar.impar)} · par ${pct(dv.par_impar.par)} · par/impar es la frecuencia medida en 2015-2025; todo lo demás sale de la línea de Las Vegas.</p></details>`;
   return h;
 }
 
@@ -1108,11 +1109,11 @@ function nflPronosticos(juegos) {
     const loc = p >= 0.5;
     const fecha = j.inicio ? new Date(j.inicio).toLocaleString("es-MX", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "America/Mexico_City" }) : "";
     const eq = loc ? j.local : j.visitante, riv = loc ? j.visitante : j.local;
-    return { eq: nflNom(eq), rival: nflNom(riv), lugar: (loc ? "en casa" : "de visita") + ` · ${riv}`, p: loc ? p : 1 - p, sub: `${eq} · ${fecha}`, ico: urlEscudo.nfl(eq) };
+    return { eq: nflNom(eq), rival: nflNom(riv), lugar: (loc ? "en casa" : "de visita") + ` · ${riv}`, p: loc ? p : 1 - p, sub: `${eq} · ${fecha}` + (ml.origen_texto ? " · " + ml.origen_texto : ""), ico: urlEscudo.nfl(eq) };
   }).filter(Boolean).sort((a, b) => b.p - a.p);
   if (!filas.length) return "";
   return `<h3>🏈 Mis pronósticos · quién gana</h3>` + barrasRanking(`Semana ${esc(juegos[0].semana)} · de mayor a menor`, filas,
-    "Probabilidad de ganar el juego (modelo Elo + EPA mezclado con Las Vegas cuando hay cuota). Barra fuerte = 60% o más.");
+    "Probabilidad de ganar el juego: cada renglón dice de dónde sale (mercado = Las Vegas; modelo = Elo + EPA). Barra fuerte = 60% o más.");
 }
 
 function nflDesempeno(d) {
@@ -1149,7 +1150,7 @@ function nflDestacados(x) {
     fila("🔒", "El más seguro", x.mas_seguro) +
     fila("🪙", "La moneda al aire", x.moneda_al_aire, ` <small class="meta">(margen esperado ${num(x.moneda_al_aire.margen, 1)} pts)</small>`) +
     (x.sorpresa ? fila("😮", "La sorpresa", x.sorpresa, ` <small class="meta">— Las Vegas va con ${esc(nflNom(x.sorpresa.favorito_vegas))} (${pct(x.sorpresa.p_vegas, 1)})</small>`) : "") +
-    `</div>`;
+    `<p class="meta">La probabilidad de cada elegido es solo del modelo propio, sin mezclar con Las Vegas.</p></div>`;
 }
 
 function nflRanking(r) {
@@ -1263,10 +1264,10 @@ function htmlBoletoResultado(a) {
   let h = `<h3>📊 Análisis del boleto</h3>`;
   h += `<table class="t"><tr><th>Partido</th><th>Selección</th><th>Probabilidad</th><th>Cuota justa antes de impuestos</th></tr>${a.piernas.map((f) =>
     `<tr><td>${esc(f.partido)}${f.bloque === "independiente" ? ` <span class="chip viejo">${f.fuente ? "mercado + modelo" : "mercado"}</span>` : ""}${f.nota ? `<div class="meta">${esc(f.nota)}</div>` : ""}</td><td>${f.selecciones.map((s) => esc(etqSel(s))).join(" + ")}</td>` +
-    (f.estado === "ok" ? `<td><b style="color:${colorP(f.p_mostrar)}">${pct(f.p_mostrar)}</b></td><td>${num(f.cuota_justa)}</td>` : `<td colspan="2" class="no">${esc(f.motivo)}</td>`) + `</tr>`).join("")}</table>`;
+    (f.estado === "ok" ? `<td><b style="color:${colorP(f.p_mostrar)}">${pct(f.p_mostrar)}</b>${deDonde(f)}</td><td>${num(f.cuota_justa)}</td>` : `<td colspan="2" class="no">${esc(f.motivo)}</td>`) + `</tr>`).join("")}</table>`;
   const fuera = a.piernas.filter((f) => f.estado !== "ok").length;           // partidos que NO entraron a ningún cálculo
   if (c) {
-    if (a.independiente || fuera) h += `<p class="meta"><b>Motor V3:</b> los números de este bloque son solo de ${esc(c.n_partidos)} partido(s) con modelo propio, no de todo el boleto.</p>`;
+    if (a.independiente || fuera) h += `<p class="meta"><b>Motor V3:</b> los números de este bloque son solo de ${esc(c.n_partidos)} partido(s) que el motor V3 calcula juntos, no de todo el boleto.</p>`;
     h += `<div class="kpis"><div class="kpi"><div class="v">${pct(c.p_media, 1)}</div><div class="l">Prob. conjunta</div></div><div class="kpi"><div class="v">${pct(c.p_conservadora, 1)}</div><div class="l">Conservadora: escenario pesimista, no validado</div></div>` +
       `<div class="kpi"><div class="v">${pct(c.p_independencia, 1)}</div><div class="l">Si fueran independientes</div></div>` +
       (c.dependencia_medida ? `<div class="kpi"><div class="v">${num(c.lift, 2)}×</div><div class="l">Efecto dependencia</div></div>` : "") +
@@ -1274,7 +1275,7 @@ function htmlBoletoResultado(a) {
       (c.ev_conservador != null ? `<div class="kpi"><div class="v" style="color:${c.ev_conservador > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * c.ev_conservador).toFixed(1)}%</div><div class="l">EV conservador después de impuestos</div></div>` : "") + `</div>`;
     if (c.cuota_total) {
       h += `<p class="${c.stake_referencia_u ? "ok" : "no"}">${c.cuota_parcial ? "Con la cuota de estos partidos (" + num(c.cuota_total) + ", el producto de sus cuotas)" : "Con tu cuota total " + num(c.cuota_total)}: EV después de impuestos con la prob. media ${(100 * c.ev_media).toFixed(1)}% · con la conservadora ${(100 * c.ev_conservador).toFixed(1)}%. ` +
-        (c.stake_referencia_u ? `Referencia de stake: ${num(c.stake_referencia_u)} u. No cuenta lo que ya apostaste hoy.` : `Sin stake de referencia: ${esc(c.stake_motivo)}.`) + `</p>`;
+        (c.stake_referencia_u ? `Referencia de stake: ${num(c.stake_referencia_u)} u. No cuenta lo que ya apostaste hoy.` : `Sin stake de referencia: ${esc(c.stake_motivo)}.`) + (c.stake_referencia_u ? " " + UNIDAD : "") + `</p>`;
     }
     if (c.sin_cada_partido && c.sin_cada_partido.length) {
       h += `<h3>✂️ ¿Y si quitas un partido?</h3><table class="t"><tr><th>Sin…</th><th>Prob. conservadora</th><th>Sube</th><th>Cuota resultante</th></tr>${c.sin_cada_partido.map((x) =>
@@ -1289,15 +1290,16 @@ function htmlBoletoResultado(a) {
       `<div class="kpi"><div class="v">${num(cm.cuota_min_mostrar)}</div><div class="l">Cuota mín. con impuestos</div></div>` +
       (cm.p_conservadora != null ? `<div class="kpi"><div class="v">${pct(cm.p_conservadora, cm.p_conservadora < 0.01 ? 2 : 1)}</div><div class="l">Conservadora: escenario pesimista, no validado</div></div>` : "") +
       (cm.ev_media != null ? `<div class="kpi"><div class="v" style="color:${cm.ev_media > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * cm.ev_media).toFixed(1)}%</div><div class="l">EV después de impuestos con ${cm.cuota_parcial ? "la cuota de estos partidos" : "tu cuota"} ${num(cm.cuota_total)}</div></div>` : "") + `</div>` +
-      `<p class="meta">${esc(cm.supuesto)} ${a.independiente ? esc(a.independiente.n_partidos) + " de " + esc(cm.n_partidos) + " partidos van por este camino (solo mercado o línea fuera del catálogo)." : ""}</p>`;
+      `<p class="meta">${esc(cm.supuesto)} ${a.independiente ? esc(a.independiente.n_partidos) + " de " + esc(cm.n_partidos) + " partidos se calculan aparte (competición solo mercado o línea fuera del catálogo)." : ""}</p>`;
   }
   const sugs = [...((c && c.sugerencias) || []).map((s) => ({ ...s, _d: s.p_conservadora_despues, _u: "conservadora" })),
     ...((a.independiente && a.independiente.sugerencias) || []).map((s) => ({ ...s, _d: s.p_despues, _u: "(aprox.)" }))].sort((x, y) => y.sube_x - x.sube_x).slice(0, 8);
   if (sugs.length) {
-    h += `<h3>💡 Qué sube la probabilidad</h3><p class="meta">Ordenado por cuánto sube la probabilidad del boleto. Cambiar a una opción más segura <b>paga menos</b>: mételo solo si tu casa paga más que la cuota justa indicada, que está antes de impuestos. ` +
+    h += `<h3>💡 Qué sube la probabilidad</h3><p class="meta">Ordenado por cuánto sube la probabilidad del boleto. Cambiar a una opción más probable <b>paga menos</b> y puede bajar el valor. No basta con que tu casa pague más que la cuota justa indicada, que está antes de impuestos: ` +
+      `el impuesto va una vez por boleto. Después del cambio, vuelve a analizar el boleto con su cuota nueva; el total debe pagar al menos su cuota mínima con impuestos. ` +
       `Para quitar un partido, mira primero los de menor probabilidad: son los eslabones débiles.</p>` +
       sugs.map((s) => s.tipo === "bajar"
-        ? `<div class="card"><b>${esc(s.partido)}</b>: cambia «${esc(s.de_etiqueta)}» por «${esc(s.a_etiqueta)}».<div class="meta">Esa selección pasa de ${pct(s.p_pierna_antes)} a ${pct(s.p_pierna_despues)} (cuota justa ${num(s.cuota_justa_nueva)}); el boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${esc(s._u)} (${num(s.sube_x, 2)}×).</div></div>`
+        ? `<div class="card"><b>${esc(s.partido)}</b>: cambia «${esc(s.de_etiqueta)}» por «${esc(s.a_etiqueta)}».<div class="meta">Esa selección pasa de ${pct(s.p_pierna_antes)} a ${pct(s.p_pierna_despues)}${deDonde(s)}, con cuota justa ${num(s.cuota_justa_nueva)}; el boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${esc(s._u)} (${num(s.sube_x, 2)}×).</div></div>`
         : `<div class="card"><b>Quita ${esc(s.partido)}</b>.<div class="meta">El boleto sube a ${pct(s._d, s._d < 0.01 ? 2 : 1)} ${esc(s._u)} (${num(s.sube_x, 2)}×), pero pagará menos.</div></div>`).join("");
   }
   h += (a.avisos || []).map((t) => `<div class="aviso-prov">${esc(t)}</div>`).join("");
@@ -1380,7 +1382,8 @@ async function vCuotas() {
         `<div class="kpis"><div class="kpi"><div class="v">${num(p.cuota_combinada, 2)}</div><div class="l">Cuota casa</div></div><div class="kpi"><div class="v">${num(p.cuota_justa, 2)}</div><div class="l">Cuota justa</div></div>` +
         `<div class="kpi"><div class="v">${pct(p.p_parlay, 1)}</div><div class="l">Prob. conservadora</div></div><div class="kpi"><div class="v">${(100 * p.ev).toFixed(1)}%</div><div class="l">EV antes de impuestos</div></div>` +
         `<div class="kpi"><div class="v">${p.stake_motivo ? "—" : num(p.stake_u) + " u"}</div><div class="l">Stake</div></div></div>` +
-        `<p class="meta">${p.stake_motivo ? `Sin stake: ${esc(p.stake_motivo)}.` : "Este stake está calculado antes de impuestos y ya cuenta en tu tope diario."}</p>` +
+        (p.origen_texto ? `<p class="meta">De dónde sale esta probabilidad: ${esc(p.origen_texto)}.</p>` : "") +
+        `<p class="meta">${p.stake_motivo ? `Sin stake: ${esc(p.stake_motivo)}.` : "Este stake está calculado antes de impuestos y ya cuenta en tu tope diario."}${p.stake_motivo ? "" : " " + UNIDAD}</p>` +
         `<table class="t"><tr><th>Partido</th><th>Selección</th><th>Cuota</th></tr>${p.bloques.map((b) =>
           `<tr><td>${esc(b.local)} vs ${esc(b.visitante)}</td><td>${esc(b.seleccion_a)}${b.seleccion_b ? " + " + esc(b.seleccion_b) : ""}</td><td>${num(b.cuota)}</td></tr>`).join("")}</table></div>`;
     }).join("") : `<div class="card vacio">Hoy no hay ticket V3 (abstención o sin decisión). Mira «Qué meter» para el motivo.</div>`;
@@ -1564,7 +1567,11 @@ async function vDatos() {
     const f = c.limite ? Math.min(1, c.usado / c.limite) : 0;
     return `<div class="card"><b>${esc(k)}</b> <span class="meta">${esc(c.usado)}/${esc(c.limite)} (${c.periodo === "dia" ? "hoy" : "este mes"})</span><div class="prog"><i style="width:${(100 * f).toFixed(0)}%"></i></div></div>`;
   }).join("");
-  if (e.modelo) h += `<h3>🧠 Modelo</h3><div class="card meta">Versión ${esc(e.modelo.version_id)} · ${esc(e.modelo.tipo)} · ${esc(e.modelo.creado)} · calibrado: ${e.modelo.calibrado ? "sí" : "no"}</div>`;
+  // Cuánto pesa el modelo propio frente al mercado en la calibración vigente (α), como lo manda el servidor
+  const pesos = ((e.calibracion || {}).filas || []).filter((f) => f.liga === "Todas (agrupado)" && f.alpha != null);
+  if (e.modelo) h += `<h3>🧠 Modelo</h3><div class="card meta">Versión ${esc(e.modelo.version_id)} · ${esc(e.modelo.tipo)} · ${esc(e.modelo.creado)}<br>` +
+    (pesos.length ? `Peso del modelo propio frente al mercado: ${pesos.map((f) => `${esc(f.mercado)} ${pct(f.alpha)} (${esc(f.partidos)} partidos)`).join(" · ")}. Con 0% el porcentaje es el del mercado.`
+      : "Todavía no se ha medido el peso del modelo propio.") + `</div>`;
   if (e.impuestos) h += `<h3>💸 Impuestos</h3><div class="card meta">Perfil <b>${esc(e.impuestos.perfil)}</b>: ${esc(Number((100 * e.impuestos.tasa).toFixed(2)))}% sobre ` +
     `${e.impuestos.base === "ganancia" ? "la ganancia" : "todo lo que paga la casa"}. Ya lo descuentan el valor y la cuota mínima de Diario, Qué meter y NFL, el stake de los picks nuevos, el análisis de tu boleto, y el mínimo y la ganancia de los parlays. Lo que todavía no lo descuenta dice «antes de impuestos»: Ticket V3. Las cuotas se muestran como las publica la casa.` +
     `${e.impuestos.base_estado === "verificada" ? "" : " Falta comprobarlo con un boleto cobrado."}</div>`;
@@ -1581,6 +1588,9 @@ async function vDatos() {
   h += `<h3>📝 Pendientes</h3><div class="card meta">Nombres de equipo por revisar: <b>${esc(e.alias_pendientes)}</b> · conflictos de datos abiertos: <b>${esc(e.conflictos_abiertos)}</b>. Se resuelven en la versión completa de escritorio (Streamlit, puerto 8501 en tu computadora); no afectan lo que ves aquí.</div>`;
   const u = e.ultima_ejecucion;
   if (u) h += `<h3>🧾 Última actualización</h3><div class="card meta">${esc(u.tipo)} · ${esc(u.estado)}${(u.etapas || []).map((x) => `<br>${x.estado === "ok" ? "✅" : x.estado === "error" ? "❌" : "•"} ${esc(x.etapa)}${x.error ? " — " + esc(x.error) : ""}`).join("")}</div>`;
+  const av = e.avisos_24h || [];
+  if (av.length) h += `<details class="card"><summary>⚠ Avisos de las últimas 24 horas (${esc(av.length)})</summary><p class="meta">Lo que avisaron las actualizaciones de ese día. Alguno puede estar ya resuelto.</p>${av.map((x) =>
+    `<p class="meta">${esc(x.aviso)}<br>${esc(x.etapa)} · ${x.corridas > 1 ? esc(x.corridas) + " actualizaciones · la última, " : "1 actualización · "}${esc(x.ultima)}</p>`).join("")}</details>`;
   return {
     html: h,
     alMontar: (v) => {

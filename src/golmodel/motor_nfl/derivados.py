@@ -34,4 +34,4 @@ def recomendadas(der: dict, local: str, visitante: str, mu_local: float) -> list
     s = mas_cercana(der["1T"]["spreads_local" if fav == "local" else "spreads_visitante"], "p", 0.85, 0.75)
     if s:
         out.append({"tipo": "mitad_spread", "jugada": f"1.ª mitad: {nombre} {s['linea']:+.1f}", "p": s["p"], "detalle": "spread de la primera mitad"})
-    return [{**r, "cuota_justa": cuota_justa(r["p"])} for r in out]
+    return [{**r, "cuota_justa": cuota_justa(r["p"]), "origen": "derivada", "origen_texto": "derivada de la línea de Las Vegas"} for r in out]
