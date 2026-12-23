@@ -39,5 +39,6 @@ tests/test_selecciones_modelo.py
 tests/test_simples.py
 tests/test_sugerencias.py
 tests/test_tickets.py
+tests/test_umbrales.py
 tests/test_valor_fronteras.py
 tests/test_valor_neto.py

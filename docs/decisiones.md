@@ -860,3 +860,17 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Huella:** al cambiar las claves cambia el `config_hash` de los picks y versiones nuevos, aunque las reglas son las mismas.
 * **Un archivo viejo no carga** y el mensaje dice qué claves sobran.
 * **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 (i) · Cada parlay guarda con qué umbral se auditó
+
+* **Motivo:** `parlays_registro` decía si Cerebro 2 confirmó una pierna, pero no con qué umbral. Al mover uno no se podía saber qué parlays se
+  armaron con el anterior.
+* **Qué se agrega a cada pierna** (columna `piernas`, sin migración): `casas_c2`, las casas del consenso contra el que se comparó (`p_c2` ya
+  estaba), y `auditor`: su versión, `aviso_pp`, `veto_pp`, `frescura_aviso_h` y `config`, la huella de `parlays_usuario.cerebro2` más
+  `cerebro2.consenso_mercado`. Una pierna sin auditar (NBA, NFL, tenis, o Cerebro 2 apagado) lleva `auditor` vacío.
+* **No cambia** qué piernas entran, sus probabilidades ni la firma. El mismo parlay visto otra vez en el día no se repite: queda el rastro de la
+  primera vez.
+* **Las piernas vetadas siguen sin guardarse:** se registra lo que se mostró.
+* **Umbrales con prueba:** `tests/test_umbrales.py` compara U1–U11 con `docs/v3_umbrales_prerregistro.md` y prueba cada corte por los dos lados.
+  Cambiar un umbral pide cambiar el documento, el YAML y la prueba en el mismo commit.
+* **Datos ya guardados:** no se tocan. A las filas anteriores les faltan esas dos claves.

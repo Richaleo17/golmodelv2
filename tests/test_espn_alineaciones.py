@@ -154,6 +154,15 @@ def test_sincronizar_empareja_guarda_alineacion_y_marca_a_los_principales_ausent
         E.parse_alineacion(_fx("summary_publicada"))["local"].jugadores) + len(E.parse_alineacion(_fx("summary_publicada"))["visitante"].jugadores) - 1
 
 
+@pytest.mark.parametrize("signo", [1, -1], ids=["después", "antes"])
+@pytest.mark.parametrize("minutos, es", [(359, True), (360, True), (361, False)])
+def test_el_evento_de_espn_es_el_mismo_partido_hasta_6_horas(signo, minutos, es):
+    ev = next(e for e in E.parse_scoreboard(_fx("scoreboard_fra1")) if e.id == "401876398")
+    resolver = type("R", (), {"resolver": lambda self, fuente, nombre, liga: {ev.local: 1, ev.visitante: 2}[nombre]})()
+    p = {"espn_id": None, "liga_id": 9, "local_id": 1, "visitante_id": 2, "inicio": ev.inicio + signo * timedelta(minutes=minutos)}
+    assert (A._evento_de(None, resolver, p, [ev]) is ev) is es
+
+
 def test_con_alineacion_completa_no_hay_aviso_de_titulares(bd):
     pid, ids = _montar(bd)
     A.sincronizar(bd, FuenteFalsa(publicar=True), AHORA)

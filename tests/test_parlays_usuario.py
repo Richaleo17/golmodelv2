@@ -258,3 +258,53 @@ def test_el_registro_guarda_lo_mismo_que_antes():
     (sql, v), = filas
     assert sql.split("(")[1].split(")")[0] == "dia, capturado_en, disparado_por, seccion, titulo, n, p, piernas, firma"
     assert v[:7] == (DIA, AHORA, "recalcular", "que_meter", "Opción A", 1, 0.8) and "cuota" not in v[7] and "momio" not in v[7]
+
+
+def test_auditor_de_parlays_deja_rastro(monkeypatch):
+    """Cada pierna auditada guarda con qué umbrales y contra qué consenso. Una sin auditoría lo dice; lo demás se escribe como siempre."""
+    import json
+    from golmodel import repositorio as repo
+    from golmodel.cerebro2 import parlays as c2
+    df = _cuotas(["pinnacle", "williamhill", "marathonbet", "nordicbet"], [("1X2:1", 1.50), ("1X2:X", 4.20), ("1X2:2", 6.50)])
+    monkeypatch.setattr(repo, "cuotas_vigentes", lambda conn, pid: df if pid == 1 else df.iloc[0:0])
+    guardadas = []
+
+    class Conn:
+        rowcount = 1
+
+        def execute(self, sql, v=None):
+            if "FROM partidos" in sql:
+                return [{"id": k, "espn_id": "401", "fotmob_id": None} for k in (1, 2)]
+            if "INSERT INTO parlays_registro" in sql:
+                guardadas.append((json.loads(v[7]), v[8]))
+            return self
+    base = {"liga": "LL", "partido": "A vs B", "inicio": "t", "tipo": "ganador", "sel": "1X2:1"}
+    piernas = [{**base, "partido_id": pid, "jugada": f"Gana {pid}", "p": 0.66} for pid in (1, 2, "nba:9")]
+
+    def registro(cfg):
+        pu.auditar(Conn(), cfg, piernas, AHORA)
+        pu.registrar(Conn(), cfg, DIA, AHORA, "recalcular", armado={"que_meter": [{"titulo": "A", "n": 3, "p": 0.3, "piernas": piernas}]})
+        return guardadas[-1]
+    (con_mercado, sin_cuotas, nba), firma = registro(CFG)
+    regla = con_mercado["auditor"]
+    assert {k: v for k, v in regla.items() if k != "config"} == {"version": c2.VERSION, "aviso_pp": 0.04, "veto_pp": 0.08, "frescura_aviso_h": 12}
+    assert con_mercado["c2"] == "confirmada" and con_mercado["casas_c2"] == 4 and con_mercado["p_c2"] == pytest.approx(piernas[0]["c2"]["p"])
+    assert (sin_cuotas["c2"], sin_cuotas["p_c2"], sin_cuotas["casas_c2"], sin_cuotas["auditor"]) == ("con_reservas", None, 0, regla)
+    assert (nba["c2"], nba["auditor"]) == ("sin_auditar", None)
+    assert set(nba) == {*pu.CAMPOS_PIERNA, "c2", "p_c2", "casas_c2", "auditor"}
+
+    # Otro umbral se ve en el rastro y en la huella; la firma (que evita guardar dos veces el mismo parlay) no cambia
+    cp = CFG["parlays_usuario"]
+    otras, misma = registro({**CFG, "parlays_usuario": {**cp, "cerebro2": {**cp["cerebro2"], "veto_pp": 0.09}}})
+    assert otras[0]["auditor"]["veto_pp"] == 0.09 and otras[0]["auditor"]["config"] != regla["config"] and misma == firma
+    assert registro({**CFG, "zona_horaria": "UTC"})[0][0]["auditor"] == regla                    # lo que no es del auditor no mueve su huella
+
+
+def test_la_huella_del_auditor_ve_el_consenso(monkeypatch):
+    """Las casas, el mínimo de casas y el devig viven en v3_umbrales.yaml: cambiarlos también se nota."""
+    import copy
+    from golmodel import config
+    antes, v3 = pu._regla_del_auditor(CFG), copy.deepcopy(config.cargar_v3())
+    v3["cerebro2"]["consenso_mercado"]["n_min"] = 4
+    monkeypatch.setattr(config, "cargar_v3", lambda: v3)
+    assert pu._regla_del_auditor(CFG)["config"] != antes["config"]
