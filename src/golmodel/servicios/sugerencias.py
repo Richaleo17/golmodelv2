@@ -30,6 +30,7 @@ from golmodel.modelos.mercados import APTAS_PARLAY, CONDICIONES, probabilidad
 from golmodel.momios import cuota_min_mostrada
 from golmodel.motor.valor import clasificar, cuota_justa, cuota_minima, ev, ev_neto, p_suficiente, umbral_sin_mercado
 from golmodel.servicios import alineaciones
+from golmodel.servicios.frescura import hace
 from golmodel.servicios.prediccion import INSUMOS_MERCADO, PDecision, p_decision, procedencia, vigente
 
 EXCLUIDAS = {"1X2:X", "ANOTA:local:no", "ANOTA:visitante:no", "BTTS:no"}
@@ -184,7 +185,7 @@ def _cargar(conn, d: date) -> list[dict]:
     return conn.execute("""
         SELECT p.id AS partido_id, p.inicio, p.estado, p.goles_local, p.goles_visitante, p.local_id, p.visitante_id,
                p.liga_id, l.codigo AS liga, l.nombre AS liga_nombre, l.solo_mercado, el.nombre AS local, ev.nombre AS visitante,
-               pr.id AS prediccion_id, pr.version_id, pr.matriz, pr.lambda_local, pr.lambda_visitante, pr.rho,
+               pr.id AS prediccion_id, pr.creada_en, pr.version_id, pr.matriz, pr.lambda_local, pr.lambda_visitante, pr.rho,
                pr.lambda_mercado_local, pr.lambda_mercado_visitante, pr.ajuste_local, pr.ajuste_visitante,
                pr.crs_total, pr.crs_alerta, pr.crs_veto, pr.crs_completo, pr.crs_selecciones_vetadas, pr.cr_scores
         FROM partidos p JOIN ligas l ON l.id = p.liga_id
@@ -261,7 +262,10 @@ def _porque(jugada: str, p: float, p_mod: float | None, p_mk: float | None, alph
 
 
 def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], forma: dict[int, str],
-                     cuotas_casa: dict[str, dict], cfg: dict, zona: ZoneInfo, *, perfil: PerfilImpuestos) -> dict:
+                     cuotas_casa: dict[str, dict], cfg: dict, zona: ZoneInfo, *, perfil: PerfilImpuestos,
+                     ahora: datetime | None = None, capturada: datetime | None = None, vieja: bool = False) -> dict:
+    """`capturada`: de cuándo son sus cuotas de referencia. `vieja`: el último recálculo no pudo con este partido y lo que hay es su predicción anterior;
+    se muestra con su edad, y no se ofrece ninguna jugada con ella."""
     cs = cfg["sugerencias"]
     m = np.array(f["matriz"]).reshape(11, 11)
     mm = (matriz_marcadores(f["lambda_mercado_local"], f["lambda_mercado_visitante"], f["rho"]).p
@@ -354,7 +358,13 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
         "crs": {"total": f["crs_total"], "alerta": f["crs_alerta"], "veto": f["crs_veto"]},
         "p_fav_mercado": pf_mk, "p_fav_modelo": pf_mod,
         "peso_min": peso_min if (f["local_id"] in pesos and f["visitante_id"] in pesos) else None,
+        "edad_cuota_min": None, "cuota_texto": None, "cuota_vencida": None,
+        "prediccion_vieja": vieja, "prediccion_texto": f"predicción de {hace(ahora - f['creada_en'])}" if vieja else None,
     }
+    if ahora is not None and capturada is not None:
+        edad = ahora - capturada
+        info.update(edad_cuota_min=max(0, int(edad.total_seconds() // 60)), cuota_texto=f"cuotas de {hace(edad)}",
+                    cuota_vencida=not vigente(capturada, f["inicio"], ahora, cfg))
     # Tarjetas de mercados del Diario (aditivo; NO alimenta «Qué meter»): lo más probable de cada mercado con su probabilidad y la cuota mínima para
     # tener valor, con el umbral de la selección `s_` que la respalda. El primer gol sale de las λ guardadas: no tiene selección.
     def _mercado(clave: str, titulo: str, pick: str, p: float, s_: str | None = None) -> dict:
@@ -379,7 +389,7 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
     alerta = f["crs_alerta"] or "INSUFICIENTE"
     piernas: list[Pierna] = []
     for s in SUGERIBLES:
-        if s in vetadas:
+        if vieja or s in vetadas:
             continue
         d = dec(s)
         p, u, propia = d.p, d.umbral, d.origen == "propia"
@@ -544,6 +554,7 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
     from golmodel.servicios import calibracion_kpi
     cal_kpi = calibracion_kpi.aplicables(conn, cfg)
 
+    viejas = repo.con_prediccion_vieja(conn, ahora)
     con_estadisticas = repo.tiene_tabla(conn, "estadisticas_partido")
     con_alineaciones = repo.tiene_tabla(conn, "plantilla_jugadores")          # base sin la migración 014
     partidos, piernas_todas, rompe = [], [], []
@@ -567,8 +578,11 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
                         ejec[r.seleccion] = {"cuota": float(r.cuota),
                                              "casa_nombre": cfg["mercado"]["casa_manual_nombre"]
                                              if casa == "manual" else casa.capitalize()}
+        programado = f["estado"] == "programado"                 # de uno que ya empezó no importa: sus cuotas ya no cambian
+        de_mercado = cuotas if cuotas.empty else cuotas[cuotas["casa"] != "manual"]
         info = analizar_partido(f, sels.get(f["prediccion_id"], {}), pesos_v.get(f["version_id"], {}), forma, ejec, cfg, zona,
-                                perfil=perfil)
+                                perfil=perfil, ahora=ahora, vieja=f["partido_id"] in viejas,
+                                capturada=de_mercado["capturada_en"].max() if programado and not de_mercado.empty else None)
         _calibrar_tarjetas(info, cal_kpi, cfg, perfil=perfil)
         if con_alineaciones and f["estado"] == "programado":
             try:
@@ -588,6 +602,8 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
             piernas_todas.extend(info["_piernas"])
             r_ = riesgo_del_favorito(info, cfg)
             if r_:
+                if info["prediccion_vieja"]:
+                    r_["razones"].append(info["prediccion_texto"])
                 rompe.append(r_)
                 info["rompe"] = r_
         partidos.append(info)

@@ -68,7 +68,9 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict, *, per
     rompe = {r["partido_id"] for r in pan.get("rompe") or []}
     out = []
     for p in pan.get("partidos") or []:
-        if not p.get("prediccion") or p.get("estado") != "programado" or p["partido_id"] in rompe or (p.get("confianza") or 0) < conf_min:
+        if not p.get("prediccion") or p.get("prediccion_vieja") or p.get("estado") != "programado":
+            continue
+        if p["partido_id"] in rompe or (p.get("confianza") or 0) < conf_min:
             continue
         hh, mm = (int(x) for x in str(p["hora"]).split(":"))
         inicio = datetime(dia.year, dia.month, dia.day, hh, mm, tzinfo=zona)

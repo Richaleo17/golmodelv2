@@ -59,6 +59,16 @@ cada una lanza a lo más una corrida:
   por qué). Falla lo que la base rechaza, lo que no se entiende y lo que ningún proveedor contestó; que contesten «no hay» no
   es una falla. `hechas` dice lo que salió bien: el reintento automático de resultados, bajas y alineaciones no lo vuelve a
   pedir ni a pagar. Quien pulsa el botón lo pide todo.
+- **Sin cuotas nuevas no hay recálculo** en `solo_cuotas` ni en `previa_partido`: la etapa queda «omitida» y siguen las
+  predicciones guardadas. La completa y «Recalcular» siempre recalculan. Si la consulta salió bien y ya no quedaba ningún
+  partido por empezar en la ventana (`sin_partidos` en el resumen), sí se recalcula, y sus cuotas no se dan por vencidas.
+- **La frescura de `/estado`** (`servicios/frescura.py`) cuenta lo que una corrida guardó, aunque haya quedado a medias. La de
+  las cuotas solo la renueva una consulta de todas las ligas; las que fallaron en la última se nombran en una alerta. Una
+  copa que no contesta también (`mercado.sin_respuesta` en el resumen), sin dejar la etapa en `error`. Los límites están en
+  `frescura.umbral_min`; el de las cuotas va con la agenda (`auto.cuotas_cada_min`).
+- **Predicción anterior** (`repo.con_prediccion_vieja`): la de un partido por jugar que está en los `omitidos` del último
+  recálculo. Quien lea la última predicción para armar o recomendar algo pregunta por esa regla.
+- **Las cuotas se piden hasta el fin del último día que muestra la app**, en la zona de la app (`Solicitud.fin`).
 - **Lo que solo se avisa y deja la etapa «ok»:** el xG, las estadísticas y el histórico por API, que tienen sustituto o
   acompañan; y el calendario, las bajas o las alineaciones que el plan no cubre, porque repetirlos hoy no sirve. Las
   estadísticas y el histórico no gastan su intento del día si algo suyo falló, pero el automático no repite el histórico.
@@ -215,7 +225,7 @@ en el momento. Si la base no está, espera en memoria, y solo por eso:
 - Nada de `.date()` sobre una hora UTC, `date.today()` ni `datetime.combine(…, timezone.utc)` para decidir un día de
   negocio. **(objetivo)** Una sola función en `config.py`, `dia_negocio`, hace la conversión.
 - **Se cumple hoy: en parte.** La prueba detecta los patrones de arriba, también sobre la hora de inicio de un partido, y
-  el día sacado con `strftime` o con `isoformat()[:10]`: 30 lugares en 12 archivos. Una conversión escrita de otra
+  el día sacado con `strftime` o con `isoformat()[:10]`: 27 lugares en 12 archivos. Una conversión escrita de otra
   forma se revisa a mano. R27 no se declara cumplida solo porque la prueba pase.
 - Los cuatro lugares de `servicios/prediccion.py` van en UTC a propósito: el calendario que usa el CRS se pide a los
   proveedores y se guarda por día UTC (`calendario_cobertura.dia`). La prueba los cuenta porque no distingue el motivo; no

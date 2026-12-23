@@ -24,7 +24,7 @@ from golmodel.momios import cuota_min_mostrada
 from golmodel.motor import dependencia_mercados as dm
 from golmodel.motor import sonadoras_analiticas as sa
 from golmodel.motor.valor import cuota_justa, cuota_minima, umbral_sin_mercado
-from golmodel.repositorio import cuotas_vigentes, ya_empezo
+from golmodel.repositorio import con_prediccion_vieja, cuotas_vigentes, ya_empezo
 
 _CACHE_CORNERS: dict = {}               # liga -> (corte, modelo)
 _CACHE_TARJETAS: dict = {}
@@ -210,7 +210,7 @@ def _jugadores(conn, equipo_id: int, cfg: dict) -> list[mp.Jugador]:
 
 
 def mercados_partido(conn, partido_id: int, cfg: dict, ahora: datetime, *, con_jugadores: bool = True) -> dict:
-    """Córners y props de un partido + el `PartidoExt` para combinarlos con goles. Lo que no se puede calcular se explica."""
+    """Córners y props de un partido + el `PartidoExt` para combinarlos con goles (None si su predicción es la anterior). Lo que no se puede calcular se explica."""
     f = _partido(conn, partido_id)
     if f is None:
         raise KeyError(partido_id)
@@ -224,6 +224,9 @@ def mercados_partido(conn, partido_id: int, cfg: dict, ahora: datetime, *, con_j
         out["avisos"].append("El partido ya empezó: sus córners, tarjetas y jugadores solo se calculan antes.")
         out["partido_ext"] = dm.PartidoExt(partido_id, f["liga"], lam_l, lam_v, rho)
         return out
+    vieja = partido_id in con_prediccion_vieja(conn, ahora)
+    if vieja:
+        out["avisos"].append("El último recálculo no pudo con este partido: su predicción es la anterior y no entra a ninguna combinada.")
     corners_ext = None
     spearman = 0.0
     if f["liga"] in cfg["corners"]["ligas"]:
@@ -281,7 +284,8 @@ def mercados_partido(conn, partido_id: int, cfg: dict, ahora: datetime, *, con_j
             out["avisos"].append("Props: sin datos por jugador (Understat). Se llenan con «Actualizar datos» cuando Understat responde.")
     elif con_jugadores:
         out["avisos"].append("Props: solo en ligas con xG por jugador (Premier, Serie A, LaLiga, Bundesliga, Ligue 1).")
-    out["partido_ext"] = dm.PartidoExt(partido_id, f["liga"], lam_l, lam_v, rho, corners=corners_ext, jugadores=jugadores_ext)
+    if not vieja:
+        out["partido_ext"] = dm.PartidoExt(partido_id, f["liga"], lam_l, lam_v, rho, corners=corners_ext, jugadores=jugadores_ext)
     out["spearman"] = spearman
     return out
 

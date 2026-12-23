@@ -45,6 +45,7 @@ from golmodel.motor import dependencia as dep
 from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor.valor import cuota_justa, cuota_minima, ev_neto
 from golmodel.servicios import captura, catalogo
+from golmodel.servicios.frescura import hace
 from golmodel.servicios.prediccion import INSUMOS_MERCADO, p_decision, procedencia
 
 log = logging.getLogger(__name__)
@@ -923,6 +924,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     decidir: dict[int, Callable] = {}                    # partido -> p de decisión de unas selecciones suyas (None: no se sabe)
     origen_de: dict[int, Callable] = {}                  # partido -> de dónde sale esa p
     pesos_de: dict[int, tuple[float, float]] = {}        # partido -> historial efectivo de sus dos equipos
+    viejas = repo.con_prediccion_vieja(conn, ahora)
     sin_matriz: list[str] = []                           # partidos con p de decisión, pero sin λ de mercado
     for pid, gs in por_partido.items():
         p = conn.execute("""SELECT p.*, l.codigo AS liga, l.solo_mercado, el.nombre AS local, ev.nombre AS visitante FROM partidos p JOIN ligas l ON l.id = p.liga_id
@@ -946,6 +948,10 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
             motivo = ("Competición solo mercado: todavía no hay cuotas suficientes (1X2 y Más/Menos 2.5) para calcularla. Prueba «Actualizar solo cuotas»."
                       if solo_mercado else "Sin predicción del modelo para este partido (¿falta actualizar datos?)")
             filas.append({**base, "estado": "sin_modelo", "motivo": motivo, "p_modelo": None, "p_mostrar": None})
+            continue
+        if pid in viejas:
+            filas.append({**base, "estado": "prediccion_vieja", "p_modelo": None, "p_mostrar": None,
+                          "motivo": f"El último recálculo no pudo con este partido: su predicción es de {hace(ahora - pred['creada_en'])} y no se usa para calcular tu boleto."})
             continue
         # Selecciones nacionales con modelo propio: la matriz guardada es la de las λ ya mezcladas; la del modelo sale de sus λ. De aquí toma el Diario su rótulo.
         propio = (pred["cr_scores"] or {}).get("_selecciones")
@@ -1029,7 +1035,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     for s in (s for b in (resultado, independiente) if b for s in b["sugerencias"] if s["tipo"] == "bajar"):
         s.update(origen_de[s["partido_id"]]((s["a"],)))
     if faltan:
-        avisos.append(f"{len(faltan)} partido(s) NO entran al cálculo (sin predicción, sin cuotas de las casas o ya empezaron): el resultado es del resto, no del boleto completo.")
+        avisos.append(f"{len(faltan)} partido(s) NO entran al cálculo (sin predicción o con una anterior, sin cuotas de las casas o ya empezaron): el resultado es del resto, no del boleto completo.")
     if fuera:
         avisos.append(f"{fuera} selección(es) de tu boleto NO se incluyeron: el resultado es del resto, no del boleto completo.")
         if completo:

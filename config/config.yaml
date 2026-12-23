@@ -50,6 +50,11 @@ frescura:
   cuotas_max_min_cerca: 15
   horas_cerca_inicio: 3
   modelo_max_dias: 3
+  umbral_min:                     # minutos sin datos nuevos para que la pantalla los dé por vencidos (el del modelo es modelo_max_dias)
+    resultados_xg: 1560           # 26 h: van una vez al día, con la actualización completa
+    lesiones: 1560
+    cuotas: 375                   # de la consulta de todas las ligas: lo más que pasa entre dos (auto.cuotas_cada_min) y lo que tarda en repetirse
+                                  # una que falló. El límite de los picks es otro: cuotas_max_min
 
 cierre:
   minutos_antes: 5

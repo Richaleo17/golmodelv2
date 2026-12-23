@@ -244,7 +244,7 @@ def test_una_competicion_que_falla_no_borra_las_demas(base, otra, cfg):
             return [{"key": k, "title": k, "active": True} for k in (champions, europa)]
 
         def eventos_deporte(self, clave, hasta):
-            return ["hay"]
+            return [PartidoExterno("odds_api", clave, MANANA, f"A {clave}", f"B {clave}", "programado", id_externo=f"ev-{clave}")]
 
         def cuotas_deporte(self, clave, hasta):
             return [CuotaExterna("odds_api", "pinnacle", "no existe" if clave == champions else "1X2:1", 2.0, "actual", AHORA, f"A {clave}", f"B {clave}",
@@ -269,7 +269,7 @@ def test_los_marcadores_de_una_competicion_cuyas_cuotas_fallaron_si_se_guardan(b
     odds = Fuente(_cuotas)
     odds.regiones, odds.mercados, odds.ligas_claves = ["eu"], ["h2h"], {}
     odds.deportes_futbol = lambda: [{"key": champions, "title": champions, "active": True}]
-    odds.eventos_deporte = lambda clave, hasta: ["hay"]
+    odds.eventos_deporte = lambda clave, hasta: [PartidoExterno("odds_api", clave, MANANA, "Nuevo Uno", "Nuevo Dos", "programado", id_externo="ev-2")]
     odds.cuotas_deporte = lambda clave, hasta: [CuotaExterna("odds_api", "pinnacle", "no existe", 2.0, "actual", AHORA, "Nuevo Uno", "Nuevo Dos", MANANA, "ev-2")]
     odds.resultados_deporte = lambda clave, dias: [PartidoExterno("odds_api", clave, AHORA - timedelta(hours=20), "Nuevo Uno", "Nuevo Dos", "finalizado",
                                                                   goles_local=1, goles_visitante=0, id_externo="ev-3")]
@@ -295,7 +295,7 @@ def test_los_marcadores_que_fallan_no_se_llevan_las_cuotas(base, otra, cfg):
             return [{"key": k, "title": k, "active": True} for k in (champions, europa)]
 
         def eventos_deporte(self, clave, hasta):
-            return ["hay"] if clave == champions else []
+            return [PartidoExterno("odds_api", clave, MANANA, "Nuevo Uno", "Nuevo Dos", "programado", id_externo="ev-nuevo")] if clave == champions else []
 
         def cuotas_deporte(self, clave, hasta):
             return [CuotaExterna("odds_api", "pinnacle", "1X2:1", 2.0, "actual", AHORA, "Nuevo Uno", "Nuevo Dos", MANANA, "ev-nuevo")]
@@ -584,6 +584,28 @@ def test_la_alineacion_de_espn_que_la_base_rechaza_no_se_lleva_las_demas(base, o
     et = _correr(base, cfg, {}, ["alineaciones"], espn=espn)["alineaciones"]
     assert _por_liga(otra, "alineaciones") == {"EPL": 3, "SA": 3} and et["resumen"]["espn"]["alineaciones"] == 2
     assert et["estado"] == "error" and list(et["resumen"]["con_error"]) == [f"ESPN {con_id['LL']}"]
+
+
+@pytest.mark.parametrize("malo", ["plantilla", "partido jugado"])
+@pytest.mark.parametrize("nombre", ["Du\x00o", {"a": 1}], ids=["nulo", "objeto"])
+def test_lo_que_acompana_a_la_alineacion_no_se_la_lleva(base, otra, cfg, con_id, monkeypatch, malo, nombre):
+    """La plantilla y los partidos ya jugados de un equipo se guardan aparte de las alineaciones de hoy y de lo de los demás equipos."""
+    cfg["calendario_espn"]["activo"] = False
+    monkeypatch.setattr(alineaciones, "_INTENTOS", {})
+    llama = lambda cual, eq: nombre if (cual, eq) == (malo, "LL 1") else "Uno"  # noqa: E731
+    lado = SimpleNamespace(formacion="", jugadores=[SimpleNamespace(id="1", nombre="Uno", titular=True, posicion="")])
+    ficha = dict(id="1", posicion="", apariciones=1, titularidades=1, goles=0, asistencias=0, tiros_arco=0, rojas=0, amarillas=0, estado="")
+    espn = SimpleNamespace(eventos=lambda liga, dia: [], alineacion=lambda liga, ev: {"local": lado, "visitante": lado},
+                           plantilla=lambda liga, eq: [SimpleNamespace(nombre=llama("plantilla", eq), **ficha)], calendario=lambda liga, eq: [(AHORA, f"jugó {eq}")],
+                           participacion=lambda liga, ev: {ev: {"1": {"nombre": llama("partido jugado", ev.removeprefix("jugó ")), "titular": True, "jugo": True, "roja": False}}})
+    monkeypatch.setattr(alineaciones, "_evento_de", lambda conn, r, p, eventos: SimpleNamespace(
+        id=f"{p['codigo']} #{p['id']}", local_id=f"{p['codigo']} 1", visitante_id=f"{p['codigo']} 2"))
+    et = _correr(base, cfg, {}, ["alineaciones"], espn=espn)["alineaciones"]
+    assert _por_liga(otra, "alineaciones") == dict.fromkeys(LIGAS, 2)
+    assert et["estado"] == "error" and [k.startswith(f"ESPN {malo} ") for k in et["resumen"]["con_error"]] == [True]
+    cuentas = {t: otra.execute(f"SELECT count(*) AS n FROM {t}").fetchone()["n"] for t in ("plantilla_jugadores", "participaciones_espn")}
+    assert cuentas == {"plantilla_jugadores": 6 - (malo == "plantilla"), "participaciones_espn": 6 - (malo != "plantilla")}
+    assert (et["resumen"]["espn"]["plantillas"], et["resumen"]["espn"]["participaciones"]) == tuple(cuentas.values())
 
 
 @pytest.mark.parametrize("quien, escribe", [("espn", "sincronizar"), ("fotmob", "_guardar_bajas")])

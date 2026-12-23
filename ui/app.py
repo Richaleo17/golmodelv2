@@ -424,9 +424,8 @@ def chip_fuente(n: str) -> str:
     v = f.get(n)
     if v is None:
         return f'<span class="chip viejo">{esc(n)}: nunca</span>'
-    if n == "Cuotas":
-        return f'<span class="chip {"viejo" if v["minutos"] > 60 else "ok"}">{esc(n)}: hace {esc(v["minutos"])} min</span>'
-    return f'<span class="chip ok">{esc(n)}: {esc(v["local"])}</span>'
+    cuando = v.get("hace") or f'hace {v["minutos"]} min'            # una API anterior no manda `hace` ni `vencida`
+    return f'<span class="chip {"viejo" if v.get("vencida") else "ok"}">{esc(n)}: {esc(cuando if n == "Cuotas" else v["local"])}</span>'
 
 
 st.markdown('<div class="marcador"><h1>⚽ gol<span>model</span>v2</h1>'
@@ -631,6 +630,10 @@ def tarjeta_diario(p: dict) -> str:
                    f' · riesgo {esc(crs["alerta"].lower())}</span>')
     if p.get("rompe"):
         badges += '<span class="chip rojo">💥 rompe parlays</span>'
+    if p.get("cuota_texto"):
+        badges += f'<span class="chip {"viejo" if p["cuota_vencida"] else "ok"}">🕑 {esc(p["cuota_texto"])}</span>'
+    if p.get("prediccion_vieja"):
+        badges += f'<span class="chip rojo">⏳ {esc(p["prediccion_texto"])}</span>'
     h = (f'<div class="mc"><span class="mc-code">{esc(cod)}</span>{punto}'
          f'<div class="mc-top"><span>{esc(liga)}</span><span>{esc(p["hora"])}{final} · DATOS {esc(p["confianza"])}/10</span></div>'
          f'<div class="mc-eq">{esc(p["local"])} vs {esc(p["visitante"])}</div>'
@@ -937,7 +940,10 @@ if VISTA == 2:
                         st.caption("Sin predicción todavía (equipo sin historial o falta actualizar).")
                 with c3:
                     mj = p.get("mejor")
-                    if mj and mj["clasificacion"] == "valor":
+                    if p.get("prediccion_vieja"):
+                        st.markdown(f'<div class="oport gris"><div class="t">⏳ {esc(p["prediccion_texto"])}</div><div class="meta">El último recálculo '
+                                    'no pudo con este partido: no se recomienda nada con ella.</div></div>', unsafe_allow_html=True)
+                    elif mj and mj["clasificacion"] == "valor":
                         st.markdown(f'<div class="oport"><div class="t">Mejor oportunidad</div><div class="s">{esc(nombre(mj["seleccion"]))}</div>'
                                     f'<div class="ev">EV neto {pct(mj["ev"])}</div><div class="meta">cuota {num(mj["cuota_casa"])} ({esc(mj.get("casa_nombre", ""))}) · '
                                     f'justa {num(mj["cuota_justa"])} · prob. {pct(mj["p_adj"])}</div></div>', unsafe_allow_html=True)

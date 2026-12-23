@@ -480,6 +480,12 @@ def partidos_de_dias(conn, dias: list[date]) -> list[dict]:
     """, (dias,)).fetchall()
 
 
+def hay_por_jugar(conn, dias: list[date], ahora: datetime) -> bool:
+    """¿Queda en esos días algún partido que no ha empezado en `ahora` (ver `ya_empezo`)?"""
+    return conn.execute("""SELECT 1 FROM partidos p JOIN ligas l ON l.id = p.liga_id
+                           WHERE l.activa AND dia_mx(p.inicio) = ANY(%s) AND p.estado = 'programado' AND p.inicio > %s LIMIT 1""", (dias, ahora)).fetchone() is not None
+
+
 def nombres_equipos(conn) -> dict[str, str]:
     return {str(r["id"]): r["nombre"] for r in conn.execute("SELECT id, nombre FROM equipos")}
 
@@ -746,6 +752,20 @@ def ultima_de_futbol(conn) -> dict | None:
         e["etapas"] = conn.execute("""SELECT ejecucion_id, etapa, estado, error, resumen FROM ejecucion_etapas
                                       WHERE ejecucion_id = %s ORDER BY orden""", (e["id"],)).fetchall()
     return e
+
+
+def omitidos_ultimo(conn) -> list[dict]:
+    """Los partidos que el último recálculo dejó sin predicción nueva. Uno que se omitió, o que se cayó antes de empezar, no dice nada de ellos."""
+    r = conn.execute("""SELECT resumen -> 'omitidos' AS omitidos FROM ejecucion_etapas WHERE etapa = 'recalculo_modulos' AND estado IN ('ok','error')
+                          AND jsonb_typeof(resumen -> 'omitidos') = 'array' ORDER BY ejecucion_id DESC LIMIT 1""").fetchone()
+    return r["omitidos"] if r else []
+
+
+def con_prediccion_vieja(conn, ahora: datetime) -> set[int]:
+    """La única regla de «predicción vieja»: partidos por jugar en `ahora` con los que no pudo el último recálculo. Si tienen una predicción es la anterior: se
+    muestra con su edad y no se arma ni se recomienda ninguna jugada con ella. La usa todo el que lee la última predicción de un partido por jugar."""
+    ids = [o["partido_id"] for o in omitidos_ultimo(conn)]
+    return programados(conn, ids, ahora) if ids else set()
 
 
 def ultima_ejecucion(conn, tipo: str) -> dict | None:

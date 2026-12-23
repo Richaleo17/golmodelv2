@@ -33,7 +33,7 @@ POST /cuotas/manual/lote · admin · items:array! items[].partido_id:integer! it
 POST /cuotas/manual/texto · admin · fecha:string! texto:string! guardar:boolean · lineas guardadas
 GET /dashboard · lector · dias:integer · hoy dias partidos kpis log_loss_app log_loss_mercado mensajes versiones fuente_datos desde
 POST /dashboard/cierre · admin · - · registrados desde hasta laboratorio
-GET /dia/{fecha} · lector · fecha:string! · [].partido_id [].liga [].local [].visitante [].inicio_local [].estado [].fuera_del_conteo [].marcador [].prediccion [].mercados [].picks [].exposicion_dia_u [].p1x2 [].mejor [].marcadores
+GET /dia/{fecha} · lector · fecha:string! · [].partido_id [].liga [].local [].visitante [].inicio_local [].estado [].fuera_del_conteo [].marcador [].prediccion [].mercados [].picks [].exposicion_dia_u [].prediccion_vieja [].prediccion_texto [].p1x2 [].mejor [].marcadores
 GET /docs · lector
 GET /docs/oauth2-redirect · lector
 GET /ejecuciones/{eid} · lector · eid:integer! · id tipo estado iniciada_en terminada_en costo_estimado disparada_por etapas

@@ -39,14 +39,17 @@ FRASES: list[tuple[re.Pattern, str | None]] = [(re.compile(patron, banderas), ve
     (r"Partido \d+ · [\w:.+-]+: cuota o probabilidad no válida; no se evaluó\.", None, 0),
     (r"Modelo con \d+ días sin reajuste", None, 0),
     (r"\d+ partidos? de «solo mercado» ya jugados? siguen? sin resultado\.", None, 0),
+    (r"No se recalculó: la consulta no trajo cuotas nuevas y siguen las predicciones anteriores\.", None, 0),
     (r"\d+ partidos? sin registro de córners y tarjetas por un error\.", None, 0),
     # también en las alertas de /estado (servicios/pronostico_selecciones.py)
     (r"(Motivación|Bajas) a mano \(config/(motivacion|bajas)\.yaml\), no se aplica( nada)?: .+\.", None, 0),
-    # alertas de /estado (servicios/vistas.py)
+    # alertas de /estado (servicios/vistas.py, servicios/frescura.py)
     (r"\d+ partidos? jugados? sin resultado\.", None, 0),
     (r"\d+ llamadas? a proveedores sin anotar en la base: ya cuentan? en el gasto y se reintenta cada minuto\.", None, 0),
     (r"La base rechazó \d+ registros? de llamadas a proveedores; el detalle está en el registro del servidor\.", None, 0),
-    (r"Cuotas vencidas: los picks se marcan 'Cuota no vigente' y no se generan parlays\.", None, 0),
+    (r"Cuotas vencidas: (las últimas son de hace \d+ (min|h|días)|ninguna consulta ha traído cuotas)\.", None, 0),
+    (r"La última consulta de cuotas falló en: .+\.", None, 0),
+    (r"Datos atrasados: \w+ \(hace \d+ (min|h|días)\)(, \w+ \(hace \d+ (min|h|días)\))*\.", None, 0),
     (r"Modelo con más de \d+ días sin reajuste\.", None, 0),
     (r"α sin muestra: se usa el mercado \([\w.:]+: \d+ de \d+ partidos(; [\w.:]+: \d+ de \d+ partidos)*\)\.", None, 0),
     (r"(Recálculo incompleto: \d+ partidos? sin predicción nueva por un error) \(id [\d, ]+…?\)\.", r"\1.", 0),

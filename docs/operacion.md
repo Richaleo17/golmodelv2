@@ -27,7 +27,7 @@ Si Understat escribe un equipo distinto que football-data, el nombre queda en **
 ## 4. Uso diario
 1. **Actualizar datos**: una vez al día. Corre resultados, liquidación y CLV, reajuste del modelo (calibración semanal si pasaron 7 días), lesiones, alineaciones, cuotas y recálculo. En la nube corre sola a las 07:10 y la calibración semanal va aparte, de madrugada; lo que falle se repite a los 15 minutos. Cuesta unos 12–20 requests de API-Football y ~2 créditos de cuotas por liga.
 2. **Actualizar solo cuotas**: cerca de los partidos. Cuesta ~2 créditos por liga.
-3. **Captura manual**: BTTS, "equipo anota", doble oportunidad y SGP no vienen en las APIs gratis. Captura la cuota de tu casa y luego pulsa "Actualizar solo cuotas".
+3. **Captura manual**: BTTS, "equipo anota", doble oportunidad y SGP no vienen en las APIs gratis. Captura la cuota de tu casa y luego pulsa **Datos → Recalcular con mis cuotas**, que no gasta consultas. "Actualizar solo cuotas" también sirve, pero si no llegan cuotas nuevas no recalcula.
 
 ## 5. Antes de verificar las llaves (primer día)
 Revisa los puntos marcados `# VERIFICAR EN DOCUMENTACIÓN` contra la respuesta real:

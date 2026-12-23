@@ -36,7 +36,7 @@ from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor.tickets import Candidata
 from golmodel.servicios.prediccion import cuotas_ejecucion, vigente
 
-MOTIVOS = ("liga_solo_mercado", "ya_inicio", "sin_prediccion", "sin_peso_efectivo", "sin_cuotas_vigentes")
+MOTIVOS = ("liga_solo_mercado", "ya_inicio", "sin_prediccion", "prediccion_vieja", "sin_peso_efectivo", "sin_cuotas_vigentes")
 
 
 @dataclass(frozen=True)
@@ -103,9 +103,10 @@ def _pesos(conn, version_id: int, equipos: list[int]) -> dict[int, float]:
 
 
 def construir_candidatas(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3: dict,
-                         registro_calibradores: dict | None = None) -> ResultadoCandidatas:
+                         registro_calibradores: dict | None = None, viejas: set[int] | None = None) -> ResultadoCandidatas:
     """Candidatas del `dia` con la información disponible en `ahora`. Determinista: mismo estado de BD y mismos
-    argumentos ⇒ mismo resultado (orden incluido)."""
+    argumentos ⇒ mismo resultado (orden incluido). `viejas`: los partidos con la predicción anterior; si no se dan, `repo.con_prediccion_vieja`."""
+    viejas = repo.con_prediccion_vieja(conn, ahora) if viejas is None else viejas
     registro = registro_calibradores or {}
     casas = [cfg_v2["mercado"]["casa_ejecucion"], "manual"]
     omisiones: list[Omision] = []
@@ -122,6 +123,9 @@ def construir_candidatas(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3:
         pred = _prediccion(conn, pid, ahora)
         if pred is None:
             omisiones.append(Omision(pid, liga, "sin_prediccion"))
+            continue
+        if pid in viejas:
+            omisiones.append(Omision(pid, liga, "prediccion_vieja", f"el último recálculo no pudo con él; es del {pred['creada_en'].isoformat()}"))
             continue
         pesos = _pesos(conn, pred["version_id"], [partido["local_id"], partido["visitante_id"]])
         pl, pv = pesos.get(partido["local_id"]), pesos.get(partido["visitante_id"])

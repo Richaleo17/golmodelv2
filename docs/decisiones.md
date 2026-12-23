@@ -1073,3 +1073,22 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   último año. Una liga entra al modelo si en los últimos 12 meses jugó al menos 15 partidos por equipo (`modelo.densidad_min`). Una temporada completa
   da de 29 a 38 y la Femenil tiene unos 2: 15 es la mitad de una temporada y no lo eligió ninguna rejilla.
 * **Qué se ve:** esa liga deja de tener predicciones nuevas y la cobertura por liga dice por qué. No se reintenta su histórico cada día.
+
+### 2026-12-23 (d) · «Al día» quiere decir que llegaron datos
+
+* **Frescura:** una consulta que terminó bien sin traer cuotas ya no cuenta como reciente, y una liga caída ya no pone «Cuotas vencidas» a todas: la alerta
+  dice cuál falló, y también nombra a las copas que no contestaron. La previa de un partido solo pide lo suyo, así que tampoco renueva la general. Si ya no
+  quedaba ningún partido por empezar, no hay alerta hasta que toca la siguiente consulta; cuenta la hora del partido, no su estado.
+* **Sin cuotas nuevas no se recalcula** en «solo cuotas» ni en la previa: saldrían las mismas predicciones otra vez. Las guardadas siguen a la vista. Si la
+  consulta salió bien y no quedaba nada por empezar, sí: es lo que retira un ticket ya jugado.
+* **El último día entra completo:** las cuotas se pedían hasta las 18:00 de la Ciudad de México y los partidos de esa noche quedaban fuera.
+  Una liga cuesta lo mismo. Una copa cuyo único partido cae después de esa hora del último día se consulta un día antes que hasta hoy: 2 créditos más por
+  consulta general.
+* **Cada tarjeta dice de cuándo son sus cuotas.** El ámbar usa el mismo límite con el que un pick deja de usar su cuota.
+* **Predicción anterior:** si el último recálculo no pudo con un partido, su tarjeta y su detalle lo dicen y no recomiendan nada. Tampoco entra
+  a los parlays, al Ticket V3, a las soñadoras ni a las combinadas. En «Analizar mi boleto» se ve con su cuota y el motivo, y el cálculo es del resto. Es una
+  sola regla para todos: `repo.con_prediccion_vieja`.
+* **Límites por fuente** en `frescura.umbral_min`: 26 horas para resultados y lesiones, que van una vez al día, y 375 minutos para las cuotas:
+  la consulta general más espaciada es cada 6 horas, más lo que tarda en repetirse una que falló. Con 60 la alerta salía varias horas al día aunque nada
+  estuviera mal. El límite con el que un pick deja de usar su cuota sigue en 60.
+* **La API solo agrega campos;** la app anterior y un servidor anterior siguen funcionando.

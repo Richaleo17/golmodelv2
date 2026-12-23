@@ -186,7 +186,7 @@ async function refrescarEstado() {
   if (!r.ok) return;
   const e = r.data;
   const cuotas = e.frescura && e.frescura["Cuotas"];
-  $("#sub-estado").textContent = `CDMX ${e.ahora_local} · Cuotas: ${cuotas ? "hace " + cuotas.minutos + " min" : "sin datos"}`;
+  $("#sub-estado").textContent = `CDMX ${e.ahora_local} · Cuotas: ${cuotas ? cuotas.hace || "hace " + cuotas.minutos + " min" : "sin datos"}`;
   const av = $("#aviso-global");
   av.hidden = !(e.alertas && e.alertas.length);
   av.textContent = (e.alertas || []).join(" ");
@@ -233,6 +233,8 @@ function tarjetaDiario(p, nombres) {
     const cl = { ALTA: "rojo", MEDIA: "viejo", BAJA: "ok" }[crs.alerta] || "ok";
     badges += `<span class="chip ${esc(cl)}">CRS ${esc(crs.total ?? "—")} · riesgo ${esc(RIESGO[crs.alerta] || String(crs.alerta).toLowerCase())}</span>`;
   }
+  if (p.cuota_texto) badges += `<span class="chip ${p.cuota_vencida ? "viejo" : "ok"}">🕑 ${esc(p.cuota_texto)}</span>`;
+  if (p.prediccion_vieja) badges += `<span class="chip rojo">⏳ ${esc(p.prediccion_texto)}</span>`;
   if (p.rompe) badges += '<span class="chip rojo">💥 rompe parlays</span>';
   let h = `<div class="mc">${cab}<div class="mc-top"><span>${punto}${esc(nombreLiga(p, nombres)).toUpperCase()}</span><span>${esc(p.hora)}${final} · DATOS ${esc(p.confianza)}/10</span></div>` +
     `<div class="mc-eq">${escudoFut(p, "local")}${esc(p.local)} vs ${escudoFut(p, "visitante")}${esc(p.visitante)}</div><div class="mc-badges">${badges}</div>`;
@@ -349,7 +351,7 @@ function rankingFutbol(lista, nombres) {
   lista.forEach((p) => {
     if (!p.prediccion || p.estado === "finalizado") return;
     const tile = (p.mercados || []).find((m) => m.clave === k);
-    const cuando = `${S.rango > 1 ? String(p._dia).slice(5) + " " : ""}${p.hora} · ${nombreLiga(p, nombres)}`;
+    const cuando = `${S.rango > 1 ? String(p._dia).slice(5) + " " : ""}${p.hora} · ${nombreLiga(p, nombres)}${p.prediccion_vieja ? " · ⏳ " + p.prediccion_texto : ""}`;
     const enCasa = p.gana && p.gana.lado === "local";
     if (k === "ganador" || k === "primer_gol") {
       const pr = tile ? tile.p : (k === "ganador" ? p.gana.p : p.primer_gol.p);
@@ -1561,7 +1563,7 @@ async function vDatos() {
       `<div class="meta" style="margin-top:6px">${esc(ayuda)}</div><div class="meta" id="costo-${esc(k)}">Costo: …</div><div id="prog-${esc(k)}"></div></div>`).join("");
   }
   h += `<h3>🕑 Frescura de los datos</h3><div class="chips">${Object.entries(e.frescura || {}).map(([k, v]) =>
-    `<span class="chip ${v && v.minutos > 1440 ? "viejo" : "ok"}">${esc(k)}: ${v ? esc(v.local) : "sin datos"}</span>`).join("")}</div>`;
+    `<span class="chip ${v && (v.vencida ?? v.minutos > 1440) ? "viejo" : "ok"}">${esc(k)}: ${v ? esc(v.local) : "sin datos"}</span>`).join("")}</div>`;
   const cons = e.consumo_api || {};
   h += `<h3>📊 Consumo de APIs</h3>` + Object.entries(cons).map(([k, c]) => {
     const f = c.limite ? Math.min(1, c.usado / c.limite) : 0;

@@ -214,7 +214,7 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
     "R27": {
         "ingesta/pipeline.py: .date() sin zona": 4,
         "ingesta/proveedores/football_data_csv.py: .date() sin zona": 2,
-        "ingesta/proveedores/odds_api.py: datetime.combine(…, utc)": 5,
+        "ingesta/proveedores/odds_api.py: datetime.combine(…, utc)": 2,
         "ingesta/proveedores/thesportsdb.py: .date() sin zona": 2,
         "ingesta/proveedores/understat.py: .date() sin zona": 2,
         "motor_nba/servicio.py: .date() sin zona": 1,
