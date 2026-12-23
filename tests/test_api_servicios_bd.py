@@ -34,7 +34,7 @@ def test_combinada_de_un_partido(adm, mundo_admin):  # noqa: F811
 def test_dashboard_trae_laboratorio_y_linea_base(adm, api_bd, mundo_admin):  # noqa: F811
     _, c = api_bd
     c.execute("""INSERT INTO dashboard_registro (partido_id, kpi, fuente, dia, prediccion_id, pick, p, acierto, grupo, log_loss_1x2)
-                 VALUES (%s, 'Ganador', 'decision', current_date, 1, 'x', 0.7, true, 'modelo', 0.4)""", (mundo_admin["fin"],))
+                 VALUES (%s, 'Ganador', 'decision', %s, 1, 'x', 0.7, true, 'modelo', 0.4)""", (mundo_admin["fin"], main._dia("hoy", main._servicio)))
     c.execute("""INSERT INTO calibracion_kpi (kpi, version, n, n_ajuste, n_prueba, a, b, sesgo, brier_antes, brier_despues, estado, lectura)
                  VALUES ('Ganador', 1, 90, 60, 30, 0.1, 1.1, 0.02, 0.2, 0.19, 'activa', 'x')""")
     c.commit()
