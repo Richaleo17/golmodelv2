@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 from golmodel import db, repositorio as repo
 from golmodel.ingesta.normalizacion import ResolverEquipos
+from golmodel.ingesta.proveedores.http import callar_librerias
 from golmodel.ingesta.tipos import Calidad, Capacidad, Solicitud
 
 log = logging.getLogger("golmodel.cierre")
@@ -74,10 +75,16 @@ def procesar_pendientes(conn, cfg: dict, cadenas: dict, ahora: datetime) -> dict
     return res
 
 
+def configurar_logs() -> None:
+    """Registros propios desde INFO; de las librerías de red, solo avisos."""
+    logging.basicConfig(level=logging.INFO)
+    callar_librerias()
+
+
 def main() -> None:  # pragma: no cover - proceso de larga vida
     from golmodel.config import cargar
     from golmodel.ingesta.proveedores.registro import construir_cadenas, construir_presupuestos, construir_proveedores
-    logging.basicConfig(level=logging.INFO)
+    configurar_logs()
     cfg = cargar()
     reg = repo.registrador_api()
     provs = construir_proveedores(cfg, dict(os.environ), registrar=reg)

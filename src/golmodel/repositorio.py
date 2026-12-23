@@ -731,11 +731,17 @@ class RegistradorApi:
 
 
 def registrador_api(dsn: str | None = None) -> RegistradorApi:
-    """El registrador de esa base: uno por proceso. Al crearlo se conecta, y ahí sí falla si no hay base."""
+    """El registrador de esa base: uno por proceso. Al crearlo se conecta, y ahí sí falla si no hay base, sin repetir la conexión (R28)."""
     from golmodel.db import url
     base = dsn or url()
     if base not in _REGISTRADORES:
-        _REGISTRADORES[base] = RegistradorApi(base)
+        fallo = None
+        try:
+            _REGISTRADORES[base] = RegistradorApi(base)
+        except psycopg.Error as e:
+            fallo = type(e)
+        if fallo:
+            raise fallo(f"No se pudo abrir la base donde se anotan las llamadas ({fallo.__name__}): revisa DATABASE_URL")
         atexit.register(_REGISTRADORES[base].vaciar)
     return _REGISTRADORES[base]
 

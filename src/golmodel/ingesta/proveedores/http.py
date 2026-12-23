@@ -1,9 +1,12 @@
-"""Cliente HTTP compartido: timeouts, reintentos y traducción de errores."""
+"""Cliente HTTP compartido: timeouts, reintentos, traducción de errores y cuidado de las llaves (R28)."""
 from __future__ import annotations
 
+import logging
+import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -17,9 +20,81 @@ from golmodel.ingesta.proveedores.base import (
 # registrar(proveedor, endpoint, costo, http_status, restante_reportado)
 Registrador = Callable[[str, str, int, int | None, int | None], None]
 
+MAX_SALTOS = 20                                             # redirecciones seguidas en una llamada
+NO_SE_ARMA = (UnicodeError, httpx.InvalidURL)               # una llave o una dirección con algo que no se puede enviar
+_NOMBRE = r"key|token|auth|secret|passw"                    # así se llaman las cabeceras y los parámetros que llevan una llave
+_ES_LLAVE = re.compile(_NOMBRE, re.I)
+_PARAMETRO = re.compile(rf"([\w-]*(?:{_NOMBRE})[\w-]*=)[^&\s'\"]+", re.I)
+LIBRERIAS = ("httpx", "httpcore", "httpcore.connection", "httpcore.http11", "httpcore.http2", "httpcore.proxy", "httpcore.socks")
+
+
+def _solo_avisos(registro: logging.LogRecord) -> bool:
+    return registro.levelno >= logging.WARNING
+
+
+def callar_librerias() -> None:
+    """Las librerías de red solo registran avisos, sea cual sea el nivel que pida el proceso. Lo que se pidió queda en `llamadas_api`."""
+    for nombre in LIBRERIAS:
+        registro = logging.getLogger(nombre)
+        registro.setLevel(logging.WARNING)
+        registro.addFilter(_solo_avisos)                    # el nivel se puede subir después; el filtro no depende de él
+
+
+callar_librerias()                                          # al cargar la puerta: vale para la API, los jobs y los guiones
+
 
 def _no_registrar(*_: Any) -> None:
     return None
+
+
+def _llaves(pares: Iterable[tuple[str, str]]) -> frozenset[str]:
+    return frozenset(valor.strip() for nombre, valor in pares if _ES_LLAVE.search(nombre)) - {""}
+
+
+def sin_llaves(texto: str, llaves: Iterable[str]) -> str:
+    """Una ruta nuestra sin esas llaves ni el valor de un parámetro de llave: así se anota y se muestra. No sirve para un texto ajeno."""
+    for llave in sorted({s.strip() for s in llaves} - {""}, key=len, reverse=True):
+        texto = texto.replace(llave, "***").replace(quote(llave, safe=""), "***")
+    return _PARAMETRO.sub(r"\1***", texto)
+
+
+def _tipo(e: BaseException) -> str:
+    """Qué error fue y cuál lo causó debajo de las librerías de red, solo por sus nombres: «ConnectError (gaierror)»."""
+    raiz = e
+    while type(raiz).__module__.split(".")[0] in LIBRERIAS and (debajo := raiz.__cause__ or raiz.__context__):
+        raiz = debajo
+    nombre, causa = type(e).__name__, type(raiz).__name__
+    return nombre if causa == nombre else f"{nombre} ({causa})"
+
+
+def _probar(errores: type[Exception] | tuple[type[Exception], ...], hacer: Callable[[], Any]) -> tuple[Any, str]:
+    """Lo que devuelve `hacer`, o el tipo de su error. El error de la librería se queda aquí: su texto puede repetir lo que se envió."""
+    try:
+        return hacer(), ""
+    except errores as e:
+        return None, _tipo(e)
+
+
+def _armar(proveedor: str, hacer: Callable[[], Any]) -> Any:
+    hecho, fallo = _probar(NO_SE_ARMA, hacer)
+    if fallo:
+        raise ErrorPermanente(proveedor, f"no se pudo armar la petición: {fallo}")
+    return hecho
+
+
+def _mismo_dominio(a: httpx.URL, b: httpx.URL) -> bool:
+    """El mismo servidor, con o sin `www.`, y sin pasar de https a http."""
+    return (a.host.removeprefix("www."), a.port) == (b.host.removeprefix("www."), b.port) and b.scheme in ("https", a.scheme)
+
+
+def _enviar(cliente: httpx.Client, peticion: httpx.Request, con_llave: bool) -> httpx.Response:
+    """Sigue las redirecciones; con una llave en la petición, solo dentro del mismo dominio. La que no se sigue se devuelve tal cual."""
+    for _ in range(MAX_SALTOS + 1):
+        r = cliente.send(peticion)
+        if r.next_request is None or (con_llave and not _mismo_dominio(peticion.url, r.next_request.url)):
+            break
+        peticion = r.next_request
+    return r
 
 
 class ClienteHTTP:
@@ -29,6 +104,7 @@ class ClienteHTTP:
         base_url: str,
         *,
         headers: dict[str, str] | None = None,
+        secretos: Iterable[str] = (),               # llaves que no van en una cabecera ni en un parámetro
         timeout_s: float = 20.0,
         reintentos: int = 2,
         espera_base_s: float = 2.0,
@@ -41,13 +117,14 @@ class ClienteHTTP:
         self.espera_base_s = espera_base_s
         self.registrar = registrar
         self._dormir = dormir
-        self._http = httpx.Client(
+        self._http = _armar(proveedor, lambda: httpx.Client(
             base_url=base_url,
             headers={"User-Agent": "golmodelv2/0.1", **(headers or {})},
             timeout=timeout_s,
             transport=transport,
-            follow_redirects=True,
-        )
+            follow_redirects=False,                 # las sigue `_enviar`
+        ))
+        self._secretos = _llaves(self._http.headers.items()) | {s.strip() for s in secretos if s.strip()}
 
     def get(
         self,
@@ -58,35 +135,35 @@ class ClienteHTTP:
         restante: Callable[[httpx.Response], int | None] | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
-        ultimo: Exception | None = None
+        motivo = ""
+        punto = sin_llaves(ruta, self._secretos)
         for intento in range(self.reintentos + 1):
-            try:
-                r = self._http.get(ruta, params=params, headers=headers)
-            except httpx.TransportError as e:  # timeout, DNS, conexión
-                self.registrar(self.proveedor, ruta, 0, None, None)
-                ultimo = ErrorTransitorio(self.proveedor, f"red: {e!r}")
+            peticion = _armar(self.proveedor, lambda: self._http.build_request("GET", ruta, params=params, headers=headers))
+            con_llave = bool(self._secretos or _llaves([*peticion.headers.items(), *peticion.url.params.multi_items()]))
+            r, fallo = _probar(httpx.TransportError, lambda: _enviar(self._http, peticion, con_llave))
+            if fallo:                                       # timeout, DNS, conexión
+                self.registrar(self.proveedor, punto, 0, None, None)
+                motivo = f"red: {fallo}"
             else:
                 c = costo(r) if callable(costo) else costo
-                self.registrar(self.proveedor, ruta, c, r.status_code, restante(r) if restante else None)
-                if r.status_code < 400:
+                self.registrar(self.proveedor, punto, c, r.status_code, restante(r) if restante else None)
+                if r.status_code < 400 and r.next_request is None:
                     return r
                 if r.status_code == 429 or r.status_code >= 500:
-                    ultimo = ErrorTransitorio(self.proveedor, f"HTTP {r.status_code}")
+                    motivo = f"HTTP {r.status_code}"
                 elif r.status_code in (401, 403):
                     raise ErrorPlan(self.proveedor, f"HTTP {r.status_code}: llave inválida o fuera del plan")
                 else:
-                    raise ErrorPermanente(self.proveedor, f"HTTP {r.status_code} en {ruta}")
+                    raise ErrorPermanente(self.proveedor, f"HTTP {r.status_code} en {punto}" + (": redirección que no se sigue" if r.next_request else ""))
             if intento < self.reintentos:
                 self._dormir(self.espera_base_s * (2**intento))
-        assert ultimo is not None
-        raise ultimo
+        raise ErrorTransitorio(self.proveedor, motivo)
 
     def get_json(self, ruta: str, params: dict[str, Any] | None = None, **kw: Any) -> Any:
-        r = self.get(ruta, params, **kw)
-        try:
-            return r.json()
-        except ValueError as e:
-            raise ErrorFormato(self.proveedor, f"JSON inválido en {ruta}: {e}") from e
+        cuerpo, fallo = _probar(ValueError, self.get(ruta, params, **kw).json)
+        if fallo:
+            raise ErrorFormato(self.proveedor, f"JSON inválido en {sin_llaves(ruta, self._secretos)}: {fallo}")
+        return cuerpo
 
     def cerrar(self) -> None:
         self._http.close()
