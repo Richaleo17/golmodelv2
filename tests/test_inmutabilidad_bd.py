@@ -81,6 +81,8 @@ def poblada(crear):
         _partidos(c)
         _poblar(c)
         c.execute("INSERT INTO acciones_admin (actor, accion, objeto) VALUES ('admin', 'usuario_alta', 'usuario:1')")
+        c.execute("""INSERT INTO mercados_extra_registro (partido_id, mercado, lado, linea, p, version, registrado_en)
+                     VALUES (1, 'corners', 'mas', 8.5, 0.71, 'prueba', '2026-11-08 13:00+00')""")
     return dsn
 
 
@@ -166,9 +168,13 @@ def _poblar(c) -> None:
 
 
 # ------------------------------------------------------------------ el catálogo
-# Las que crea una migración posterior a la 024: una base que llega solo hasta la 024 no las tiene.
-POSTERIORES = frozenset(t for f in migraciones.DIRECTORIO.glob("*.sql") if f.name > MIGRACION
-                        for t in re.findall(r"^CREATE TABLE (?:IF NOT EXISTS )?(\w+)", f.read_text(encoding="utf-8"), re.M))
+def _creadas_despues_de(archivo: str) -> frozenset[str]:
+    """Las tablas que crea una migración posterior: una base que llega solo hasta `archivo` no las tiene."""
+    return frozenset(t for f in migraciones.DIRECTORIO.glob("*.sql") if f.name > archivo
+                     for t in re.findall(r"^CREATE TABLE (?:IF NOT EXISTS )?(\w+)", f.read_text(encoding="utf-8"), re.M))
+
+
+POSTERIORES = _creadas_despues_de(MIGRACION)
 
 
 def _rechaza(c) -> dict[str, set[str]]:
@@ -484,6 +490,7 @@ def hasta_la_027(tmp_path) -> Path:
 
 def test_la_027_no_toca_lo_guardado_y_solo_juzga_lo_nuevo(crear, sin_la_027, hasta_la_027):
     """Lo de antes se queda como está, también lo que hoy se rechazaría, y `escrita_en` en NULL lo distingue. Se puede repetir."""
+    tablas = INMUTABLES - _creadas_despues_de(DEFENSA)
     dsn = crear(sin_la_027)
     with db.conectar(dsn) as c:
         _partidos(c)
@@ -494,10 +501,10 @@ def test_la_027_no_toca_lo_guardado_y_solo_juzga_lo_nuevo(crear, sin_la_027, has
 
     def foto():
         with db.conectar(dsn) as c:
-            filas = {t: c.execute(f"SELECT array_agg((ctid, xmin)::text ORDER BY ctid) AS f FROM {t}").fetchone()["f"] for t in INMUTABLES}
+            filas = {t: c.execute(f"SELECT array_agg((ctid, xmin)::text ORDER BY ctid) AS f FROM {t}").fetchone()["f"] for t in tablas}
             return filas, c.execute("SELECT count(*) AS n, count(escrita_en) AS con FROM predicciones").fetchone()
     with db.conectar(dsn) as c:
-        antes = {t: c.execute(f"SELECT array_agg((ctid, xmin)::text ORDER BY ctid) AS f FROM {t}").fetchone()["f"] for t in INMUTABLES}
+        antes = {t: c.execute(f"SELECT array_agg((ctid, xmin)::text ORDER BY ctid) AS f FROM {t}").fetchone()["f"] for t in tablas}
         assert migraciones.aplicar(c, hasta_la_027) == [DEFENSA]
     assert foto() == (antes, {"n": 7, "con": 0})
     with db.conectar(dsn) as c:

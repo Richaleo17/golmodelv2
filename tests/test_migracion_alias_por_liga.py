@@ -124,7 +124,7 @@ def test_no_tumba_a_la_corrida_que_ya_estaba_escribiendo(antes, orden):
         corrida.execute(escribe[orden[0]])
         h = threading.Thread(target=migrar)
         h.start()
-        time.sleep(0.7)
+        time.sleep(1.5)                                                           # más que el deadlock_timeout (1 s)
         corrida.execute(escribe[orden[1]])                                        # antes de confirmar: aquí caería por abrazo mortal
         corrida.commit()
         h.join(30)

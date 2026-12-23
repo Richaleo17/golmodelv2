@@ -311,6 +311,21 @@ def test_un_alias_de_otra_liga_no_esconde_el_pendiente(bd):  # noqa: F811
     assert next(e for e in catalogo.listar(bd, q="Toluca"))["alias"]["MX1"] == ["Internacional"]           # se ve en el catálogo
 
 
+def test_el_nombre_que_vale_en_una_competicion_manda_sobre_el_de_la_fuente(bd):  # noqa: F811
+    """Los dos equipos pueden jugarla: decide el nombre guardado para ella. En las demás sigue el de la fuente, y no se crea ninguno."""
+    de_la_fuente, de_aqui = _duplicado_mercado(bd, "Nacional"), _duplicado_mercado(bd, "Nacional de aquí")
+    aqui, otra = (repo.asegurar_liga_mercado(bd, k, k)["id"] for k in (LIBERTADORES, "soccer_conmebol_copa_sudamericana"))
+    bd.execute("INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo) VALUES (%s, 'espn', 'Nacional')", (de_la_fuente,))
+    bd.execute("INSERT INTO equipo_alias (equipo_id, liga_id, nombre_externo) VALUES (%s, %s, 'Nacional')", (de_aqui, aqui))
+    n = len(_filas(bd, "equipos"))
+    for _ in range(2):
+        r = ResolverEquipos(bd)
+        for fuente in ("espn", "odds_api"):
+            assert r.resolver(fuente, "Nacional", aqui) == de_aqui and r.resolver(fuente, "Nacional", otra) == de_la_fuente
+        assert repo.equipo_mercado(bd, aqui, "Nacional", {}) == de_aqui and repo.equipo_mercado(bd, otra, "Nacional", {}) == de_la_fuente
+    assert len(_filas(bd, "equipos")) == n and _pendientes(bd) == []
+
+
 def test_una_copa_no_toma_al_homonimo_ni_lo_duplica(bd):  # noqa: F811
     """«Santos» ya es Santos Laguna para The Odds API: en la Libertadores es el de Brasil, que ya existe."""
     brasil, laguna = _santos(bd)

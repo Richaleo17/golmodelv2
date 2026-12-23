@@ -132,7 +132,7 @@ Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
 | `_INTENTOS` (tres) | `ingesta/estadisticas.py`, `ingesta/historico_api.py`, `servicios/alineaciones.py` | freno |
 | `_ULTIMA` | `servicios/calendario_espn.py` | freno |
 | `Interruptor` | `ingesta/proveedores/cadena.py` | freno |
-| `_CACHE_CORNERS`, `_CACHE_TARJETAS` | `integracion/mercados_extendidos.py` | caché |
+| `_CACHE_CORNERS`, `_CACHE_TARJETAS` | `integracion/mercados_extendidos.py` | caché: un ajuste por liga; se rehace si cambia el día o algún partido jugado |
 | `_CACHE` | `modelos/elo_clubes.py` | caché |
 | `_CACHE_ESTADO`, `_CACHE_SIM` | `motor_nfl/servicio.py` | caché |
 | `_CACHE` | `motor_tenis/servicio.py` | caché |
@@ -174,7 +174,7 @@ en el momento. Si la base no está, espera en memoria, y solo por eso:
 - Nada de `.date()` sobre una hora UTC, `date.today()` ni `datetime.combine(…, timezone.utc)` para decidir un día de
   negocio. **(objetivo)** Una sola función en `config.py`, `dia_negocio`, hace la conversión.
 - **Se cumple hoy: en parte.** La prueba detecta los patrones de arriba, también sobre la hora de inicio de un partido, y
-  el día sacado con `strftime` o con `isoformat()[:10]`: 32 lugares en 13 archivos. Una conversión escrita de otra
+  el día sacado con `strftime` o con `isoformat()[:10]`: 30 lugares en 12 archivos. Una conversión escrita de otra
   forma se revisa a mano. R27 no se declara cumplida solo porque la prueba pase.
 - Los cuatro lugares de `servicios/prediccion.py` van en UTC a propósito: el calendario que usa el CRS se pide a los
   proveedores y se guarda por día UTC (`calendario_cobertura.dia`). La prueba los cuenta porque no distingue el motivo; no
@@ -189,6 +189,9 @@ columna `estado`. Un cierre nunca es posterior al inicio. Lo aplica el código y
   cuenta en `en_vivo`); `cuotas_vigentes` ignora los que ya estaban guardados; el recálculo toma su hora al empezar, no la
   del arranque de la corrida; y el panel muestra «en juego» al partido empezado y no lo recomienda. La captura a mano de un
   partido empezado no se guarda y dice por qué, y su combinada no se calcula.
+- **Lo que acompaña a la predicción sigue la misma regla.** Los córners y tarjetas de un partido empezado son los que se
+  registraron antes de su inicio (`mercados_extra_registro`) y no se vuelven a calcular; sus bajas, las capturadas antes de
+  empezar; y la forma de cada equipo no cuenta ese partido ni los siguientes.
 - **La base rechaza**, solo en filas nuevas (`027_defensa_anticipacion.sql`): la predicción anterior a la captura que dice
   haber usado (`lote_cuotas`), o cuya captura no existe o es de otro partido; el pick que no coincide en partido, casa,
   selección o precio con su cuota y su predicción, o cuya cuota es posterior a esa predicción, de la hora del inicio o

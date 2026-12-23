@@ -955,3 +955,47 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   sus cuotas se guardan igual.
 * **Proveedores:** cada llamada tiene un plazo total, con sus intentos y esperas. Sin pedir otro son cuatro veces el límite de cada lectura
   (80 s con el de 20 s): caben todos los intentos de antes.
+
+### 2026-12-22 (o) · Lo que acompaña a una predicción también lleva fecha
+
+* **Problema:** los córners y tarjetas del Diario se calculaban al abrirlo. Al ver un día pasado, el modelo ya conocía ese partido y hasta su árbitro. La
+  forma contaba el propio resultado, de las bajas solo quedaba la última lista y lo cargado a mano valía para cualquier partido con esos dos equipos.
+* **Córners y tarjetas:** cada recálculo registra en `mercados_extra_registro` lo que el Diario va a mostrar (línea, lado y probabilidad). Solo agrega
+  fila si algo cambió, y no cambia después. El Diario lee lo registrado; un partido empezado nunca se vuelve a calcular. El árbitro ya no entra en el
+  partido que se predice, porque la fuente lo publica con el resultado; sigue sirviendo para ajustar el modelo con los partidos jugados.
+* **Volumen y tiempo**, medidos con cinco ligas de 20 equipos y cuatro corridas al día: unas 21 filas por día en promedio, 40 el día que más, y menos
+  de un segundo por recálculo.
+* **No evaluables:** los córners y tarjetas mostrados antes de aplicar la migración 029 no quedaron registrados. No se rehacen ni se cuentan como
+  aciertos: esos días el Diario ya no los trae.
+* **Bajas:** una baja que cambia o desaparece se retira, no se borra, y se puede leer la lista de cualquier hora. Lo que llega con el partido empezado no
+  se guarda. De antes de la migración solo queda la última lista de cada partido.
+* **Lo cargado a mano** (`config/bajas.yaml`, `config/motivacion.yaml`) exige `fecha`, el día del partido en México. Con la de otro día, no se
+  aplica. Una entrada vale completa o no vale: si le falta la fecha, está repetida o trae algo que la app no reconoce, se descarta solo ella; si el
+  archivo entero no se puede leer, no existe o está vacío, se descarta el archivo. En los dos casos la app dice en Datos cuál archivo, cuál entrada y
+  por qué, y la corrida sigue. Un archivo con `partidos:` y nada debajo está bien.
+* **Topes de esos dos archivos:** hasta 32 KB (unos 60 partidos) y 20 niveles; el que se pasa no se lee y se avisa. Cada dato se escribe completo: una
+  entrada que repite otro con `*` se descarta. El aviso nombra las primeras 5 entradas y dice cuántas más hay. Los espacios duros y los caracteres
+  invisibles que se pegan desde una página se limpian solos.
+* **Para quitarla:** la versión anterior de la app funciona con la base ya migrada. Ve solo las bajas vigentes y no toca el registro.
+
+### 2026-12-22 (p) · Corrección única de los equipos ya guardados
+
+* **Problema:** las reglas de nombres de (f) y (k) valen para lo que llega. Lo que ya estaba guardado seguía mal: clubes de la Liga MX Femenil
+  repartidos en varios equipos, la Champions femenil con los clubes varoniles, y clubes repetidos entre su liga y una competición «solo mercado».
+* **Solución:** `scripts/corregir_catalogo.py`, que se corre una vez en cada base. Sin `--aplicar` solo muestra la lista. Para guardarla hay que darle
+  la huella de esa lista: si cambió algo desde que se leyó, no guarda nada.
+* **Es un guion y no una migración** porque una fusión no se deshace: la lista la aprueba una persona. Va por nombre y liga, no por id, y así sirve en
+  cualquier copia de la base; de paso hace lo que la migración 015 solo hizo en una.
+* **La lista de clubes es explícita** y está en el guion. No va en `config/alias_equipos.yaml`, porque la app funde sola al arrancar lo que dice esa
+  tabla, y eso sería antes de aprobar la lista.
+* **Lo que no cambia:** cuotas, predicciones, picks, boletos y parámetros de los modelos. Cada partido conserva su id, su localía y su marcador. Un
+  equipo fundido con parámetros se queda vacío. Los ids no se listan aquí: quedan en la bitácora (`acciones_admin`, acción `corregir_catalogo`), con los
+  equipos que tenía cada partido, y cambian de una base a otra.
+* **Lo que no cuadra no se toca:** un partido que ya está repetido, o dos equipos que jugaron a la vez. Si un club tiene dos partidos casi juntos en
+  la Champions femenil, uno es de otro club y la base no dice cuál: el guion lo pregunta y se le contesta con `--es-de`.
+* **Una respuesta equivocada se corrige con el mismo guion.** Los `--es-de` de una orden se miran juntos: cada club se revisa con los partidos que
+  tendría al final, y así dos pueden intercambiarse. Lo contestado queda en la bitácora y se vuelve a mostrar en cada corrida.
+* **América Mineiro es America MG.** Lo que no se une es con Atlético-MG, a quien se parece más por el nombre.
+* **ESPN ya da los resultados de la Champions femenil** (`uefa.wchampions`). Se puede activar antes o después del guion: ESPN no crea partidos, y sus
+  nombres llevan «Femenil» antes de buscarse, así que no encuentran a un club varonil.
+* **Tabla de nombres de la Femenil:** dos canónicos no eran el nombre de ningún equipo (Guadalajara y Pumas). Ahora sí, y una prueba lo cuida.

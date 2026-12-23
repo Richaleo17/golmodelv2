@@ -2,7 +2,11 @@
 `modelos/corners.py`, `modelos/props.py`, `motor/dependencia_mercados.py` y `motor/sonadoras_analiticas.py`.
 
 No escribe en las tablas del modelo de goles ni en las de V3: lee la última predicción de producción (λ y ρ de Dixon-Coles) y le
-agrega córners y jugadores. Los modelos de córners se ajustan al pedirlos (≈ 1 s por liga) y se guardan en memoria por día.
+agrega córners y jugadores. Los modelos de córners se ajustan al pedirlos (≈ 1 s por liga) y quedan en memoria mientras no cambie el día
+ni los partidos con que se ajustaron.
+
+Lo que el Diario muestra de córners y tarjetas se registra al predecir (`registrar`) en `mercados_extra_registro`, que es suya y solo agrega.
+De ahí se lee después: un partido empezado muestra lo registrado antes de su inicio y nunca se calcula otra vez.
 """
 from __future__ import annotations
 
@@ -20,56 +24,66 @@ from golmodel.momios import cuota_min_mostrada
 from golmodel.motor import dependencia_mercados as dm
 from golmodel.motor import sonadoras_analiticas as sa
 from golmodel.motor.valor import cuota_minima, umbral_sin_mercado
-from golmodel.repositorio import cuotas_vigentes
+from golmodel.repositorio import cuotas_vigentes, ya_empezo
 
-_CACHE_CORNERS: dict = {}
+_CACHE_CORNERS: dict = {}               # liga -> (corte, modelo)
+_CACHE_TARJETAS: dict = {}
 MERCADOS_GOLES = ("1X2:1", "1X2:X", "1X2:2", "OU:1.5:over", "OU:2.5:over", "OU:2.5:under", "OU:3.5:under", "BTTS:si", "BTTS:no",
                   "ANOTA:local:si", "ANOTA:visitante:si", "DC:1X", "DC:X2")
 
 
+def _corte(conn, liga_id: int, ahora: datetime) -> tuple[datetime, str | None]:
+    """De qué depende el ajuste de una liga: el día, desde el que se cuenta el peso de cada partido, y la huella de los jugados antes de `ahora`
+    que tienen estadísticas. Dos consultas con el mismo corte dan el mismo modelo; si entró o cambió un partido, el corte es otro."""
+    huella = conn.execute("""
+        SELECT md5(string_agg(ROW(p.id, p.local_id, p.visitante_id, p.inicio, p.goles_local, p.goles_visitante, e.corners_local,
+                                  e.corners_visitante, e.amarillas_local, e.amarillas_visitante, e.arbitro)::text, '' ORDER BY p.id)) AS h
+        FROM estadisticas_partido e JOIN partidos p ON p.id = e.partido_id
+        WHERE p.liga_id = %s AND p.estado = 'finalizado' AND p.inicio < %s""", (liga_id, ahora)).fetchone()["h"]
+    return ahora.replace(hour=0, minute=0, second=0, microsecond=0), huella
+
+
 def modelo_corners(conn, liga_id: int, cfg: dict, ahora: datetime) -> tuple[mc.ModeloCorners, float] | None:
-    """(modelo, Spearman goles-córners) de la liga, o None si hay pocos datos. Caché por liga y día."""
-    clave = (liga_id, ahora.date())
-    if clave in _CACHE_CORNERS:
-        return _CACHE_CORNERS[clave]
+    """(modelo, Spearman goles-córners) de la liga con lo jugado antes de `ahora`, o None si hay pocos datos. Caché por liga y `_corte`."""
+    corte = _corte(conn, liga_id, ahora)
+    guardado = _CACHE_CORNERS.get(liga_id)
+    if guardado and guardado[0] == corte:
+        return guardado[1]
     filas = conn.execute("""
         SELECT p.local_id AS local, p.visitante_id AS visitante, p.inicio, p.goles_local, p.goles_visitante,
                e.corners_local, e.corners_visitante, e.arbitro
         FROM estadisticas_partido e JOIN partidos p ON p.id = e.partido_id
-        WHERE p.liga_id = %s AND p.estado = 'finalizado' AND p.inicio < %s""", (liga_id, ahora)).fetchall()
+        WHERE p.liga_id = %s AND p.estado = 'finalizado' AND p.inicio < %s ORDER BY p.id""", (liga_id, ahora)).fetchall()
     cc = cfg["corners"]
-    if len(filas) < int(cc["min_partidos_liga"]):
-        _CACHE_CORNERS[clave] = None
-        return None
-    df = pd.DataFrame(filas)
-    m = mc.ajustar(df, ahora, xi=float(cc["decaimiento_xi"]), l2=float(cc["l2"]), l2_arbitro=float(cc["l2_arbitro"]),
-                   min_partidos_arbitro=int(cc["min_partidos_arbitro"]))
-    out = (m, mc.correlacion_goles_corners(df))
-    _CACHE_CORNERS[clave] = out
+    out = None
+    if len(filas) >= int(cc["min_partidos_liga"]):
+        df = pd.DataFrame(filas)
+        m = mc.ajustar(df, corte[0], xi=float(cc["decaimiento_xi"]), l2=float(cc["l2"]), l2_arbitro=float(cc["l2_arbitro"]),
+                       min_partidos_arbitro=int(cc["min_partidos_arbitro"]))
+        out = (m, mc.correlacion_goles_corners(df))
+    _CACHE_CORNERS[liga_id] = (corte, out)
     return out
-
-
-_CACHE_TARJETAS: dict = {}
 
 
 def modelo_tarjetas(conn, liga_id: int, cfg: dict, ahora: datetime) -> mc.ModeloCorners | None:
     """Tarjetas amarillas por equipo: el MISMO modelo que córners (Binomial Negativa con ataque/«provoca», «recibe» y árbitro;
-    en tarjetas el árbitro pesa mucho más, por eso se encoge menos). Caché por liga y día."""
-    clave = (liga_id, ahora.date())
-    if clave in _CACHE_TARJETAS:
-        return _CACHE_TARJETAS[clave]
+    en tarjetas el árbitro pesa mucho más, por eso se encoge menos). Caché por liga y `_corte`."""
+    corte = _corte(conn, liga_id, ahora)
+    guardado = _CACHE_TARJETAS.get(liga_id)
+    if guardado and guardado[0] == corte:
+        return guardado[1]
     ct = cfg.get("tarjetas") or {}
     filas = conn.execute("""
         SELECT p.local_id AS local, p.visitante_id AS visitante, p.inicio, e.amarillas_local AS corners_local,
                e.amarillas_visitante AS corners_visitante, e.arbitro
         FROM estadisticas_partido e JOIN partidos p ON p.id = e.partido_id
-        WHERE p.liga_id = %s AND p.estado = 'finalizado' AND p.inicio < %s AND e.amarillas_local IS NOT NULL""",
+        WHERE p.liga_id = %s AND p.estado = 'finalizado' AND p.inicio < %s AND e.amarillas_local IS NOT NULL ORDER BY p.id""",
                          (liga_id, ahora)).fetchall()
     m = None
     if len(filas) >= int(ct.get("min_partidos_liga", 200)):
-        m = mc.ajustar(pd.DataFrame(filas), ahora, xi=float(ct.get("decaimiento_xi", 0.002)), l2=float(ct.get("l2", 3.0)),
+        m = mc.ajustar(pd.DataFrame(filas), corte[0], xi=float(ct.get("decaimiento_xi", 0.002)), l2=float(ct.get("l2", 3.0)),
                        l2_arbitro=float(ct.get("l2_arbitro", 5.0)), min_partidos_arbitro=int(ct.get("min_partidos_arbitro", 15)))
-    _CACHE_TARJETAS[clave] = m
+    _CACHE_TARJETAS[liga_id] = (corte, m)
     return m
 
 
@@ -86,39 +100,78 @@ def _linea_mosaico(pmf_total, lineas: list[float], objetivo: float, p_min: float
     return mejor
 
 
-def mosaicos_extra(conn, cfg: dict, liga: str, liga_id: int, local_id: int, visitante_id: int, arbitro: str | None,
-                   ahora: datetime, *, perfil: PerfilImpuestos) -> list[dict]:
-    """Mosaicos de córners y tarjetas para el Diario (y por lo tanto Ranking y Boletos de 7). Vacío si no hay modelo. Salen solo del
-    modelo, así que su cuota mínima lleva todos los recargos."""
-    u = umbral_sin_mercado(cfg).valor
-    out = []
-
-    def mos(clave, titulo, pick, p):
-        return {"clave": clave, "titulo": titulo, "pick": pick, "p": p, "umbral": u,
-                **cuota_min_mostrada(cuota_minima(p, u, perfil=perfil)),
-                "cuota_min_estimada": True, "aprox": False,
-                "nivel": "ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA"}
+def _lineas(conn, cfg: dict, liga: str, liga_id: int, local_id: int, visitante_id: int, arbitro: str | None,
+            ahora: datetime) -> dict[str, tuple[float, str, float]]:
+    """{mercado: (línea, 'Más' o 'Menos', p)} de córners y tarjetas, con lo jugado antes de `ahora`. Vacío si no hay modelo."""
+    out = {}
     if liga in cfg["corners"]["ligas"]:
         r = modelo_corners(conn, liga_id, cfg, ahora)
         if r is not None and r[0].conoce(local_id) and r[0].conoce(visitante_id):
             d = mc.distribucion(r[0], local_id, visitante_id, arbitro)
-            sel = _linea_mosaico(d["total"], cfg["corners"]["lineas_total"], 0.72, 0.55)
-            if sel:
-                out.append(mos("corners", "Córners", f"{sel[1]} de {sel[0]}", sel[2]))
+            out["corners"] = _linea_mosaico(d["total"], cfg["corners"]["lineas_total"], 0.72, 0.55)
     ct = cfg.get("tarjetas") or {}
     if ct.get("activo", True) and liga in (ct.get("ligas") or cfg["corners"]["ligas"]):
         m = modelo_tarjetas(conn, liga_id, cfg, ahora)
         if m is not None and m.conoce(local_id) and m.conoce(visitante_id):
             d = mc.distribucion(m, local_id, visitante_id, arbitro)
-            sel = _linea_mosaico(d["total"], ct.get("lineas_total", [2.5, 3.5, 4.5, 5.5]), 0.72, 0.55)
-            if sel:
-                out.append(mos("tarjetas", "Tarjetas (amarillas)", f"{sel[1]} de {sel[0]}", sel[2]))
-    return out
+            out["tarjetas"] = _linea_mosaico(d["total"], ct.get("lineas_total", [2.5, 3.5, 4.5, 5.5]), 0.72, 0.55)
+    return {k: x for k, x in out.items() if x}
+
+
+def _mosaicos(lineas: dict[str, tuple[float, str, float]], cfg: dict, perfil: PerfilImpuestos) -> list[dict]:
+    """Salen solo del modelo, así que su cuota mínima lleva todos los recargos."""
+    u = umbral_sin_mercado(cfg).valor
+    titulos = {"corners": "Córners", "tarjetas": "Tarjetas (amarillas)"}
+    return [{"clave": k, "titulo": titulos[k], "pick": f"{lado} de {linea}", "p": p, "umbral": u,
+             **cuota_min_mostrada(cuota_minima(p, u, perfil=perfil)),
+             "cuota_min_estimada": True, "aprox": False,
+             "nivel": "ALTA" if p >= 0.80 else "MEDIA" if p >= 0.55 else "BAJA"} for k, (linea, lado, p) in lineas.items()]
+
+
+def mosaicos_extra(conn, cfg: dict, liga: str, liga_id: int, local_id: int, visitante_id: int, arbitro: str | None,
+                   ahora: datetime, *, perfil: PerfilImpuestos) -> list[dict]:
+    """Mosaicos de córners y tarjetas calculados con lo jugado antes de `ahora`. Vacío si no hay modelo."""
+    return _mosaicos(_lineas(conn, cfg, liga, liga_id, local_id, visitante_id, arbitro, ahora), cfg, perfil)
+
+
+_LADO = {"mas": "Más", "menos": "Menos"}
+CAMBIO_MIN = 0.001                      # una p que se mueve menos que esto se ve igual: no se registra otra vez
+
+
+def _registradas(conn, partido_id: int, ahora: datetime) -> dict[str, tuple[float, str, float]]:
+    """Lo último registrado del partido hasta `ahora`, siempre de antes de su inicio."""
+    return {r["mercado"]: (float(r["linea"]), _LADO[r["lado"]], r["p"]) for r in conn.execute("""
+        SELECT DISTINCT ON (r.mercado) r.mercado, r.linea, r.lado, r.p
+        FROM mercados_extra_registro r JOIN partidos p ON p.id = r.partido_id
+        WHERE r.partido_id = %s AND r.registrado_en <= %s AND r.registrado_en < p.inicio
+        ORDER BY r.mercado, r.registrado_en DESC, r.id DESC""", (partido_id, ahora))}
+
+
+def registrar(conn, cfg: dict, partido: dict, ahora: datetime) -> int:
+    """Guarda los córners y tarjetas de un partido por empezar, para que después se lea lo mismo que se mostró. Agrega fila solo si cambió la
+    línea o la probabilidad. Devuelve cuántas. Sin árbitro: la fuente lo publica con el resultado."""
+    lineas = _lineas(conn, cfg, partido["liga"], partido["liga_id"], partido["local_id"], partido["visitante_id"], None, ahora)
+    habia = _registradas(conn, partido["id"], ahora) if lineas else {}
+    nuevas = [(k, x) for k, x in lineas.items() if k not in habia or habia[k][:2] != x[:2] or abs(habia[k][2] - x[2]) >= CAMBIO_MIN]
+    for mercado, (linea, lado, p) in nuevas:
+        conn.execute("""INSERT INTO mercados_extra_registro (partido_id, mercado, lado, linea, p, version, registrado_en)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                     (partido["id"], mercado, "mas" if lado == "Más" else "menos", linea, p, mc.VERSION, ahora))
+    return len(nuevas)
+
+
+def mosaicos_partido(conn, cfg: dict, f: dict, ahora: datetime, *, perfil: PerfilImpuestos) -> list[dict]:
+    """Mosaicos de córners y tarjetas para el Diario (y por lo tanto Ranking y Boletos de 7): los registrados. Si todavía no hay, se calculan;
+    con el partido empezado ya no, porque el modelo sabría cosas de después."""
+    lineas = _registradas(conn, f["partido_id"], ahora)
+    if lineas or ya_empezo(f["inicio"], ahora, f["estado"]):
+        return _mosaicos(lineas, cfg, perfil)
+    return mosaicos_extra(conn, cfg, f["liga"], f["liga_id"], f["local_id"], f["visitante_id"], None, ahora, perfil=perfil)
 
 
 def _partido(conn, partido_id: int) -> dict | None:
     return conn.execute("""
-        SELECT p.id AS partido_id, p.inicio, p.liga_id, l.codigo AS liga, p.local_id, p.visitante_id, el.nombre AS local,
+        SELECT p.id AS partido_id, p.inicio, p.estado, p.liga_id, l.codigo AS liga, p.local_id, p.visitante_id, el.nombre AS local,
                ev.nombre AS visitante, pr.id AS prediccion_id, pr.lambda_local, pr.lambda_visitante, pr.rho
         FROM partidos p JOIN ligas l ON l.id = p.liga_id JOIN equipos el ON el.id = p.local_id JOIN equipos ev ON ev.id = p.visitante_id
         LEFT JOIN LATERAL (SELECT * FROM predicciones x WHERE x.partido_id = p.id AND x.origen = 'produccion'
@@ -166,6 +219,10 @@ def mercados_partido(conn, partido_id: int, cfg: dict, ahora: datetime, *, con_j
         out["avisos"].append("Sin predicción del modelo de goles para este partido: córners y props necesitan sus λ.")
         return out
     lam_l, lam_v, rho = float(f["lambda_local"]), float(f["lambda_visitante"]), float(f["rho"])
+    if ya_empezo(f["inicio"], ahora, f["estado"]):
+        out["avisos"].append("El partido ya empezó: sus córners, tarjetas y jugadores solo se calculan antes.")
+        out["partido_ext"] = dm.PartidoExt(partido_id, f["liga"], lam_l, lam_v, rho)
+        return out
     corners_ext = None
     spearman = 0.0
     if f["liga"] in cfg["corners"]["ligas"]:

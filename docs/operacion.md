@@ -253,6 +253,32 @@ Notas: el plan `starter` y el de la base son de pago pero ya los tienes; el grat
   qué cambiaría; con `--aplicar` lo guarda y lo anota en la bitácora. La primera línea dice a qué base apunta: revísala antes de aplicar (sin
   `DATABASE_URL` es la local). Solo cambia los partidos que lista. No gasta créditos y se puede repetir. Los que ESPN no cubre quedan en la alerta
   «partidos jugados sin resultado».
+- **Equipos repetidos o partidos con el club equivocado, ya guardados:** `python scripts/corregir_catalogo.py`, una vez por base.
+
+  **Dos condiciones**, desde que se despliega la versión que guarda aparte a los clubes femeniles hasta que se aplica la lista:
+  - No debe haber partidos de la Champions femenil próximos ni de los últimos 3 días: la actualización los guardaría otra vez, con el club femenil. Lo
+    mismo vale para volver a una versión anterior a esa cuando la lista ya se aplicó. Esta consulta debe dar 0; si no, espera a que pasen:
+
+    ```sql
+    SELECT count(*) FROM golmodel.partidos p JOIN golmodel.ligas l ON l.id = p.liga_id
+    WHERE l.codigo = 'MK:soccer_uefa_champs_league_women' AND p.inicio > now() - interval '3 days';
+    ```
+  - Nadie debe usar «Equipo nuevo» (crear nuevo) en «Nombres por revisar» con un club de esa copa: quedaría repetido, y este guion no une a esos
+    dos. Si ya pasó, lo dice en «CLUBES FEMENILES QUE PARECEN REPETIDOS»: avisa a quien lleva el código antes de aplicar.
+
+  Pasos:
+  1. Haz un respaldo (`scripts/respaldar.py`): una fusión no se deshace.
+  2. Córrelo sin nada. La primera línea dice a qué base apunta. Si a esa base le faltan migraciones, lo dice y no sigue. Muestra cada cambio (qué
+     equipo se queda, cuál se va, qué partidos y por qué) y al final la **huella** de la lista. No guarda nada.
+  3. Lee la lista completa. «SIN TOCAR» es lo que no cuadró; si es un partido que está en un boleto y se queda sin marcador, lo dice. «FALTA QUE DIGAS»
+     son partidos que la base no sabe de quién son: cuando lo averigües, repite el paso 2 con la línea `--es-de` que te da y el nombre del club.
+  4. `python scripts/corregir_catalogo.py --aplicar HUELLA` (con los mismos `--es-de`). Guarda todo o nada. Si entre tanto entró aunque sea una cuota de
+     esos partidos, la lista ya es otra: no guarda nada y hay que volver al paso 2. Con una actualización en curso tampoco corre.
+  5. Después, el barrido del punto anterior, para que los partidos de la Champions femenil reciban su marcador. Un nombre de ESPN que no se reconozca queda
+     en «Nombres por revisar».
+
+  Lo que hizo queda en la bitácora. Repetirlo no cambia nada. Una respuesta dada con `--es-de` se puede cambiar, también después de guardarla: corre el
+  guion sin nada, busca el partido en «YA LO CONTESTASTE» y repite los pasos 2 a 4 con las líneas que da. Si la pareja iba al revés son dos, y van juntas.
 
 ## 17. Córners, jugadores, SGP correlacionados, Soñadoras analíticas y NFL (2026-11-11)
 Todo esto son **módulos paralelos**: Dixon-Coles (1X2 y goles), los tickets V3 y Cerebro 2 no cambian.

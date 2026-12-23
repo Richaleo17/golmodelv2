@@ -10,9 +10,11 @@ y las razones de cada ajuste.
 from __future__ import annotations
 
 import math
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yaml
@@ -65,21 +67,176 @@ class Pronostico:
 
 
 RUTA_BAJAS = RAIZ / "config" / "bajas.yaml"
+# Topes de los dos archivos cargados a mano. Uno bien escrito usa 6 niveles y unos 500 bytes por partido.
+TAMANO_MAX = 32 * 1024                     # bytes. Se leen en cada partido de la corrida: el peor de este tamaño tarda unas décimas de segundo
+PROFUNDIDAD_MAX = 20
+ENTRADAS_EN_AVISO = 5
 
 
-def cargar_bajas(ruta: Path = RUTA_BAJAS) -> dict[str, dict]:
-    """Bajas confirmadas por partido ("Local vs Visitante" → {local: [...], visitante: [...]})."""
+class ErrorManual(ValueError):
+    """Un archivo cargado a mano, o una de sus entradas, que no se puede usar. El texto dice por qué y se le muestra al usuario."""
+
+
+def _visible(texto: str) -> str:
+    """Lo que se ve: un espacio duro queda como espacio y un carácter invisible se quita. Se cuelan al pegar desde una página."""
+    return "".join({"Zs": " ", "Cf": ""}.get(unicodedata.category(x), x) for x in texto)
+
+
+def _cruce(texto: str) -> str:
+    """«Local vs Visitante» para buscarlo, sin espacios de más."""
+    return " ".join(p for p in _visible(texto).split(" ") if p)
+
+
+def _corto(texto: str) -> str:
+    return texto if len(texto) <= 80 else texto[:79] + "…"
+
+
+class _Lector(yaml.SafeLoader):
+    """Lee sin copiar un dato en otro lugar (`*`), que crece sin tope, y sin pasar de PROFUNDIDAD_MAX."""
+    nivel = 0
+
+    def compose_node(self, padre, indice):
+        if self.check_event(yaml.AliasEvent):
+            e = self.get_event()
+            return yaml.Node("*", None, e.start_mark, e.end_mark)                             # `_contenido` descarta solo la entrada que lo trae
+        if self.nivel == PROFUNDIDAD_MAX:
+            raise ErrorManual(f"no se puede leer: trae demasiadas listas una dentro de otra (renglón {self.peek_event().start_mark.line + 1})")
+        self.nivel += 1
+        nodo = super().compose_node(padre, indice)
+        self.nivel -= 1
+        return nodo
+
+
+def _contenido(nodo: yaml.Node):
+    """Lo que dice un nodo de YAML, todo como texto: así una fecha imposible no truena al leerla y se juzga con el resto de la entrada."""
+    if isinstance(nodo, yaml.SequenceNode):
+        return [_contenido(n) for n in nodo.value]
+    if isinstance(nodo, yaml.MappingNode):
+        mapa: dict[str, object] = {}
+        for campo, valor in nodo.value:
+            if not isinstance(campo, yaml.ScalarNode):
+                raise ErrorManual("un campo no es texto")
+            if campo.value in mapa:
+                raise ErrorManual(f"«{_corto(campo.value)}» está repetido")
+            mapa[campo.value] = _contenido(valor)
+        return mapa
+    if not isinstance(nodo, yaml.ScalarNode):
+        raise ErrorManual("usa «*» para repetir otro dato: hay que escribirlo completo")
+    return None if nodo.tag == "tag:yaml.org,2002:null" else nodo.value
+
+
+def _leer(ruta: Path) -> yaml.Node | None:
     try:
-        return (yaml.safe_load(ruta.read_text(encoding="utf-8")) or {}).get("partidos") or {}
+        with ruta.open("rb") as archivo:
+            crudo = archivo.read(TAMANO_MAX + 1)
     except FileNotFoundError:
-        return {}
-
-
-def cargar_motivacion(ruta: Path = RUTA_MOTIVACION) -> dict[str, dict]:
+        raise ErrorManual("no existe") from None
+    except OSError:
+        raise ErrorManual("no se puede leer: es una carpeta o falta permiso para abrirlo") from None
+    if len(crudo) > TAMANO_MAX:
+        raise ErrorManual(f"pesa más de {TAMANO_MAX // 1024} KB, que es lo máximo: quita los partidos que ya se jugaron")
     try:
-        return (yaml.safe_load(ruta.read_text(encoding="utf-8")) or {}).get("partidos") or {}
-    except FileNotFoundError:
-        return {}
+        return yaml.compose(_visible(crudo.decode("utf-8")), Loader=_Lector)
+    except ErrorManual:
+        raise
+    except UnicodeDecodeError:
+        raise ErrorManual("no se puede leer: guárdalo de nuevo como texto UTF-8") from None
+    except (yaml.YAMLError, ValueError, OverflowError) as e:
+        marca = getattr(e, "problem_mark", None)
+        raise ErrorManual("no se puede leer: está mal escrito" + (f" cerca del renglón {marca.line + 1}" if marca else "")) from None
+
+
+def _cargar_manual(ruta: Path) -> dict[str, dict | ErrorManual]:
+    """{"Local vs Visitante": entrada} de un archivo cargado a mano. Una entrada repetida o ilegible trae en su lugar el motivo; si lo que no se
+    puede leer es el archivo, lo lanza. Si no sirve, siempre es un ErrorManual: `_a_mano` lo convierte en aviso."""
+    raiz = _leer(ruta)
+    if raiz is None:
+        raise ErrorManual("está vacío")
+    partidos = [valor for clave, valor in raiz.value if clave.value == "partidos"] if isinstance(raiz, yaml.MappingNode) else []
+    if len(partidos) != 1:
+        raise ErrorManual("trae «partidos» más de una vez" if partidos else "no trae «partidos»")
+    if not isinstance(partidos[0], yaml.MappingNode):
+        if not isinstance(partidos[0], yaml.CollectionNode) and _contenido(partidos[0]) is None:          # «partidos:» sin nada debajo: hoy no hay
+            return {}
+        raise ErrorManual("no trae en «partidos» un mapa de «Local vs Visitante»")
+    entradas: dict[str, dict | ErrorManual] = {}
+    for clave, valor in partidos[0].value:
+        cruce = _cruce(clave.value) if isinstance(clave, yaml.ScalarNode) else f"renglón {clave.start_mark.line + 1}"
+        try:
+            entradas[cruce] = ErrorManual("está repetida") if cruce in entradas else _contenido(valor)
+        except ErrorManual as e:
+            entradas[cruce] = e
+    return entradas
+
+
+def cargar_bajas(ruta: Path = RUTA_BAJAS) -> dict[str, dict | ErrorManual]:
+    """Bajas confirmadas por partido ("Local vs Visitante" → {local: [...], visitante: [...]}), sin revisar (ver `_a_mano`)."""
+    return _cargar_manual(ruta)
+
+
+def cargar_motivacion(ruta: Path = RUTA_MOTIVACION) -> dict[str, dict | ErrorManual]:
+    return _cargar_manual(ruta)
+
+
+def _estado_valido(estado, reglas: dict) -> bool:
+    return isinstance(estado, str) and (estado == "normal" or estado in reglas)
+
+
+def _bajas_validas(lista, reglas: dict) -> bool:
+    return isinstance(lista, list) and all(
+        isinstance(b, dict) and isinstance(b.get("jugador"), str) and b["jugador"].isprintable()
+        and str(b.get("rol")).lower() in (reglas.get("roles") or {}) and str(b.get("peso", "titular")).lower() in (reglas.get("peso") or {}) for b in lista)
+
+
+def _defecto(cruce: str, entrada, valido, reglas: dict, pide: str) -> str | None:
+    """Por qué no se aplica una entrada cargada a mano, o None si está bien escrita. Vale completa o no vale."""
+    if isinstance(entrada, ErrorManual):
+        return str(entrada)
+    if " vs " not in cruce:
+        return "la clave no es «Local vs Visitante»"
+    if not isinstance(entrada, dict) or set(entrada) - {"fecha", "local", "visitante"}:
+        return "debe traer fecha, local y visitante, y nada más"
+    if fp.fecha_de(entrada) is None:
+        return "sin fecha válida (AAAA-MM-DD)"
+    malos = [lado for lado in ("local", "visitante") if entrada.get(lado) is not None and not valido(entrada[lado], reglas)]
+    return f"«{malos[0]}» no es {pide}" if malos else None
+
+
+def _a_mano(cfg: dict) -> tuple[list[dict[str, dict]], list[str]]:
+    """([motivación, bajas], avisos): las entradas bien escritas de cada archivo, y un aviso por archivo con lo que no se aplica. Es la única
+    puerta a los dos archivos: uno mal escrito no detiene nada."""
+    reglas = cfg.get("factores_partido") or {}
+    sirven, avisos = [], []
+    for que, nombre, cargar, valido, pide in (("Motivación", "motivacion", cargar_motivacion, _estado_valido, "un estado conocido"),
+                                              ("Bajas", "bajas", cargar_bajas, _bajas_validas, "una lista con jugador (sin caracteres raros), rol y peso conocidos")):
+        archivo = f"{que} a mano (config/{nombre}.yaml)"
+        try:
+            entradas = cargar()
+        except ErrorManual as e:
+            sirven.append({})
+            avisos.append(f"{archivo}, no se aplica nada: el archivo {e}.")
+            continue
+        malas = {c: d for c, e in entradas.items() if (d := _defecto(c, e, valido, reglas.get(nombre) or {}, pide))}
+        sirven.append({c: e for c, e in entradas.items() if c not in malas})
+        if malas:
+            dichas = [f"{_corto(c)}: {d}" for c, d in list(malas.items())[:ENTRADAS_EN_AVISO]]
+            dichas += [f"y {len(malas) - len(dichas)} más"] if len(malas) > len(dichas) else []
+            avisos.append(f"{archivo}, no se aplica: {'; '.join(dichas)}.")
+    return sirven, ["".join(x if x.isprintable() else "?" for x in a) for a in avisos]             # hay caracteres que ni la base ni la API aceptan
+
+
+def a_mano(cfg: dict, local: str, visitante: str, inicio: datetime | None) -> tuple[dict | None, dict | None]:
+    """(motivación, bajas) cargadas a mano para el partido que empieza en `inicio`: solo las que llevan la fecha de ese día de negocio."""
+    if inicio is None:
+        return None, None
+    dia, cruce = inicio.astimezone(ZoneInfo(cfg["zona_horaria"])).date(), _cruce(f"{local} vs {visitante}")
+    motivacion, bajas = _a_mano(cfg)[0]
+    return fp.del_dia(motivacion.get(cruce), dia), fp.del_dia(bajas.get(cruce), dia)
+
+
+def avisos_a_mano(cfg: dict) -> list[str]:
+    """Lo que no se aplica de los archivos cargados a mano, y por qué: un aviso por archivo."""
+    return _a_mano(cfg)[1]
 
 
 def cargar_extra(ruta: Path = RUTA_EXTRA) -> pd.DataFrame:
@@ -114,10 +271,11 @@ def pronosticar(modelo: sm.ModeloSelecciones | None, cfg: dict, local: str, visi
             t_vis = clima.media_dia(sedes[vis]["lat"], sedes[vis]["lon"], inicio)
         if t_sede is None:
             avisos.append("sin dato de clima")
-    mot = motivacion if motivacion is not None else cargar_motivacion().get(f"{loc} vs {vis}")
-    baj = bajas if bajas is not None else cargar_bajas().get(f"{loc} vs {vis}")
+    if motivacion is None or bajas is None:
+        mot, baj = a_mano(cfg, loc, vis, inicio)
+        motivacion, bajas = mot if motivacion is None else motivacion, baj if bajas is None else bajas
     fac = fp.calcular(loc, vis, sedes, cf, neutral=neutral, temp_sede=t_sede, temp_casa_visitante=t_vis,
-                      temp_casa_local=t_loc, motivacion=mot, amistoso=amistoso, bajas=baj) if cf.get("activo") else fp.Factores()
+                      temp_casa_local=t_loc, motivacion=motivacion, amistoso=amistoso, bajas=bajas) if cf.get("activo") else fp.Factores()
 
     lam_mod = None
     if modelo is not None and modelo.tiene(loc) and modelo.tiene(vis):
