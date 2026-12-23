@@ -130,7 +130,7 @@ Notas:
 | Quién | Conexión | Quién confirma |
 |---|---|---|
 | Petición de la API | una por petición, con límites (`api/main.py::conexion`) | la entrada, con la respuesta ya armada y antes de enviarla (regla 6) |
-| Pipeline | una de trabajo y una dedicada al candado (`db.py::bloqueo`) | el orquestador, tras cada etapa; deshace la etapa que falla y sigue. En el recálculo, cada partido va en su propio punto de guardado |
+| Pipeline | una de trabajo y una dedicada al candado (`db.py::bloqueo`) | el orquestador, tras cada etapa; deshace la etapa que falla y sigue. En el recálculo, cada partido va en su propio punto de guardado; en resultados y cuotas, cada liga y cada competición; en bajas y alineaciones, cada partido (`ingesta/pipeline.py::por_separado`, `servicios/alineaciones.py::_aparte`); en el histórico por API, cada temporada: si una falla se deshace sola, y un corte de la base (`db.CORTES`) sí termina la etapa |
 | Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NBA y el registro de parlays quedan completos o no quedan. En NFL y tenis, que bajan datos durante minutos, `jobs/deportes.py` confirma además cada etapa (regla 1) |
 | Registro de accesos (`usuarios.py::Control`) | una por fila, que abre y cierra ahí mismo, con límite de 10 s | su propio `with conn.transaction():` |
 | Proceso de cierre | por vuelta, una de trabajo y una dedicada al candado | la entrada, tras cada reclamo y cada resultado (regla 1). Nada queda abierto mientras contesta el proveedor; si un cierre falla, se deshace solo ese |

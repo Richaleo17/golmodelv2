@@ -48,6 +48,8 @@ EQUIVALENCIA: dict[tuple[Capacidad, str], tuple[bool, str]] = {
     (Capacidad.CALENDARIO, "api_football"): (True, ""),
 }
 
+CONOCIDOS = frozenset(nombre for _, nombre in EQUIVALENCIA)
+
 
 def construir_proveedores(cfg: dict[str, Any], llaves: dict[str, str | None],
                           registrar=None) -> dict[str, Proveedor]:
@@ -87,10 +89,12 @@ def construir_cadenas(cfg: dict[str, Any], proveedores: dict[str, Proveedor],
         cap = Capacidad(nombre_cap)
         eslabones = []
         for nombre in orden:
-            if nombre not in proveedores:
-                continue  # sin llave configurada: se omite
+            if nombre not in CONOCIDOS:
+                raise ValueError(f"cadenas.{cap.value}: no existe el proveedor «{nombre}»; hay {', '.join(sorted(CONOCIDOS))}")
             if (cap, nombre) not in EQUIVALENCIA:
                 raise ValueError(f"{nombre} no está aprobado para {cap.value} (ver EQUIVALENCIA)")
+            if nombre not in proveedores:
+                continue  # sin llave configurada: se omite
             eq, nota = EQUIVALENCIA[(cap, nombre)]
             eslabones.append(Eslabon(proveedores[nombre], equivalente=eq, nota=nota))
         if not eslabones:

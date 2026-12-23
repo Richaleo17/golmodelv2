@@ -50,6 +50,15 @@ cada una lanza a lo más una corrida:
   cuenta como intento.
 - **Reintentos de la completa:** 15 min después de terminar (`reintento_min`), hasta 3 veces al día (`reintentos_max`), y solo
   las etapas que fallaron. Si fallaron los resultados, también la liquidación.
+- **Una etapa a medias no cuenta como hecha.** Si falla una liga, o un partido en bajas y alineaciones, lo de los demás queda
+  guardado y la etapa termina en `error`, con un texto que empieza con «parcial:» y con `con_error` en su resumen (qué falló y
+  por qué). Falla lo que la base rechaza, lo que no se entiende y lo que ningún proveedor contestó; que contesten «no hay» no
+  es una falla. `hechas` dice lo que salió bien: el reintento automático de resultados, bajas y alineaciones no lo vuelve a
+  pedir ni a pagar. Quien pulsa el botón lo pide todo.
+- **Lo que solo se avisa y deja la etapa «ok»:** el xG, las estadísticas y el histórico por API, que tienen sustituto o
+  acompañan; y el calendario, las bajas o las alineaciones que el plan no cubre, porque repetirlos hoy no sirve. Las
+  estadísticas y el histórico no gastan su intento del día si algo suyo falló, pero el automático no repite el histórico.
+- **El intento diario** del histórico y de las estadísticas (`_INTENTOS`) se anota cuando la etapa ya confirmó.
 - **Lo que gasta créditos no se repite antes de su turno.** La consulta general de cuotas que falló espera su cadencia, y
   la NFL y el tenis van una vez por completa, aunque esta se reintente o la lance también otro contenedor.
 - **Una sola consulta general por la mañana:** la de la completa. Si le falta menos de `previa.adelantar_general_min`, nadie

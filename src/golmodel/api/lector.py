@@ -27,6 +27,7 @@ FRASES: list[tuple[re.Pattern, str | None]] = [(re.compile(patron, banderas), ve
     (r"La liga \w+ no existe en la base: reinicia la API para aplicar las migraciones \(docker compose up -d --build\)\.", None, 0),
     (rf"Se usó \w+ como respaldo\.({_NOTAS_RESPALDO})?", None, 0),
     (r"Ningún proveedor entregó \w+ para \w+\.", None, 0),
+    (r"\w+ no entregó \d+ de \d+ consultas: [\w ,-]+\.", None, 0),
     (r"sin cuotas de \w+; p_mercado = mediana sin margen de las casas disponibles y α queda como no calibrado\.", None, 0),
     (r"Sin partidos programados en los próximos días: no se consultaron cuotas \(así no se gastan créditos\)\.", None, 0),
     (r"V3: config/v3_umbrales\.yaml no cargada; sin ticket V3 \(no se usa independencia\)\.", None, 0),

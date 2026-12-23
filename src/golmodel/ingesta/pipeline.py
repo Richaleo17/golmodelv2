@@ -9,8 +9,8 @@ from __future__ import annotations
 import contextlib
 import logging
 import traceback
-from collections import defaultdict
-from collections.abc import Callable
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -23,7 +23,7 @@ from golmodel import db, repositorio as repo
 from golmodel.ingesta import estadisticas as est_partido
 from golmodel.ingesta import historico_api
 from golmodel.ingesta.normalizacion import ResolverEquipos
-from golmodel.ingesta.proveedores.cadena import Cadena
+from golmodel.ingesta.proveedores.cadena import Cadena, ResultadoCadena
 from golmodel.ingesta.tipos import PartidoExterno, Calidad, Capacidad, Solicitud
 from golmodel.modelos.contexto import emparejar_jugador
 from golmodel.servicios import liquidacion, modelo as svc_modelo, prediccion
@@ -62,6 +62,7 @@ class Estado:
     resumen: dict = field(default_factory=dict)
     tipo: str | None = None                       # tipo de la ejecución en curso (la previa limita las cuotas a los partidos próximos)
     semanal: bool | None = None                   # ¿el reajuste calibra? None: si ya toca
+    al_guardar: list[Callable[[], None]] = field(default_factory=list)      # lo que se anota fuera de la base cuando la etapa ya quedó guardada
 
     @property
     def zona(self) -> ZoneInfo:
@@ -74,9 +75,77 @@ class Estado:
         return [self.hoy() + timedelta(days=k) for k in self.cfg["recalculo"]["dias"]]
 
 
-def _avisar_pendientes(res: dict) -> None:
-    """El aviso de resultados pendientes va en los de la etapa de cuotas: uno en los de `mercado` significa que faltó revisar una competición
-    (`prediccion._copas_a_la_vista`)."""
+@contextlib.contextmanager
+def por_separado(st: Estado, con_error: dict[str, str], clave: str) -> Iterator[None]:
+    """Lo de adentro se guarda completo o se deshace solo, y lo demás sigue; la falla queda en `con_error`. Quien confirma es la etapa.
+    Si lo que falla es la base (`db.CORTES`, o ya no hay conexión), el error sale y termina la etapa: no tiene caso seguir pagando consultas."""
+    try:
+        st.conn.execute("SELECT 1")                               # abre la transacción de la etapa si nadie lo ha hecho: sin ella, esto confirmaría solo
+        with st.conn.transaction():
+            yield
+    except psycopg.OperationalError:
+        raise
+    except Exception as e:                                        # noqa: BLE001
+        if st.conn.closed:
+            raise
+        log.exception("%s falló: se deshace solo eso", clave)
+        con_error[clave] = type(e).__name__
+        if st.resolver is not None:
+            st.resolver = ResolverEquipos(st.conn)                # el anterior recuerda equipos y nombres que se deshicieron
+
+
+def _anotar(res: dict, clave: str, consultas: Iterable[ResultadoCadena]) -> None:
+    """`clave` queda en `hechas` si se contestó lo que se pidió, aunque sea que no hay; si no, en `con_error`."""
+    fallas = sorted((not r.mal_formada, r.falla) for r in consultas if r.falla)
+    if fallas:
+        res["con_error"][clave] = fallas[0][1]
+    else:
+        res["hechas"].append(clave)
+
+
+def _por_pedir(res: dict, partidos: Iterable[dict]) -> Iterator[tuple[dict, str]]:
+    """Los partidos con id de API-Football que no están ya en `hechas`, cada uno con su clave en el resumen: no se vuelven a pagar."""
+    return ((p, clave) for p in partidos if p["api_football_id"] and (clave := f"{p['liga']} #{p['id']}") not in res["hechas"])
+
+
+def _anotar_partido(res: dict, clave: str, r: ResultadoCadena | None) -> bool:
+    """Lo mismo, de un partido y con sus avisos; lo que el plan no cubre solo se avisa, porque repetirlo hoy no sirve. False si lo suyo se deshizo:
+    no se cuenta."""
+    if clave in res["con_error"]:
+        return False
+    if r is not None:
+        if not r.por_plan:
+            _anotar(res, clave, [r])
+        if r.falla or r.datos:                                    # que todavía no haya alineación no es un aviso
+            res["avisos"] += [a for a in r.avisos if a not in res["avisos"]]
+    return True
+
+
+def _parcial(con_error: dict[str, str]) -> str:
+    return f"parcial: falló {', '.join(f'{clave} ({motivo})' for clave, motivo in con_error.items())}; lo demás quedó guardado"
+
+
+@contextlib.contextmanager
+def _xg_aparte(st: Estado, avisos: list[str], clave: str) -> Iterator[None]:
+    """El xG no se lleva lo demás de su etapa ni le quita el «ok», porque tiene sustituto: si la base lo rechaza, se deshace solo y se avisa."""
+    fallas: dict[str, str] = {}
+    with por_separado(st, fallas, clave):
+        yield
+    avisos += [f"{k}: {v}" for k, v in fallas.items()]
+
+
+def _avisar_xg(avisos: list[str], r: ResultadoCadena | None) -> list[str]:
+    """Sin xG la etapa sigue «ok», porque lo sustituye el xG por tiros; pero queda dicho quién falló y por qué."""
+    if r is None:
+        return []
+    avisos += r.avisos
+    return [f"{i.proveedor}: {i.resultado} {i.detalle}".strip() for i in r.intentos] if r.calidad is Calidad.SIN_DATOS else []
+
+
+def _sumar_mercado(res: dict) -> None:
+    """Pasa a la etapa de cuotas lo que falló en las competiciones y el aviso de resultados pendientes. Un aviso en los de `mercado` significa que
+    faltó revisar una competición (`prediccion._copas_a_la_vista`)."""
+    res.setdefault("con_error", {}).update(res["mercado"].get("con_error") or {})
     if n := (res["mercado"].get("resultados") or {}).get("pendientes"):
         res["avisos"].append("1 partido de «solo mercado» ya jugado sigue sin resultado." if n == 1 else
                              f"{n} partidos de «solo mercado» ya jugados siguen sin resultado.")
@@ -163,13 +232,19 @@ class Pipeline:
                 for nombre in etapas:
                     repo.etapa(conn, ejecucion_id, nombre, "en_curso")
                     conn.commit()
+                    st.al_guardar.clear()
                     try:
                         resumen = getattr(self, f"_etapa_{nombre}")(st) or {}
                         conn.commit()
-                        estado = "omitida" if resumen.get("omitida") else "ok"
-                        repo.etapa(conn, ejecucion_id, nombre, estado, resumen=resumen)
+                        for anotar in st.al_guardar:
+                            anotar()
+                        if con_error := resumen.get("con_error"):         # a medias no cuenta como hecha, aunque lo que salió bien ya se guardó
+                            repo.etapa(conn, ejecucion_id, nombre, "error", error=_parcial(con_error), resumen=resumen)
+                        else:
+                            repo.etapa(conn, ejecucion_id, nombre, "omitida" if resumen.get("omitida") else "ok", resumen=resumen)
                     except Exception as e:  # una etapa que falla no detiene las demás
                         conn.rollback()
+                        st.resolver = ResolverEquipos(conn)
                         log.exception("Etapa %s falló", nombre)
                         repo.etapa(conn, ejecucion_id, nombre, "error", error=f"{type(e).__name__}: {e}",
                                    resumen={"traza": traceback.format_exc()[-2000:]})
@@ -194,61 +269,102 @@ class Pipeline:
         except psycopg.Error:
             log.exception("No se pudo cerrar la ejecución %s", ejecucion_id)
 
-    def _obtener(self, cap: Capacidad, sol: Solicitud):
+    def _obtener(self, cap: Capacidad, sol: Solicitud, **kw):
         cad = self.cadenas.get(cap)
-        return None if cad is None else cad.obtener(sol)
+        return None if cad is None else cad.obtener(sol, **kw)
 
     # -------------------------------------------------------------- etapas
+    def _hechas_hoy(self, st: Estado, etapa: str) -> set[str]:
+        """Lo que ya salió bien en las completas de hoy que quedaron a medias, si esta es del automático: su reintento solo repite lo que falta.
+        Quien pulsa el botón lo pide todo otra vez."""
+        from golmodel.jobs import automatico as au
+        return {r["clave"] for r in st.conn.execute("""
+            SELECT DISTINCT h.clave FROM ejecuciones esta JOIN ejecuciones e ON e.tipo = esta.tipo AND e.id <> esta.id AND e.iniciada_en >= %s
+            JOIN ejecucion_etapas t ON t.ejecucion_id = e.id AND t.etapa = %s AND t.estado = 'error'
+            CROSS JOIN LATERAL jsonb_array_elements_text(t.resumen -> 'hechas') AS h(clave)
+            WHERE esta.id = %s AND esta.tipo = 'actualizar_todo' AND esta.disparada_por = 'job'
+        """, (au._hora_completa(self.cfg, st.ahora), etapa, repo.EJECUCION_ACTUAL.get()))}
+
     def _etapa_resultados_xg(self, st: Estado) -> dict:
-        res = {"partidos": defaultdict(int), "sin_resolver": 0, "xg": defaultdict(int), "avisos": []}
-        hoy = st.hoy()
+        ya, hoy = self._hechas_hoy(st, "resultados_xg"), st.hoy()
+        res = {"partidos": Counter(), "sin_resolver": 0, "xg": Counter(), "avisos": [], "con_error": {}, "hechas": sorted(ya)}
         for codigo in self.cfg["ligas_activas"]:
+            if codigo in ya:
+                continue
             liga = st.ligas.get(codigo)
             if liga is None:
                 res["avisos"].append(f"La liga {codigo} no existe en la base: reinicia la API para aplicar las "
                                      "migraciones (docker compose up -d --build).")
                 continue
-            temporada = repo.temporada_de(liga, st.ahora)
-            # Ligas sin CSV de football-data (Liga MX Femenil): sin histórico, se carga por temporada desde las APIs.
-            hist = historico_api.autocargar(st.conn, self.cadenas.get(Capacidad.RESULTADOS), liga,
-                                            self.cfg["historico"]["temporadas"], hoy, st.resolver)
+            suyo = {"partidos": Counter(), "sin_resolver": 0, "xg": Counter(), "historico_api": {}, "estadisticas": {}}
+            consultas: list[ResultadoCadena] = []
+            al_guardar: list[Callable[[], None]] = []
+            with por_separado(st, res["con_error"], codigo):
+                temporada = repo.temporada_de(liga, st.ahora)
+                # Ligas sin CSV de football-data (Liga MX Femenil): sin histórico, se carga por temporada desde las APIs.
+                # Cuesta una consulta por temporada: el reintento del automático no lo repite.
+                hist = None if (historico := f"histórico {codigo}") in ya else historico_api.autocargar(
+                    st.conn, self.cadenas.get(Capacidad.RESULTADOS), liga, self.cfg["historico"]["temporadas"], hoy, st.resolver, al_guardar=al_guardar.append)
+                if hist is not None:
+                    suyo["historico_api"] = hist["temporadas"]
+                    res["avisos"] += hist["avisos"]
+                # Córners/tiros/árbitro (mercados nuevos): tabla aparte, no toca los partidos ni el modelo de goles.
+                stats = est_partido.autocargar(st.conn, self._http_football_data(), self.cfg, liga, hoy, st.ahora, al_guardar=al_guardar.append)
+                if stats is not None:
+                    suyo["estadisticas"] = {k: stats[k] for k in ("guardadas", "sin_partido", "archivos")}
+                    res["avisos"] += stats["avisos"]
+                for cap in (Capacidad.FIXTURES, Capacidad.RESULTADOS):
+                    r = self._obtener(cap, Solicitud(cap, codigo, temporada=temporada, desde=hoy - timedelta(days=7), hasta=hoy + timedelta(days=7)),
+                                      menos={i.proveedor for x in consultas for i in x.intentos if i.resultado == "error"})
+                    if r is None:
+                        continue
+                    consultas.append(r)
+                    res["avisos"] += r.avisos
+                    eq = r.calidad is not Calidad.DEGRADADA
+                    for ext in r.datos:
+                        lid = st.resolver.resolver(r.proveedor, ext.local, liga["id"])
+                        vid = st.resolver.resolver(r.proveedor, ext.visitante, liga["id"])
+                        if lid is None or vid is None:
+                            suyo["sin_resolver"] += 1
+                            continue
+                        _, accion = repo.upsert_partido(st.conn, liga, ext, lid, vid, equivalente=eq,
+                                                        jornadas=self.cfg["crs"]["jornadas"].get(codigo))
+                        suyo["partidos"][accion] += 1
+                    if cap is Capacidad.FIXTURES and r.calidad is Calidad.OPTIMA:
+                        break           # el principal ya trae resultados; RESULTADOS solo si hubo respaldo
+                if liga["usa_xg"]:
+                    xg: Counter = Counter()
+                    with _xg_aparte(st, res["avisos"], f"xG {codigo}"):
+                        r = self._obtener(Capacidad.XG, Solicitud(Capacidad.XG, codigo, temporada=temporada))
+                        suyo["intentos_xg"] = _avisar_xg(res["avisos"], r)
+                        for x in (r.datos if r else []):
+                            lid = st.resolver.resolver(r.proveedor, x.local, liga["id"])
+                            vid = st.resolver.resolver(r.proveedor, x.visitante, liga["id"])
+                            p = repo.buscar_partido(st.conn, liga["id"], lid, vid, x.inicio) if lid and vid else None
+                            if p is None:
+                                xg["sin_partido"] += 1
+                                continue
+                            xg[repo.set_xg(st.conn, p["id"], x.xg_local, x.xg_visitante, x.familia_xg)] += 1
+                        suyo["xg"] = xg
+            if codigo in res["con_error"]:                            # lo que se deshizo no se cuenta ni gasta su intento del día
+                continue
+            st.al_guardar += al_guardar
+            for k in ("partidos", "sin_resolver", "xg"):
+                res[k] += suyo[k]
+            for k in ("historico_api", "estadisticas", "intentos_xg"):
+                if suyo.get(k):
+                    res.setdefault(k, {})[codigo] = suyo[k]
             if hist is not None:
-                res.setdefault("historico_api", {})[codigo] = hist["temporadas"]
-                res["avisos"] += hist["avisos"]
-            # Córners/tiros/árbitro (mercados nuevos): tabla aparte, no toca los partidos ni el modelo de goles.
-            stats = est_partido.autocargar(st.conn, self._http_football_data(), self.cfg, liga, hoy, st.ahora)
-            if stats is not None:
-                res.setdefault("estadisticas", {})[codigo] = {k: stats[k] for k in ("guardadas", "sin_partido", "archivos")}
-                res["avisos"] += stats["avisos"]
-            for cap in (Capacidad.FIXTURES, Capacidad.RESULTADOS):
-                r = self._obtener(cap, Solicitud(cap, codigo, temporada=temporada, desde=hoy - timedelta(days=7),
-                                                 hasta=hoy + timedelta(days=7)))
-                if r is None:
-                    continue
-                res["avisos"] += r.avisos
-                eq = r.calidad is not Calidad.DEGRADADA
-                for ext in r.datos:
-                    lid = st.resolver.resolver(r.proveedor, ext.local, liga["id"])
-                    vid = st.resolver.resolver(r.proveedor, ext.visitante, liga["id"])
-                    if lid is None or vid is None:
-                        res["sin_resolver"] += 1
-                        continue
-                    _, accion = repo.upsert_partido(st.conn, liga, ext, lid, vid, equivalente=eq,
-                                                    jornadas=self.cfg["crs"]["jornadas"].get(codigo))
-                    res["partidos"][accion] += 1
-                if cap is Capacidad.FIXTURES and r.calidad is Calidad.OPTIMA:
-                    break           # el principal ya trae resultados; RESULTADOS solo si hubo respaldo
-            if liga["usa_xg"]:
-                r = self._obtener(Capacidad.XG, Solicitud(Capacidad.XG, codigo, temporada=temporada))
-                for x in (r.datos if r else []):
-                    lid = st.resolver.resolver(r.proveedor, x.local, liga["id"])
-                    vid = st.resolver.resolver(r.proveedor, x.visitante, liga["id"])
-                    p = repo.buscar_partido(st.conn, liga["id"], lid, vid, x.inicio) if lid and vid else None
-                    if p is None:
-                        res["xg"]["sin_partido"] += 1
-                        continue
-                    res["xg"][repo.set_xg(st.conn, p["id"], x.xg_local, x.xg_visitante, x.familia_xg)] += 1
-        res["calendario"] = self._calendario(st)
+                res["hechas"].append(historico)
+            _anotar(res, codigo, consultas)
+        res["calendario"] = {"estado": "ya se guardó en otra corrida de hoy" if "calendario" in ya else "falló"}
+        if "calendario" not in ya:                                    # cuesta una consulta por día de la ventana
+            with por_separado(st, res["con_error"], "calendario"):
+                res["calendario"] = self._calendario(st)
+            if falla := res["calendario"].pop("falla", None):
+                res["con_error"]["calendario"] = falla
+            elif "registros" in res["calendario"]:
+                res["hechas"].append("calendario")
         res["espn"] = self._calendario_espn(st, forzar=True)          # Liguilla, fechas tentativas y resultados que football-data no trae
         return res
 
@@ -269,7 +385,7 @@ class Pipeline:
         d1 = st.ahora.date() + timedelta(days=1)
         r = self._obtener(Capacidad.CALENDARIO, Solicitud(Capacidad.CALENDARIO, "EPL", desde=d0, hasta=d1))
         if r is None or not r.datos:                          # seis días sin un partido en el mundo no son un calendario
-            return {"estado": "sin datos: la fatiga del CRS usa solo los partidos ya guardados"}
+            return {"falla": None if r is None or r.por_plan else r.falla, "estado": "sin datos: la fatiga del CRS usa solo los partidos ya guardados"}
         ids_liga = {str(l["api_football_id"]) for l in st.ligas.values() if l["api_football_id"]}
         n = 0
         for c in r.datos:
@@ -306,81 +422,91 @@ class Pipeline:
                 "alpha": hp.get("alpha", {}), "motivo": hp.get("motivo")}
 
     def _etapa_lesiones(self, st: Estado) -> dict:
-        res = {"bajas": 0, "partidos": 0, "sin_datos": 0, "produccion_jugadores": 0}
+        res = {"bajas": 0, "partidos": 0, "sin_datos": 0, "produccion_jugadores": 0, "avisos": [], "con_error": {},
+               "hechas": sorted(self._hechas_hoy(st, "lesiones"))}
         prod = {}
         for codigo in self.cfg["contexto"]["ligas_con_ajuste"]:
             if codigo not in self.cfg["ligas_activas"]:
                 continue
             liga = st.ligas[codigo]
             temporada = repo.temporada_de(liga, st.ahora)
-            r = self._obtener(Capacidad.XG_JUGADORES, Solicitud(Capacidad.XG_JUGADORES, codigo, temporada=temporada))
-            for j in (r.datos if r else []):
-                eid = st.resolver.resolver(r.proveedor, j.equipo.split(",")[-1].strip(), liga["id"])
-                if eid is None:
-                    continue
-                jid = st.conn.execute("""
-                    INSERT INTO jugadores (nombre, equipo_id, understat_id) VALUES (%s, %s, %s)
-                    ON CONFLICT (understat_id) DO UPDATE SET equipo_id = EXCLUDED.equipo_id, nombre = EXCLUDED.nombre
-                    RETURNING id""", (j.jugador, eid, j.id_externo)).fetchone()["id"]
-                st.conn.execute("""
-                    INSERT INTO jugador_produccion (jugador_id, equipo_id, temporada, fuente, minutos, xg, xa, partidos, tiros)
-                    VALUES (%s, %s, %s, 'understat', %s, %s, %s, %s, %s)
-                    ON CONFLICT (jugador_id, equipo_id, temporada, fuente)
-                    DO UPDATE SET minutos = EXCLUDED.minutos, xg = EXCLUDED.xg, xa = EXCLUDED.xa,
-                                  partidos = COALESCE(EXCLUDED.partidos, jugador_produccion.partidos),
-                                  tiros = COALESCE(EXCLUDED.tiros, jugador_produccion.tiros)""",
-                                (jid, eid, temporada, j.minutos, j.xg, j.xa, getattr(j, "partidos", None), getattr(j, "tiros", None)))
-                prod.setdefault((eid, temporada), []).append((j.jugador, j.minutos, j.xg, j.xa))
-                res["produccion_jugadores"] += 1
+            suya: dict = {}
+            with _xg_aparte(st, res["avisos"], f"xG de jugadores {codigo}"):
+                r = self._obtener(Capacidad.XG_JUGADORES, Solicitud(Capacidad.XG_JUGADORES, codigo, temporada=temporada))
+                if intentos := _avisar_xg(res["avisos"], r):
+                    res.setdefault("intentos_xg", {})[codigo] = intentos
+                for j in (r.datos if r else []):
+                    eid = st.resolver.resolver(r.proveedor, j.equipo.split(",")[-1].strip(), liga["id"])
+                    if eid is None:
+                        continue
+                    jid = st.conn.execute("""
+                        INSERT INTO jugadores (nombre, equipo_id, understat_id) VALUES (%s, %s, %s)
+                        ON CONFLICT (understat_id) DO UPDATE SET equipo_id = EXCLUDED.equipo_id, nombre = EXCLUDED.nombre
+                        RETURNING id""", (j.jugador, eid, j.id_externo)).fetchone()["id"]
+                    st.conn.execute("""
+                        INSERT INTO jugador_produccion (jugador_id, equipo_id, temporada, fuente, minutos, xg, xa, partidos, tiros)
+                        VALUES (%s, %s, %s, 'understat', %s, %s, %s, %s, %s)
+                        ON CONFLICT (jugador_id, equipo_id, temporada, fuente)
+                        DO UPDATE SET minutos = EXCLUDED.minutos, xg = EXCLUDED.xg, xa = EXCLUDED.xa,
+                                      partidos = COALESCE(EXCLUDED.partidos, jugador_produccion.partidos),
+                                      tiros = COALESCE(EXCLUDED.tiros, jugador_produccion.tiros)""",
+                                    (jid, eid, temporada, j.minutos, j.xg, j.xa, getattr(j, "partidos", None), getattr(j, "tiros", None)))
+                    suya.setdefault((eid, temporada), []).append((j.jugador, j.minutos, j.xg, j.xa))
+                prod.update(suya)
+                res["produccion_jugadores"] += sum(len(x) for x in suya.values())
         c = self.cfg["contexto"]
-        for p in repo.partidos_de_dias(st.conn, st.dias()):
-            if not p["api_football_id"]:
-                continue
-            r = self._obtener(Capacidad.LESIONES, Solicitud(Capacidad.LESIONES, p["liga"],
-                                                            ids_partido={"api_football": str(p["api_football_id"])}))
-            if r is None or r.calidad is Calidad.SIN_DATOS:
-                res["sin_datos"] += 1
-                continue
-            st.conn.execute("UPDATE contexto_lesiones SET vigente = false WHERE partido_id = %s", (p["id"],))
-            res["partidos"] += 1
-            for b in r.datos:
-                eid = st.resolver.resolver(r.proveedor, b.equipo, p["liga_id"])
-                if eid not in (p["local_id"], p["visitante_id"]):
-                    continue
-                part = None
-                jugadores = prod.get((eid, p["temporada"]), [])
-                total = sum(x[2] + x[3] for x in jugadores)
-                nombre = emparejar_jugador(b.jugador, [x[0] for x in jugadores], c["similitud_min_jugador"])
-                if nombre and total > 0:
-                    x = next(x for x in jugadores if x[0] == nombre)
-                    part = (x[2] + x[3]) / total
-                st.conn.execute("""
-                    INSERT INTO contexto_lesiones (partido_id, equipo_id, jugador_nombre, tipo, motivo, fuente,
-                        capturado_en, participacion, base_participacion)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                                (p["id"], eid, b.jugador, b.tipo, b.motivo, r.proveedor, st.ahora, part,
-                                 "xg_xa" if part is not None else None))
-                res["bajas"] += 1
+        for p, clave in _por_pedir(res, repo.partidos_de_dias(st.conn, st.dias())):
+            r = n = None
+            with por_separado(st, res["con_error"], clave):
+                r = self._obtener(Capacidad.LESIONES, Solicitud(Capacidad.LESIONES, p["liga"],
+                                                                ids_partido={"api_football": str(p["api_football_id"])}))
+                if r is not None and r.calidad is not Calidad.SIN_DATOS:
+                    llego, n = self.reloj(), 0
+                    st.conn.execute("UPDATE contexto_lesiones SET vigente = false WHERE partido_id = %s", (p["id"],))
+                    for b in r.datos:
+                        eid = st.resolver.resolver(r.proveedor, b.equipo, p["liga_id"])
+                        if eid not in (p["local_id"], p["visitante_id"]):
+                            continue
+                        part = None
+                        jugadores = prod.get((eid, p["temporada"]), [])
+                        total = sum(x[2] + x[3] for x in jugadores)
+                        nombre = emparejar_jugador(b.jugador, [x[0] for x in jugadores], c["similitud_min_jugador"])
+                        if nombre and total > 0:
+                            x = next(x for x in jugadores if x[0] == nombre)
+                            part = (x[2] + x[3]) / total
+                        st.conn.execute("""
+                            INSERT INTO contexto_lesiones (partido_id, equipo_id, jugador_nombre, tipo, motivo, fuente,
+                                capturado_en, participacion, base_participacion)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                                        (p["id"], eid, b.jugador, b.tipo, b.motivo, r.proveedor, llego, part,
+                                         "xg_xa" if part is not None else None))
+                        n += 1
+            if _anotar_partido(res, clave, r):
+                res["sin_datos" if n is None else "partidos"] += 1
+                res["bajas"] += n or 0
         return res
 
     def _etapa_alineaciones(self, st: Estado) -> dict:
-        res = {"partidos": 0, "jugadores": 0}
-        for p in repo.partidos_de_dias(st.conn, st.dias()):
-            if not p["api_football_id"] or p["inicio"] - st.ahora > timedelta(hours=2):
-                continue
-            r = self._obtener(Capacidad.ALINEACIONES, Solicitud(Capacidad.ALINEACIONES, p["liga"],
-                                                                ids_partido={"api_football": str(p["api_football_id"])}))
-            if r is None or not r.datos:
-                continue
-            res["partidos"] += 1
-            for a in r.datos:
-                eid = st.resolver.resolver(r.proveedor, a.equipo, p["liga_id"])
-                if eid not in (p["local_id"], p["visitante_id"]):
-                    continue
-                st.conn.execute("""INSERT INTO alineaciones (partido_id, equipo_id, jugador_nombre, titular, confirmada,
-                                   fuente, capturada_en) VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
-                                (p["id"], eid, a.jugador, a.titular, a.confirmada, r.proveedor, st.ahora))
-                res["jugadores"] += 1
+        res = {"partidos": 0, "jugadores": 0, "avisos": [], "con_error": {}, "hechas": sorted(self._hechas_hoy(st, "alineaciones"))}
+        cerca = [p for p in repo.partidos_de_dias(st.conn, st.dias()) if p["inicio"] - st.ahora <= timedelta(hours=2)]
+        for p, clave in _por_pedir(res, cerca):
+            r = n = None
+            with por_separado(st, res["con_error"], clave):
+                r = self._obtener(Capacidad.ALINEACIONES, Solicitud(Capacidad.ALINEACIONES, p["liga"],
+                                                                    ids_partido={"api_football": str(p["api_football_id"])}))
+                if r is not None and r.datos:
+                    llego, n = self.reloj(), 0
+                    for a in r.datos:
+                        eid = st.resolver.resolver(r.proveedor, a.equipo, p["liga_id"])
+                        if eid not in (p["local_id"], p["visitante_id"]):
+                            continue
+                        st.conn.execute("""INSERT INTO alineaciones (partido_id, equipo_id, jugador_nombre, titular, confirmada,
+                                           fuente, capturada_en) VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                                        (p["id"], eid, a.jugador, a.titular, a.confirmada, r.proveedor, llego))
+                        n += 1
+            if _anotar_partido(res, clave, r) and n is not None:
+                res["partidos"] += 1
+                res["jugadores"] += n
         res["nota"] = "las alineaciones se guardan y avisan en el panel (titulares habituales ausentes); no modifican las probabilidades"
         cal = self._calendario_espn(st)                               # cada `calendario_espn.refresco_h` (el job pasa cada 10 min)
         if cal is not None:
@@ -388,22 +514,18 @@ class Pipeline:
         a = (self.cfg.get("alineaciones") or {}).get("espn") or {}
         if self.espn is not None and a.get("activo", True):
             from golmodel.servicios import alineaciones as _al
-            try:
-                with st.conn.transaction():
-                    res["espn"] = _al.sincronizar(st.conn, self.espn, st.ahora, ventana_min=float(a.get("ventana_min", 100)),
-                                                  horizonte_h=float(a.get("horizonte_h", 36)))
-            except Exception as e:                                # noqa: BLE001 — ESPN es opcional: no tumba la etapa
-                res["espn"] = {"error": f"{type(e).__name__}: {e}"[:200]}
+            with por_separado(st, res["con_error"], "ESPN"):      # que no conteste no llega aquí: lo cuenta en `errores`
+                res["espn"] = _al.sincronizar(st.conn, self.espn, st.ahora, ventana_min=float(a.get("ventana_min", 100)),
+                                              horizonte_h=float(a.get("horizonte_h", 36)))
+                res["con_error"].update({f"ESPN {clave}": motivo for clave, motivo in res["espn"].pop("rechazados").items()})
         f = (self.cfg.get("alineaciones") or {}).get("fotmob") or {}
         if self.fotmob is not None and f.get("activo", True):
             from golmodel.servicios import alineaciones as _al
-            try:
-                with st.conn.transaction():
-                    res["fotmob"] = _al.sincronizar_fotmob(st.conn, self.fotmob, st.ahora, horizonte_h=float(f.get("horizonte_h", 48)),
-                                                           refresco_min=float(f.get("refresco_min", 180)),
-                                                           refresco_cerca_min=float(f.get("refresco_cerca_min", 30)), reloj=self.reloj)
-            except Exception as e:                                # noqa: BLE001 — FotMob es opcional
-                res["fotmob"] = {"error": f"{type(e).__name__}: {e}"[:200]}
+            with por_separado(st, res["con_error"], "FotMob"):
+                res["fotmob"] = _al.sincronizar_fotmob(st.conn, self.fotmob, st.ahora, horizonte_h=float(f.get("horizonte_h", 48)),
+                                                       refresco_min=float(f.get("refresco_min", 180)),
+                                                       refresco_cerca_min=float(f.get("refresco_cerca_min", 30)), reloj=self.reloj)
+                res["con_error"].update({f"FotMob {clave}": motivo for clave, motivo in res["fotmob"].pop("rechazados").items()})
         return res
 
     def _partidos_previa(self, partidos: list[dict], ahora: datetime) -> list[dict]:
@@ -434,10 +556,12 @@ class Pipeline:
             res = self._etapa_cuotas(st, partidos=[p for p in proximos if not p.get("solo_mercado")])
             if any(p.get("solo_mercado") for p in proximos):     # Champions y demás competiciones solo-mercado
                 res["mercado"] = self._competiciones_mercado(st)
-                _avisar_pendientes(res)
+                _sumar_mercado(res)
             res["partidos_previa"] = len(proximos)
             return res
-        res = {"cuotas": 0, "en_vivo": 0, "sin_partido": 0, "avisos": [], "calidad": {}}      # en_vivo: precios de partidos ya empezados, no se guardan
+        res = {"cuotas": 0, "en_vivo": 0, "sin_partido": 0, "avisos": [], "calidad": {}, "con_error": {}}      # en_vivo: precios de partidos ya empezados, no se guardan
+        if cap not in self.cadenas and (self.cfg.get("cadenas") or {}).get(cap.value):
+            res["con_error"][cap.value] = "ningún proveedor de la lista tiene llave"
         hoy = st.hoy()
         ligas_obj = {p["liga"] for p in (partidos if partidos is not None else repo.partidos_de_dias(st.conn, st.dias()))
                      if not p.get("solo_mercado")}
@@ -446,43 +570,53 @@ class Pipeline:
                                  "(así no se gastan créditos).")
         ids_nuevos: dict[int, str] = {}                           # se fijan al final: hacerlo aparta el partido hasta que termina la etapa
         for codigo in sorted(ligas_obj):
+            suyo = {"cuotas": 0, "en_vivo": 0, "sin_partido": 0}
+            ids_suyos: dict[int, str] = {}
             liga = st.ligas[codigo]
-            ids = ",".join(p["odds_api_id"] for p in partidos or [] if p.get("odds_api_id")) or None
-            sol = Solicitud(cap, codigo, temporada=repo.temporada_de(liga, st.ahora), desde=hoy, hasta=hoy + timedelta(days=max(self.cfg["recalculo"]["dias"])),
-                            ids_partido={"odds_api": ids} if ids else {}, para_cierre=cap is Capacidad.CUOTAS_CIERRE)
-            r = self._obtener(cap, sol)
-            if r is None:
+            with por_separado(st, res["con_error"], codigo):
+                ids = ",".join(p["odds_api_id"] for p in partidos or [] if p.get("odds_api_id")) or None
+                sol = Solicitud(cap, codigo, temporada=repo.temporada_de(liga, st.ahora), desde=hoy, hasta=hoy + timedelta(days=max(self.cfg["recalculo"]["dias"])),
+                                ids_partido={"odds_api": ids} if ids else {}, para_cierre=cap is Capacidad.CUOTAS_CIERRE)
+                r = self._obtener(cap, sol)
+                if r is None:
+                    continue
+                res["avisos"] += r.avisos
+                grupos: dict = defaultdict(list)
+                for q in r.datos:
+                    if not q.local and q.id_partido_externo and r.proveedor == "api_football":
+                        p = st.conn.execute("SELECT * FROM partidos WHERE api_football_id = %s",
+                                            (int(q.id_partido_externo),)).fetchone()
+                    else:
+                        lid = st.resolver.resolver(r.proveedor, q.local, liga["id"])
+                        vid = st.resolver.resolver(r.proveedor, q.visitante, liga["id"])
+                        p = repo.buscar_partido(st.conn, liga["id"], lid, vid, q.inicio or st.ahora) if lid and vid else None
+                    if p is None:
+                        suyo["sin_partido"] += 1
+                        detalle = res.setdefault("sin_partido_detalle", [])
+                        resumen = f"{codigo}: {q.local} vs {q.visitante}"
+                        if len(detalle) < 30 and resumen not in detalle:
+                            detalle.append(resumen)                         # visible en el resumen de la etapa: qué eventos no encontraron su partido
+                        continue
+                    if q.id_partido_externo and r.proveedor == "odds_api" and not p["odds_api_id"]:
+                        ids_suyos.setdefault(p["id"], q.id_partido_externo)
+                    if tipo == "actual" and repo.ya_empezo(p["inicio"], q.capturada_en, p["estado"]):
+                        suyo["en_vivo"] += 1
+                        continue
+                    grupos[(p["id"], q.casa, q.capturada_en)].append((q.seleccion, q.cuota))
+                for (pid, casa, capt), filas in grupos.items():
+                    repo.insertar_cuotas(st.conn, pid, repo.casa_id(st.conn, casa), filas, tipo, r.proveedor, capt)
+                    suyo["cuotas"] += len(filas)
+            if codigo in res["con_error"]:                        # lo que se deshizo no se cuenta
                 continue
+            for k, n in suyo.items():
+                res[k] += n
+            ids_nuevos.update(ids_suyos)
             res["calidad"][codigo] = r.calidad.value
-            res["avisos"] += r.avisos
-            grupos: dict = defaultdict(list)
-            for q in r.datos:
-                if not q.local and q.id_partido_externo and r.proveedor == "api_football":
-                    p = st.conn.execute("SELECT * FROM partidos WHERE api_football_id = %s",
-                                        (int(q.id_partido_externo),)).fetchone()
-                else:
-                    lid = st.resolver.resolver(r.proveedor, q.local, liga["id"])
-                    vid = st.resolver.resolver(r.proveedor, q.visitante, liga["id"])
-                    p = repo.buscar_partido(st.conn, liga["id"], lid, vid, q.inicio or st.ahora) if lid and vid else None
-                if p is None:
-                    res["sin_partido"] += 1
-                    detalle = res.setdefault("sin_partido_detalle", [])
-                    resumen = f"{codigo}: {q.local} vs {q.visitante}"
-                    if len(detalle) < 30 and resumen not in detalle:
-                        detalle.append(resumen)                         # visible en el resumen de la etapa: qué eventos no encontraron su partido
-                    continue
-                if q.id_partido_externo and r.proveedor == "odds_api" and not p["odds_api_id"]:
-                    ids_nuevos.setdefault(p["id"], q.id_partido_externo)
-                if tipo == "actual" and repo.ya_empezo(p["inicio"], q.capturada_en, p["estado"]):
-                    res["en_vivo"] += 1
-                    continue
-                grupos[(p["id"], q.casa, q.capturada_en)].append((q.seleccion, q.cuota))
-            for (pid, casa, capt), filas in grupos.items():
-                repo.insertar_cuotas(st.conn, pid, repo.casa_id(st.conn, casa), filas, tipo, r.proveedor, capt)
-                res["cuotas"] += len(filas)
+            if r.calidad is Calidad.SIN_DATOS and r.falla:
+                res["con_error"][codigo] = r.falla
         if partidos is None and tipo == "actual" and cap is Capacidad.CUOTAS:
             res["mercado"] = self._competiciones_mercado(st)
-            _avisar_pendientes(res)
+            _sumar_mercado(res)
         if quedan := repo.fijar_ids_externos(st.conn, "odds_api", ids_nuevos, self.cfg["db"]["limites"]["candado_s"]):
             res["ids_pendientes"] = quedan                        # otra sesión tenía ocupado un partido: se fijan en la siguiente
         return res
@@ -492,7 +626,7 @@ class Pipeline:
         Descubrimiento y calendario son gratis; solo se piden cuotas (2 créditos) de las que tienen partidos."""
         cm = self.cfg.get("competiciones_mercado") or {}
         prov = self._proveedor_mercado()
-        res = {"competiciones": 0, "partidos": 0, "cuotas": 0, "en_vivo": 0, "creditos": 0, "avisos": []}
+        res = {"competiciones": 0, "partidos": 0, "cuotas": 0, "en_vivo": 0, "creditos": 0, "avisos": [], "con_error": {}}
         if not cm.get("activo") or prov is None:
             return res
         try:
@@ -518,31 +652,41 @@ class Pipeline:
                 res["avisos"].append(f"{d.get('title', d['key'])}: {type(e).__name__}")
                 continue
             res["creditos"] += costo_por
-            liga = repo.asegurar_liga_mercado(st.conn, d["key"], d.get("title") or d["key"])
-            res["competiciones"] += 1
-            vistos: set[int] = set()
-            grupos: dict = defaultdict(list)
-            for q in cuotas:
-                lid = repo.equipo_mercado(st.conn, liga["id"], q.local, cache)
-                vid = repo.equipo_mercado(st.conn, liga["id"], q.visitante, cache)
-                pid, accion = repo.upsert_partido(st.conn, liga, PartidoExterno(
-                    "odds_api", liga["codigo"], q.inicio, q.local, q.visitante, "programado", id_externo=q.id_partido_externo),
-                    lid, vid)
-                if pid not in vistos:
-                    vistos.add(pid)
-                    res["partidos"] += 1
-                grupos[(pid, q.casa, q.capturada_en)].append((q.seleccion, q.cuota))
-            partidos = {p["id"]: p for p in st.conn.execute("SELECT id, inicio, estado FROM partidos WHERE id = ANY(%s)", (list(vistos),))}
-            for (pid, casa, capt), filas in grupos.items():
-                if repo.ya_empezo(partidos[pid]["inicio"], capt, partidos[pid]["estado"]):
-                    res["en_vivo"] += len(filas)
-                    continue
-                repo.insertar_cuotas(st.conn, pid, repo.casa_id(st.conn, casa), filas, "actual", "odds_api", capt)
-                res["cuotas"] += len(filas)
-        res["resultados"] = self._resultados_selecciones(st, prov, deportes, cm, cache)
+            suyo = {"competiciones": 1, "partidos": 0, "cuotas": 0, "en_vivo": 0}
+            with por_separado(st, res["con_error"], d["key"]):
+                self._guardar_competicion(st, d, cuotas, suyo, cache)
+            if d["key"] in res["con_error"]:
+                cache.clear()                                     # puede traer equipos que se deshicieron
+                continue
+            for k, n in suyo.items():
+                res[k] += n
+        res["resultados"] = self._resultados_selecciones(st, prov, deportes, cm, cache, res["con_error"])
         return res
 
-    def _resultados_selecciones(self, st: Estado, prov, deportes: list[dict], cm: dict, cache: dict) -> dict:
+    def _guardar_competicion(self, st: Estado, d: dict, cuotas: list, suyo: dict, cache: dict) -> None:
+        """Partidos y cuotas de una competición. suyo: sus cuentas; solo valen si queda guardada."""
+        liga = repo.asegurar_liga_mercado(st.conn, d["key"], d.get("title") or d["key"])
+        vistos: set[int] = set()
+        grupos: dict = defaultdict(list)
+        for q in cuotas:
+            lid = repo.equipo_mercado(st.conn, liga["id"], q.local, cache)
+            vid = repo.equipo_mercado(st.conn, liga["id"], q.visitante, cache)
+            pid, accion = repo.upsert_partido(st.conn, liga, PartidoExterno(
+                "odds_api", liga["codigo"], q.inicio, q.local, q.visitante, "programado", id_externo=q.id_partido_externo),
+                lid, vid)
+            if pid not in vistos:
+                vistos.add(pid)
+                suyo["partidos"] += 1
+            grupos[(pid, q.casa, q.capturada_en)].append((q.seleccion, q.cuota))
+        partidos = {p["id"]: p for p in st.conn.execute("SELECT id, inicio, estado FROM partidos WHERE id = ANY(%s)", (list(vistos),))}
+        for (pid, casa, capt), filas in grupos.items():
+            if repo.ya_empezo(partidos[pid]["inicio"], capt, partidos[pid]["estado"]):
+                suyo["en_vivo"] += len(filas)
+                continue
+            repo.insertar_cuotas(st.conn, pid, repo.casa_id(st.conn, casa), filas, "actual", "odds_api", capt)
+            suyo["cuotas"] += len(filas)
+
+    def _resultados_selecciones(self, st: Estado, prov, deportes: list[dict], cm: dict, cache: dict, con_error: dict[str, str]) -> dict:
         """Marcadores de /scores (2 créditos por consulta, con su propio tope) de las competiciones «solo mercado» con partidos jugados sin
         resultado y de las de SELECCIONES activas. Una competición que cerró su fase deja de salir en `deportes`: si tiene pendientes se
         consulta igual. /scores solo trae los últimos `DIAS_SCORES` días: lo más viejo no se paga aquí, lo busca `calendario_espn` donde ESPN
@@ -575,12 +719,18 @@ class Pipeline:
                 continue
             if not partidos:
                 continue
-            liga = repo.asegurar_liga_mercado(st.conn, k, titulos.get(k, k))
-            for p in partidos:
-                lid = repo.equipo_mercado(st.conn, liga["id"], p.local, cache)
-                vid = repo.equipo_mercado(st.conn, liga["id"], p.visitante, cache)
-                _, accion = repo.upsert_partido(st.conn, liga, p, lid, vid)
-                res["guardados"] += accion in ("resultado", "nuevo")
+            guardados, fallos = 0, {}
+            with por_separado(st, fallos, k):
+                liga = repo.asegurar_liga_mercado(st.conn, k, titulos.get(k, k))
+                for p in partidos:
+                    lid = repo.equipo_mercado(st.conn, liga["id"], p.local, cache)
+                    vid = repo.equipo_mercado(st.conn, liga["id"], p.visitante, cache)
+                    _, accion = repo.upsert_partido(st.conn, liga, p, lid, vid)
+                    guardados += accion in ("resultado", "nuevo")
+            if fallos:                                            # sus cuotas pudieron guardarse: lo que se deshizo son los marcadores
+                con_error[f"marcadores de {k}"] = fallos[k]
+                continue
+            res["guardados"] += guardados
         quedan = pendientes()
         res["pendientes"] = len(quedan)
         res["sin_consultar"] = sorted({p["clave"] or p["codigo"] for p in quedan} - consultadas)
