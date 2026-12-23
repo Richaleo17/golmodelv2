@@ -27,10 +27,13 @@ from decimal import Decimal
 
 from psycopg.types.json import Jsonb
 
+from golmodel import db
+
 log = logging.getLogger("golmodel.usuarios")
 
 ALFABETO = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"        # sin 0/O, 1/I/L: se dicta y se teclea sin confusiones
 LARGO_CODIGO = 12                                    # ≈ 59 bits: no se adivina ni se fuerza
+ESPERA_S = db.CONEXION_S                             # lo más que `Control` espera a la base en cada paso: corre antes de atender la petición
 
 
 def generar_codigo() -> str:
@@ -179,8 +182,7 @@ class Control:
         self._candado = threading.Lock()
 
     def _conectar(self):
-        from golmodel import db
-        return db.conectar(self.dsn)
+        return db.conectar(self.dsn, sentencia_s=ESPERA_S, candado_s=ESPERA_S)
 
     def invalidar(self, uid: int | None = None) -> None:
         """Lo guardado de esa persona (o de todas) ya no vale. Se llama después de confirmar el cambio en la base."""

@@ -57,7 +57,7 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `selecciones` | nadie en Python: solo `db/schema.sql` | — |
 | Cuotas | `cuotas`, `casas_apuestas` | `repositorio.py` | — |
 | | `cuotas_sgp` | `repositorio.py` | — |
-| | `cierres_programados` | `servicios/prediccion.py` (programa) y `jobs/cierre.py` (marca). Objetivo: `servicios/cierre.py` en lugar de `jobs/cierre.py` | — |
+| | `cierres_programados` | `servicios/prediccion.py` (programa) y `servicios/cierre.py` (reclama y marca) | — |
 | Modelo | `versiones_modelo`, `parametros_liga`, `parametros_equipo` | `servicios/modelo.py` | — |
 | | `predicciones`, `predicciones_seleccion` | `servicios/prediccion.py` | — |
 | | `calibracion_kpi` | `servicios/calibracion_kpi.py` | — |
@@ -120,11 +120,11 @@ Notas:
 
 | Quién | Conexión | Quién confirma |
 |---|---|---|
-| Petición de la API | una por petición (`api/main.py::conexion`) | la entrada, al terminar bien |
+| Petición de la API | una por petición, con límites (`api/main.py::conexion`) | la entrada, con la respuesta ya armada y antes de enviarla (regla 6) |
 | Pipeline | una de trabajo y una dedicada al candado (`db.py::bloqueo`) | el orquestador, tras cada etapa; deshace la etapa que falla y sigue. En el recálculo, cada partido va en su propio punto de guardado |
 | Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NBA y el registro de parlays quedan completos o no quedan. En NFL y tenis, que bajan datos durante minutos, `jobs/deportes.py` confirma además cada etapa (regla 1) |
-| Registro de accesos (`usuarios.py::Control`) | una por fila, que abre y cierra ahí mismo | su propio `with conn.transaction():` |
-| Proceso de cierre | una por ciclo | la entrada, al terminar el ciclo. Cada partido va en su propio punto de guardado: si uno falla, se deshace solo ese |
+| Registro de accesos (`usuarios.py::Control`) | una por fila, que abre y cierra ahí mismo, con límite de 10 s | su propio `with conn.transaction():` |
+| Proceso de cierre | por vuelta, una de trabajo y una dedicada al candado | la entrada, tras cada reclamo y cada resultado (regla 1). Nada queda abierto mientras contesta el proveedor; si un cierre falla, se deshace solo ese |
 | Registrador de llamadas | una por proceso, en `autocommit`, con plazo de 3 s; se abre de nuevo si se corta ([04](04_procesos.md)) | cada inserción sola |
 | Diagnóstico | una por petición | reservado (regla 4) |
 
@@ -141,7 +141,23 @@ Reglas:
    `scripts/demo_simulado.py` abre la suya, porque crea la base de la demostración.
 3. **Los candados son de la base**, nunca en memoria. La tabla de números está en [04_procesos.md](04_procesos.md).
 4. **El servicio de diagnóstico es de solo consulta**, con consultas fijas. Estado: reservado.
-5. **(objetivo)** Las sentencias y las conexiones tienen tiempo límite.
+5. **Una persona no espera a la base sin límite.** Conectar espera a lo más 10 s (`db.py::CONEXION_S`), sea quien sea. En una
+   petición de la API, además, una sentencia dura a lo más 120 s y espera a lo más 10 s un dato que otro está cambiando
+   (`db.limites` en `config/config.yaml`; `db.py::conectar` los recibe como `sentencia_s` y `candado_s`). Si la base ni
+   siquiera contesta para cortarla, se deja de esperar 2 s después. Al pasarse, la persona recibe un 503 que dice qué pasó
+   (`limites.py::error_de_espera`) y en el registro del servidor queda «la base tardó de más», con la ruta.
+   - **El pipeline, los trabajos, las migraciones y los scripts no llevan límite por sentencia**, ni nadie lleva
+     `idle_in_transaction_session_timeout`: el reajuste calibra varios minutos dentro de una transacción.
+   - Un trabajo que solo necesita no quedarse esperando una fila usa `db.py::espera_corta`. Así fija la etapa de cuotas el
+     id que el proveedor da a cada partido, al terminar de consultar: fijarlo aparta el partido hasta que la etapa confirma.
+     Si está ocupado, o si las dos sesiones se esperan entre sí, queda para la siguiente corrida (`ids_pendientes` en el
+     resumen).
+6. **Primero se confirma y después se responde.** En toda ruta, una dependencia con `yield` termina con la respuesta ya
+   armada y antes de enviarla (`limites.py::Ruta`). Si confirmar falla, la persona recibe un error; si lo que falla es armar
+   la respuesta, no se guarda nada. Una ruta confirma por su cuenta solo cuando otro tiene que ver el cambio antes de que
+   termine: un trabajo de fondo que lee su fila, o la caché de sesiones.
+7. **El error de `db.py::conectar` no repite nada de la dirección.** Dice el tipo, el motivo si es uno de `db.py::MOTIVOS` y
+   «revisa DATABASE_URL». Una dirección mal escrita es `ProgrammingError`; una base que no responde, `OperationalError`.
 
 ## R19 · Esquema y migraciones
 - El esquema base es `db/schema.sql` + `db/seed.sql`. Lo crea Docker en local y `scripts/iniciar_nube.py` en Render si

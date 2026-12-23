@@ -58,7 +58,8 @@ def con(base):
 
 
 class Puente:
-    """Lleva la conexión a la base y la corta cuando se le pide. `modo`: 'pasa', 'caida' (cuelga al llegar) o 'mudo' (acepta y no contesta)."""
+    """Lleva la conexión a la base y la corta cuando se le pide. `modo`: 'pasa', 'caida' (cuelga al llegar), 'mudo' (acepta y no contesta) o
+    'congelada' (igual, y las que ya estaban siguen abiertas sin que llegue nada hasta que vuelva)."""
 
     def __init__(self, base: str):
         self._real = conninfo_to_dict(base)
@@ -99,6 +100,8 @@ class Puente:
                         cliente.close()
                         servidor.close()
                         return
+                    while self.modo == "congelada":
+                        time.sleep(0.02)
                     (servidor if de is cliente else cliente).sendall(datos)
 
     def tirar(self, modo="caida"):
@@ -231,6 +234,20 @@ def test_una_base_que_no_contesta_no_frena_las_llamadas(con, puente):
     assert len(anotar.pendientes()) == 100
 
 
+def test_una_base_congelada_no_detiene_a_quien_escribe(con, puente):
+    """La sesión sigue abierta y la base no corta nada: el plazo lo pone este lado. Al volver, la que se quedó a medias no se repite."""
+    anotar = repo.registrador_api(puente.dsn)
+    anotar("odds_api", "/antes", 1, 200, None)
+    puente.modo = "congelada"
+    t = time.monotonic()
+    anotar("odds_api", "/a_medias", 5, 200, None)
+    assert time.monotonic() - t < 5 * repo.PLAZO_S and len(anotar.pendientes()) == 1
+    puente.modo = "pasa"
+    ya(anotar)
+    anotar("odds_api", "/despues", 1, 200, None)
+    assert [(f["endpoint"], f["costo"]) for f in filas(con)] == [("/antes", 1), ("/a_medias", 5), ("/despues", 1)] and anotar.pendientes() == []
+
+
 def test_una_tabla_bloqueada_solo_la_espera_uno_y_con_plazo(base, con, monkeypatch):
     anotar = repo.registrador_api(base)
     anotar("odds_api", "/antes", 1, 200, None)
@@ -324,7 +341,31 @@ def test_la_ruta_de_estado_pasa_el_registrador(con, puente, monkeypatch):
     assert e["consumo_api"]["odds_api"]["usado"] == 9 and any("sin anotar" in a for a in e["alertas"])
 
 
+def test_al_fallar_queda_en_el_registro_todo_lo_que_espera(con, puente, caplog):
+    """También lo de quien solo dejó su fila porque otro estaba escribiendo. Cada una se dice una vez; sin costo no hace falta."""
+    anotar = repo.registrador_api(puente.dsn)
+    with anotar._turno:
+        for ruta, costo in (("/uno", 10), ("/dos", 20), ("/gratis", 0)):
+            anotar("odds_api", ruta, costo, 200, None)
+    assert "sin anotar" not in caplog.text
+    puente.tirar()
+    anotar.vaciar()
+    anotar("odds_api", "/tres", 30, 200, None)
+    ya(anotar)
+    assert [m.split("odds_api ")[1].split(",")[0] for m in caplog.messages if m.startswith("Llamada sin anotar")] == ["/uno", "/dos", "/tres"]
+
+
 # ------------------------------------------------------------------ filas que la base no acepta
+def test_un_id_que_ya_es_de_otra_llamada_no_se_traga_la_fila(base, con):
+    """La secuencia puede ir atrás de la tabla, por ejemplo tras restaurar una copia."""
+    anotar = repo.registrador_api(base)
+    for ruta in ("/uno", "/dos"):
+        anotar("odds_api", ruta, 1, 200, None)
+    con.execute("SELECT setval('llamadas_api_id_seq', (SELECT min(id) FROM llamadas_api), false)")
+    anotar("odds_api", "/tres", 7, 200, None)
+    assert [(f["endpoint"], f["costo"]) for f in filas(con)] == [("/uno", 1), ("/dos", 1), ("/tres", 7)] and anotar.pendientes() == []
+
+
 def test_una_fila_rechazada_no_detiene_a_las_demas(base, con, caplog):
     anotar = repo.registrador_api(base)
     antes = anotar.rechazadas

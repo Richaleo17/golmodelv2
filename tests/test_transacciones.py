@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
@@ -13,10 +15,14 @@ from types import SimpleNamespace
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 
-from golmodel import db, migraciones, usuarios
+from golmodel import db, migraciones, repositorio as repo, usuarios
+from golmodel.api import main
 from golmodel.backtest.calibracion_tickets import VersionCalibradorTickets
-from golmodel.config import cargar
+from golmodel.config import cargar, config
+from golmodel.ingesta.pipeline import Estado, Pipeline
+from golmodel.ingesta.tipos import Calidad, Capacidad, CuotaExterna
 from golmodel.integracion import backtest_oos as bo
 from golmodel.jobs import automatico, deportes, trabajos
 from golmodel.motor_nfl import servicio as nfl
@@ -130,16 +136,19 @@ class FuenteTenis:
 
 
 class Mirada:
-    """Una fuente que, en cada descarga, anota lo que otra conexión ya ve guardado y las tablas que alguien tiene a medio escribir."""
+    """Una fuente que, en cada descarga, anota lo que otra conexión ya ve guardado y las tablas de la app que alguien tiene a medio escribir.
+    El mantenimiento de PostgreSQL no cuenta: corre cuando quiere, y aparta sus catálogos y a veces los índices de la app."""
 
     def __init__(self, fuente, c):
         self.fuente, self.c, self.visto = fuente, c, []
 
     def __getattr__(self, metodo):
         def descarga(*a):
-            medias = self.c.execute("""SELECT DISTINCT relation::regclass::text AS t FROM pg_locks WHERE locktype = 'relation' AND granted
-                                       AND mode = 'RowExclusiveLock' AND pid <> pg_backend_pid()
-                                       AND database = (SELECT oid FROM pg_database WHERE datname = current_database())""").fetchall()
+            medias = self.c.execute("""SELECT DISTINCT l.relation::regclass::text AS t FROM pg_locks l JOIN pg_class r ON r.oid = l.relation
+                                       JOIN pg_stat_activity a ON a.pid = l.pid AND a.backend_type = 'client backend'
+                                       WHERE l.locktype = 'relation' AND l.granted AND r.relnamespace = 'golmodel'::regnamespace
+                                       AND l.mode = 'RowExclusiveLock' AND l.pid <> pg_backend_pid()
+                                       AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())""").fetchall()
             self.visto.append((metodo, cuantas(self.c), [m["t"] for m in medias]))
             return getattr(self.fuente, metodo)(*a)
         return descarga
@@ -261,6 +270,18 @@ def test_cada_etapa_queda_guardada_antes_de_la_siguiente_descarga(correr, s, otr
         assert [v.get("tenis_eventos", 0) for v in al_pedir["eventos"]] == [0, 1] and {v["tenis_eventos"] for v in al_pedir["espn"]} == {2}
 
 
+def test_la_mirada_ve_lo_que_otra_sesion_deja_a_medias(conn, otra):
+    mirada = Mirada(SimpleNamespace(leer=lambda: None), otra)
+    mirada.leer()
+    conn.execute("INSERT INTO equipos (nombre, pais) VALUES ('A medias', 'x')")
+    conn.execute("LOCK TABLE pg_catalog.pg_statistic IN ROW EXCLUSIVE MODE")          # como el mantenimiento: no es de la app
+    mirada.leer()
+    conn.rollback()
+    mirada.leer()
+    antes, durante, despues = [set(medias) for *_, medias in mirada.visto]
+    assert antes == despues == set() and "equipos" in durante and "pg_statistic" not in durante
+
+
 # ------------------------------------------------------------------ los que siguen siendo todo o nada
 def test_nba_y_parlays_registro_son_todo_o_nada(correr, s, otra, monkeypatch):
     s.reloj = lambda: AHORA_NBA
@@ -340,3 +361,143 @@ def test_el_script_del_backtest_guarda_la_version(base, otra, resultado, monkeyp
     monkeypatch.setattr(bo, "reporte_md", lambda *a, **k: al_reportar.append(cuantas(otra)) or "")
     assert script.main(["--casa", "pinnacle", "--reporte", str(tmp_path / "r.md"), *opciones]) == 4
     assert al_reportar == [guardadas] and cuantas(otra) == guardadas                  # ya estaba guardada al escribir el reporte
+
+
+# ------------------------------------------------------------------ una petición no espera a la base sin tope
+@pytest.fixture
+def api(base, s, monkeypatch):
+    """La app sobre esa base, con límites de una prueba."""
+    for v in ("APP_PASSWORD", "APP_VIEWER_PASSWORD", "RENDER"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setitem(config()["db"], "limites", {"sentencia_s": 1, "candado_s": 0.5})
+    monkeypatch.setattr(main, "_servicio", s)
+    return TestClient(main.app, raise_server_exceptions=False)
+
+
+@pytest.fixture
+def partido(otra) -> int:
+    liga = otra.execute("SELECT id FROM ligas WHERE codigo = 'EPL'").fetchone()["id"]
+    a, b = (otra.execute("INSERT INTO equipos (nombre, pais) VALUES (%s, 'x') RETURNING id", (n,)).fetchone()["id"] for n in ("Uno", "Dos"))
+    return otra.execute("""INSERT INTO partidos (liga_id, temporada, inicio, local_id, visitante_id) VALUES (%s, '2026-2027', %s, %s, %s) RETURNING id""",
+                        (liga, AHORA + timedelta(days=1), a, b)).fetchone()["id"]
+
+
+def _se_corto(r, dice: str) -> None:
+    assert r.status_code == 503 and dice in r.json()["detail"], r.text
+    assert not any(x in r.text.lower() for x in ("statement", "timeout", "canceling", "psycopg", "select", "partidos"))
+
+
+def test_peticion_lenta_se_corta(api, conn, monkeypatch):
+    monkeypatch.setattr(vistas, "conflictos", lambda c: c.execute("SELECT pg_sleep(3)").fetchall())
+    _se_corto(api.get("/conflictos"), "tardó demasiado")
+    monkeypatch.setattr(vistas, "conflictos", lambda c: c.execute("SELECT 1 AS uno").fetchall())
+    assert api.get("/conflictos").json() == [{"uno": 1}]
+
+
+def test_una_captura_no_espera_sin_tope_a_un_partido_ocupado(api, conn, otra, partido):
+    pide = {"partido_id": partido, "seleccion": "1X2:1", "cuota": 2.0}
+    repo.fijar_id_externo(conn, partido, "odds_api", "ev1")                          # sin confirmar: el partido queda apartado
+    _se_corto(api.post("/cuotas/manual", json=pide), "no se guardó nada")
+    assert cuantas(otra, "cuotas", "acciones_admin") == {}
+    conn.commit()
+    assert api.post("/cuotas/manual", json=pide).status_code == 201
+    assert cuantas(otra, "cuotas", "acciones_admin") == {"cuotas": 1, "acciones_admin": 1}
+
+
+def test_un_codigo_que_no_se_alcanzo_a_revisar_no_es_incorrecto(api, conn, otra, monkeypatch):
+    persona = usuarios.crear(otra, "Ana")
+    monkeypatch.setenv("APP_PASSWORD", "clave-admin-1")
+    monkeypatch.setenv("APP_SECRET", "x" * 40)
+    conn.execute("UPDATE usuarios_app SET nota = 'x' WHERE id = %s", (persona["id"],))
+    _se_corto(api.post("/auth/login", json={"clave": persona["codigo"]}), "no se guardó nada")
+
+
+def test_los_limites_son_de_la_api_y_no_de_los_trabajos(base):
+    def topes(c):
+        return [c.execute("SELECT current_setting(%s) AS v", (n,)).fetchone()["v"]
+                for n in ("statement_timeout", "lock_timeout", "idle_in_transaction_session_timeout")]
+    with contextlib.closing(db.conectar(base)) as c:                                 # pipeline, jobs, migraciones y scripts
+        assert topes(c) == ["0", "0", "0"] and c.espera_s is None
+    with db.bloqueo(base) as c:
+        assert topes(c) == ["0", "0", "0"] and c.espera_s is None
+    with contextlib.closing(main._conectar(base)) as c:
+        assert topes(c) == ["2min", "10s", "0"] and c.espera_s > 120
+        c.rollback()
+        assert topes(c) == ["2min", "10s", "0"]                                      # deshacer una petición no quita el límite
+
+
+# ------------------------------------------------------------------ fijar el id de un partido
+def test_fijar_odds_api_id_no_espera_sin_tope(conn, otra, base, partido):
+    """Si otra sesión tiene el partido, se deja para la próxima: la etapa sigue, con lo suyo y sin quedarse el límite."""
+    conn.execute("INSERT INTO equipos (nombre, pais) VALUES ('De quien llama', 'x')")
+    with contextlib.closing(db.conectar(base)) as ocupa:
+        ocupa.execute("SELECT 1 FROM partidos WHERE id = %s FOR KEY SHARE", (partido,))
+        t = time.monotonic()
+        assert repo.fijar_ids_externos(conn, "odds_api", {partido: "ev1", partido + 1: "ev2"}, 0.5) == 2
+        assert time.monotonic() - t < 5
+    assert conn.execute("SELECT current_setting('lock_timeout') AS v").fetchone()["v"] == "0"
+    assert repo.fijar_ids_externos(conn, "odds_api", {partido: "ev1"}, 0.5) == 0
+    assert conn.execute("SELECT current_setting('lock_timeout') AS v").fetchone()["v"] == "0"
+    conn.commit()
+    assert otra.execute("SELECT odds_api_id FROM partidos WHERE id = %s", (partido,)).fetchone()["odds_api_id"] == "ev1"
+    assert otra.execute("SELECT 1 FROM equipos WHERE nombre = 'De quien llama'").fetchone()
+
+
+def test_dos_sesiones_cruzadas_fijan_lo_que_pueden(conn, otra, base, partido):
+    """Cada una tiene el partido que la otra quiere y la base saca a una del cruce: esa deja lo suyo para la próxima y conserva lo que ya llevaba."""
+    otro = otra.execute("""INSERT INTO partidos (liga_id, temporada, inicio, local_id, visitante_id)
+                           SELECT liga_id, temporada, inicio, visitante_id, local_id FROM partidos WHERE id = %s RETURNING id""", (partido,)).fetchone()["id"]
+    fijar, limite = partial(repo.fijar_ids_externos, fuente="odds_api", espera_s=8), time.monotonic() + 8
+    repo.insertar_cuotas(conn, partido, repo.casa_id(conn, "manual"), [("1X2:1", 2.0)], "actual", "manual", AHORA)
+    with contextlib.closing(db.conectar(base)) as b, ThreadPoolExecutor(1) as hilo:
+        b.execute("SET deadlock_timeout = '1min'")                                   # así la base siempre saca a `conn`
+        assert fijar(conn, ids={partido: "ev-a"}) == fijar(b, ids={otro: "ev-b"}) == 0
+        cruce = hilo.submit(fijar, b, ids={partido: "ev-c"})
+        while not otra.execute("SELECT 1 FROM pg_stat_activity WHERE pid = %s AND wait_event_type = 'Lock'", (b.info.backend_pid,)).fetchone():
+            assert time.monotonic() < limite, "la otra sesión no llegó a esperar"
+            time.sleep(0.02)
+        assert fijar(conn, ids={otro: "ev-d", otro + 1: "ev-e"}) == 2
+        assert conn.execute("SELECT current_setting('lock_timeout') AS v").fetchone()["v"] == "0"
+        conn.commit()
+        assert cruce.result() == 0
+        b.commit()
+    assert {r["id"]: r["odds_api_id"] for r in otra.execute("SELECT id, odds_api_id FROM partidos")} == {partido: "ev-a", otro: "ev-b"}
+    assert cuantas(otra, "cuotas") == {"cuotas": 1}
+
+
+def test_la_etapa_de_cuotas_no_aparta_partidos_mientras_consulta(conn, otra, base, partido, monkeypatch):
+    """El id se fija al terminar de consultar: antes, otra sesión todavía puede guardar cuotas de ese partido. Y si está ocupado, la etapa no falla."""
+    cfg = cargar()
+    monkeypatch.setitem(cfg["db"]["limites"], "candado_s", 0.5)
+    monkeypatch.setitem(cfg["competiciones_mercado"], "activo", False)
+    serie_a = otra.execute("SELECT id FROM ligas WHERE codigo = 'SA'").fetchone()["id"]
+    otro = otra.execute("""INSERT INTO partidos (liga_id, temporada, inicio, local_id, visitante_id)
+                           SELECT %s, temporada, inicio, visitante_id, local_id FROM partidos WHERE id = %s RETURNING id""", (serie_a, partido)).fetchone()["id"]
+    otra.execute("SET lock_timeout = '1s'")
+    casa, pedidas = repo.casa_id(otra, "manual"), []
+
+    class Cadena:
+        def obtener(self, sol):
+            if len(pedidas) == 1:                                                     # ya leyó y guardó lo de la primera liga
+                repo.insertar_cuotas(otra, partido, casa, [("1X2:1", 2.0)], "actual", "manual", AHORA)
+            pedidas.append(sol.liga)
+            uno, dos = ("Uno", "Dos") if sol.liga == "EPL" else ("Dos", "Uno")
+            q = CuotaExterna("odds_api", casa="pinnacle", seleccion="1X2:1", cuota=2.1, tipo="actual", capturada_en=AHORA, local=uno, visitante=dos,
+                             inicio=AHORA + timedelta(days=1), id_partido_externo=f"ev-{sol.liga}")
+            return SimpleNamespace(datos=[q], proveedor="odds_api", calidad=Calidad.OPTIMA, avisos=[])
+
+    class Resolver:
+        def resolver(self, proveedor, nombre, liga_id):
+            return conn.execute("SELECT id FROM equipos WHERE nombre = %s", (nombre,)).fetchone()["id"]
+    pipe = Pipeline(cfg, {Capacidad.CUOTAS: Cadena()}, dsn=base, reloj=lambda: AHORA)
+    etapa = lambda: pipe._etapa_cuotas(Estado(conn, cfg, AHORA, Resolver(), repo.ligas(conn)))                         # noqa: E731
+    ids = lambda: {r["id"]: r["odds_api_id"] for r in otra.execute("SELECT id, odds_api_id FROM partidos")}           # noqa: E731
+    with contextlib.closing(db.conectar(base)) as ocupa:
+        ocupa.execute("SELECT 1 FROM partidos WHERE id = %s FOR KEY SHARE", (otro,))
+        r = etapa()
+    conn.commit()
+    assert pedidas == ["EPL", "SA"] and r["cuotas"] == 2 and r["ids_pendientes"] == 1
+    assert ids() == {partido: "ev-EPL", otro: None} and cuantas(otra, "cuotas") == {"cuotas": 3}
+    r = etapa()
+    conn.commit()
+    assert "ids_pendientes" not in r and ids() == {partido: "ev-EPL", otro: "ev-SA"}

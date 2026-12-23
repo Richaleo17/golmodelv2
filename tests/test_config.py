@@ -187,6 +187,14 @@ def test_coma_decimal_falla(tmp_path, clave):
         cargar(_texto(tmp_path, rf"^  {clave}: [\d.]+", f"  {clave}: 0,25"))
 
 
+@pytest.mark.parametrize("clave, dentro, fuera", [("tau_max", 3.0, 3.1), ("tau_max", 0.1, 0), ("peso_min", 0, -1), ("s_base", 1.0, 1.1), ("s_base", 0, -0.1),
+                                                  ("modo_ancho", "activo", "encendido"), ("tau_max", 1, FALTA)])
+def test_la_incertidumbre_de_los_tickets_tiene_rango(tmp_path, clave, dentro, fuera):
+    cargar_v3(_con(V3, tmp_path, (f"dependencia.{clave}", dentro)))
+    with pytest.raises(ValueError, match=rf"config/v3_umbrales\.yaml(?s:.*)dependencia\.{clave}"):
+        cargar_v3(_con(V3, tmp_path, (f"dependencia.{clave}", fuera)))
+
+
 # ------------------------------------------------------------------ casas
 def test_casa_se_normaliza_a_minusculas(tmp_path):
     cfg = cargar(_con(BASE, tmp_path, ("mercado.casa_ejecucion", " Pinnacle "), ("nfl.casas_preferidas", ["DraftKings"]),

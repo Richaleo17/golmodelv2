@@ -1,13 +1,19 @@
 """Calibración de τ/σ sobre cestas (el ANCHO, ajuste). Diseño: v3_incertidumbre_diseno.md
 y pre-registro §2.5/§2.7.
 
-Cierra el bucle: ajusta `c_seg` (escala de τ) minimizando el log-loss del indicador
-"ganan todas" sobre **cestas ex-post walk-forward** (contrato: el llamador provee ventanas
-ya separadas en el tiempo), y valida con el **gate de cobertura BILATERAL** de `incertidumbre`
-a nivel de TICKET. Usa la MC de `dependencia.py`.
+`ajustar_ancho` elige `c` (escala de τ) por COBERTURA contra una probabilidad de referencia de cada
+pierna, el cierre sin margen: en una fracción 1−q de las piernas debe quedar por encima del cuantil q.
+Es lo que mide el ancho, y no depende de quién ganó. Siempre usa `motor/dependencia_v2.py`: su `c`
+es para esa versión, que está en sombra.
 
-v1: ajusta un `c` GLOBAL (escalar) y marca por segmento calibrado/fallback (≥ n_min cestas →
-propio; si no, global con nulo explícito). Ajustar un `c` DISTINTO por segmento y el ajuste de
+`ajustar` es el método anterior: minimiza el log-loss del indicador "ganan todas" sobre **cestas
+ex-post walk-forward** (contrato: el llamador provee ventanas ya separadas en el tiempo). Queda para
+cuando no hay cierre. El log-loss solo ve `p_media`; en la versión 2 no depende de τ sin factores
+compartidos, así que ahí no puede elegir `c`. El **gate de cobertura BILATERAL** de `incertidumbre`
+se aplica a nivel de TICKET. Los dos usan la conjunta que diga `dependencia.modo_ancho`.
+
+Ajusta un `c` GLOBAL (escalar). `ajustar` marca además por segmento calibrado/fallback (≥ n_min
+cestas); con `ajustar_ancho` ningún segmento se declara calibrado. Ajustar un `c` DISTINTO por segmento y el ajuste de
 σ_ℓ quedan como extensión documentada. σ_g=0 por defecto (protocolo).
 
 OFFLINE (backtest): tolera lentitud, pero ver el presupuesto de §2.7 y la deuda técnica de
@@ -23,8 +29,12 @@ from scipy.optimize import minimize_scalar
 
 from golmodel.modelos import incertidumbre as inc
 from golmodel.motor import dependencia as dep
+from golmodel.motor import dependencia_v2 as dv2
 
 EPS = 1e-12
+C_MIN, C_MAX = 0.1, 5.0             # intervalo donde se busca c; en el borde, c NO está identificado
+METODO_LOGLOSS = "global_walkforward_oos"
+METODO_ANCHO = "global_cobertura_cierre"
 
 
 @dataclass(frozen=True)
@@ -51,14 +61,14 @@ class CestaHistorica:
 
 # --------------------------------------------------------------------- construcción
 
-def _a_pierna(ph: PiernaHistorica, c: float, idx: int) -> dep.Pierna:
-    """PiernaHistorica → dep.Pierna, con τ = c·(1/√peso_efectivo) (proxy por defecto)."""
+def _a_pierna(ph: PiernaHistorica, c: float, idx: int, cfg: dict) -> dep.Pierna:
+    """PiernaHistorica → dep.Pierna, con el mismo τ que usa producción."""
+    motor = dv2.segun(cfg)
     return dep.Pierna(
         partido_id=idx + 1 if ph.partido_id is None else ph.partido_id, liga=ph.liga,
         lambda_local=ph.lambda_local, lambda_visitante=ph.lambda_visitante, rho=ph.rho,
         selecciones=ph.selecciones,
-        tau_local=inc.tau_idiosincratico(c, ph.peso_efectivo_local),
-        tau_visit=inc.tau_idiosincratico(c, ph.peso_efectivo_visitante),
+        tau_local=motor.tau(c, ph.peso_efectivo_local, cfg), tau_visit=motor.tau(c, ph.peso_efectivo_visitante, cfg),
     )
 
 
@@ -76,12 +86,12 @@ def _sampler(cfg: dict) -> inc.FactorSamplerJerarquico:
 
 
 def _resultados(cestas: list[CestaHistorica], c: float, cfg: dict, semilla: int):
-    sampler = _sampler(cfg)
+    sampler, conjunta = _sampler(cfg), dv2.segun(cfg).probabilidad_conjunta
     cfgd = _cfg_dep(cfg)
     out = []
     for i, cesta in enumerate(cestas):
-        piernas = [_a_pierna(ph, c, k) for k, ph in enumerate(cesta.piernas)]
-        out.append(dep.probabilidad_conjunta(piernas, sampler, cfgd, semilla + i))
+        piernas = [_a_pierna(ph, c, k, cfg) for k, ph in enumerate(cesta.piernas)]
+        out.append(conjunta(piernas, sampler, cfgd, semilla + i))
     return out
 
 
@@ -113,17 +123,62 @@ class ResultadoAjuste:
 
 def ajustar(cestas: list[CestaHistorica], cfg: dict, semilla: int) -> ResultadoAjuste:
     """Ajusta c GLOBAL minimizando el log-loss de ticket. Marca segmentos calibrados vs fallback.
-    Ventanas ya separadas en el tiempo por el llamador walk-forward (contrato anti-leakage)."""
+    Ventanas ya separadas en el tiempo por el llamador walk-forward (contrato anti-leakage).
+    Con la versión 2 y sin factores compartidos el log-loss es el mismo para todo c: se devuelve el borde `C_MAX` («sin identificar»)."""
     def coste_log(logc: float) -> float:
         return coste(cestas, float(np.exp(logc)), cfg, semilla)
 
-    r = minimize_scalar(coste_log, bounds=(np.log(0.1), np.log(5.0)), method="bounded")
-    c_global = float(np.exp(r.x))
+    ligas = sorted({ph.liga for k in cestas for ph in k.piernas})
+    if not dv2.activa(cfg) or dep.factores_compartidos(_sampler(cfg), ligas, 1, 0).actua_en(ligas):
+        r = minimize_scalar(coste_log, bounds=(np.log(0.1), np.log(5.0)), method="bounded")
+        c_global, minimo = float(np.exp(r.x)), float(r.fun)
+    else:
+        c_global, minimo = C_MAX, coste(cestas, C_MAX, cfg, semilla)
     n_min = int(cfg.get("calibracion_tickets", {}).get("n_min_cestas_segmento", 200))
     cuenta = segmentos_cestas(cestas)
     calibrados = sorted([list(s) for s, n in cuenta.items() if n >= n_min])
     fallback = sorted([list(s) for s, n in cuenta.items() if n < n_min])
-    return ResultadoAjuste(c_global, float(r.fun), calibrados, fallback)
+    return ResultadoAjuste(c_global, minimo, calibrados, fallback)
+
+
+# --------------------------------------------------------------------- ancho por cobertura contra una referencia
+
+@dataclass(frozen=True)
+class CoberturaAncho:
+    c: float
+    n: int
+    cobertura_q: float              # fracción de piernas con p_ref ≥ cuantil q (objetivo: 1 − q)
+    cobertura_central: float        # … dentro del intervalo central [q, 1 − q]
+    cobertura_ic95: float           # … dentro del intervalo de 95 %
+
+
+def medir_ancho(piernas: list[PiernaHistorica], p_ref, c: float, cfg: dict, semilla: int = 0) -> CoberturaAncho:
+    """Cobertura de los intervalos de cada pierna con ese `c`, calculados con la función que usarán los tickets (`dependencia_v2`)."""
+    cfg = dv2.en_activo(cfg)
+    p_ref = np.asarray(p_ref, float)
+    if not len(piernas) or len(piernas) != p_ref.shape[0]:
+        raise ValueError(f"se necesita una probabilidad de referencia por pierna: {len(piernas)} piernas y {p_ref.shape[0]} referencias")
+    d = _cfg_dep(cfg)["dependencia"]
+    q = d["percentil_conservador"]
+    f = dep.factores_compartidos(_sampler(cfg), sorted({ph.liga for ph in piernas}), d["n_draws"], semilla)
+    lo, hi, q_lo, q_hi = np.array([np.quantile(dv2.p_pierna_sorteos(_a_pierna(ph, c, i, cfg), f, semilla)[0][0], (q, 1 - q, *d["ic"]))
+                                   for i, ph in enumerate(piernas)]).T
+    return CoberturaAncho(float(c), len(piernas), float(np.mean(p_ref >= lo)), float(np.mean((p_ref >= lo) & (p_ref <= hi))),
+                          float(np.mean((p_ref >= q_lo) & (p_ref <= q_hi))))
+
+
+def ajustar_ancho(piernas_oos: list[PiernaHistorica], p_ref, cfg: dict, semilla: int = 0) -> CoberturaAncho:
+    """El `c` con el que la referencia (el cierre sin margen) queda sobre el cuantil q en una fracción 1 − q de las piernas. La cobertura crece con
+    c, así que se busca por bisección en log c; si ni `C_MIN` ni `C_MAX` la alcanzan se devuelve ese borde: c no está identificado.
+    Las piernas deben ser fuera de muestra: λ de un modelo que no vio esos partidos."""
+    objetivo = 1.0 - _cfg_dep(cfg)["dependencia"]["percentil_conservador"]
+    bajo, alto = medir_ancho(piernas_oos, p_ref, C_MIN, cfg, semilla), medir_ancho(piernas_oos, p_ref, C_MAX, cfg, semilla)
+    if bajo.cobertura_q >= objetivo or alto.cobertura_q <= objetivo:
+        return bajo if bajo.cobertura_q >= objetivo else alto
+    while alto.c / bajo.c > 1.005:
+        medio = medir_ancho(piernas_oos, p_ref, float(np.sqrt(bajo.c * alto.c)), cfg, semilla)
+        bajo, alto = (bajo, medio) if medio.cobertura_q >= objetivo else (medio, alto)
+    return alto
 
 
 # --------------------------------------------------------------------- gate (bilateral, nivel ticket)

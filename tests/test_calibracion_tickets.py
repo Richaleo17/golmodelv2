@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from golmodel.backtest import calibracion_tickets as ct
+from golmodel.motor import dependencia_v2 as dv2
 
 CFG = {"calibracion_tickets": {"q": 0.25, "delta_cobertura": 0.10, "gate_bins": 6,
                                "gate_n_min_bin": 5, "n_min_cestas_segmento": 10,
@@ -84,3 +85,55 @@ def test_contrato_consumo_tickets():
         ct.verificar_para_tickets(None, modo_experimental=False)    # fail-closed sin versión
     assert ct.verificar_para_tickets(v, modo_experimental=True) == "CON_RESERVAS"
     assert ct.verificar_para_tickets(v, modo_experimental=False) == "SIN_TOPE"
+
+
+# --- el ancho se mide contra una probabilidad de referencia (el cierre sin margen), no con el log-loss de la media ----
+
+PESO = 40.0
+CFG_ANCHO = {**CFG, "dependencia": {"s_base": 0.0, "tau_max": 1.0, "modo_ancho": "sombra"}}        # el ancho se ajusta para la versión 2 también en sombra
+
+
+def _mundo_de_referencia(tau, n=900, semilla=3):
+    """λ real = λ estimada · exp(N(0, tau²)), por equipo; p_ref = la p con las λ reales."""
+    from golmodel.modelos.matriz import matriz_marcadores
+    from golmodel.modelos.mercados import probabilidad
+    rng = np.random.default_rng(semilla)
+    piernas, p_ref = [], []
+    for i in range(n):
+        lh, la = rng.uniform(1.0, 2.1), rng.uniform(0.7, 1.6)
+        sel = ("1X2:1", "OU:2.5:over", "DC:1X")[i % 3]
+        dl, dv = np.exp(rng.normal(0.0, tau, 2))
+        piernas.append(ct.PiernaHistorica("EPL", ("EPL", sel, "medio"), lh, la, -0.05, (sel,), PESO, PESO, partido_id=i + 1))
+        p_ref.append(probabilidad(matriz_marcadores(lh * dl, la * dv, -0.05), sel))
+    return piernas, np.array(p_ref)
+
+
+def test_ajustar_ancho_recupera_tau_del_mundo():
+    r = ct.ajustar_ancho(*_mundo_de_referencia(0.15), CFG_ANCHO)
+    assert 0.13 <= r.c / PESO ** 0.5 <= 0.17
+    assert 0.72 <= r.cobertura_q <= 0.78 and 0.93 <= r.cobertura_ic95 <= 0.97 and 0.44 <= r.cobertura_central <= 0.56
+    assert r.n == 900
+
+
+def test_un_mundo_mas_incierto_pide_un_ancho_mayor():
+    chico, grande = (ct.ajustar_ancho(*_mundo_de_referencia(t, n=300), CFG_ANCHO).c for t in (0.08, 0.30))
+    assert grande > 2 * chico
+
+
+def test_ajustar_ancho_marca_el_borde_si_la_referencia_no_lo_identifica():
+    piernas, _ = _mundo_de_referencia(0.15, n=60)
+    assert ct.ajustar_ancho(piernas, np.zeros(60), CFG_ANCHO).c == pytest.approx(5.0, rel=1e-3)       # nada alcanza la cobertura: borde de arriba
+    assert ct.ajustar_ancho(piernas, np.ones(60), CFG_ANCHO).c == pytest.approx(0.1, rel=1e-3)        # siempre sobra: borde de abajo
+    with pytest.raises(ValueError, match="referencia"):
+        ct.ajustar_ancho([], [], CFG_ANCHO)
+    with pytest.raises(ValueError, match="referencia"):
+        ct.ajustar_ancho(piernas, np.ones(59), CFG_ANCHO)
+
+
+def test_en_activo_y_sin_factores_compartidos_el_log_loss_no_fija_el_ancho():
+    """Con la versión 2 la media no depende de c: el log-loss no puede elegirlo y el valor sale en el borde, que el backtest ya trata como «sin identificar».
+    En sombra el ajuste por log-loss sigue siendo el de siempre."""
+    cestas, activo = _lote(20, seed=4), dv2.en_activo(CFG_ANCHO)
+    assert ct.coste(cestas, 0.5, activo, 5) == ct.coste(cestas, 3.0, activo, 5) and ct.ajustar(cestas, activo, semilla=5).c_global == 5.0
+    assert ct.coste(cestas, 0.5, CFG_ANCHO, 5) == ct.coste(cestas, 0.5, CFG, 5) != ct.coste(cestas, 3.0, CFG_ANCHO, 5)
+    assert ct.ajustar(cestas, CFG_ANCHO, semilla=5) == ct.ajustar(cestas, CFG, semilla=5)

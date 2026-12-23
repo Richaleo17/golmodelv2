@@ -247,7 +247,7 @@ def entrar(monkeypatch, control_mudo):
     monkeypatch.setitem(config()["acceso"], "proxies_confiables", 2)
     monkeypatch.setattr(seguridad, "limitador", a.Limitador())
     monkeypatch.setattr(main, "control", lambda: control_mudo)
-    monkeypatch.setattr(main.db, "conectar", lambda *_: (_ for _ in ()).throw(RuntimeError("sin base")))
+    monkeypatch.setattr(main.db, "conectar", lambda *_, **__: (_ for _ in ()).throw(RuntimeError("sin base")))
     cli = TestClient(main.app)
 
     def _entrar(clave, red="203.0.113.5"):
@@ -321,7 +321,7 @@ def test_login_de_una_persona_bloqueada_no_frena_a_los_demas(entrar, monkeypatch
     class Conexion:
         def close(self):
             pass
-    monkeypatch.setattr(main.db, "conectar", lambda *_: Conexion())
+    monkeypatch.setattr(main.db, "conectar", lambda *_, **__: Conexion())
     monkeypatch.setattr(usuarios, "entrar", lambda conn, clave: {"id": 7, "nombre": "Luis", "bloqueado": True} if clave == "codigo-de-luis" else None)
     assert [entrar("codigo-de-luis").status_code for _ in range(8)] == [403] * 8
     assert entrar(ADMIN).status_code == 200

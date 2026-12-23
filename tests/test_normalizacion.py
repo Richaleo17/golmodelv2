@@ -460,7 +460,7 @@ def test_al_fundir_no_se_pierde_lo_que_ya_tenia_el_otro(bd):  # noqa: F811
 
 def test_toda_tabla_que_apunta_a_un_equipo_esta_contemplada(bd):  # noqa: F811
     """Si agregas una tabla con llave hacia `equipos`, ponla en TABLAS_EQUIPO o, si es inmutable, en NO_SE_MUEVEN."""
-    assert sorted((*normalizacion.TABLAS_EQUIPO, *normalizacion.NO_SE_MUEVEN)) == sorted(_llaves(bd))
+    assert sorted((*normalizacion.TABLAS_EQUIPO, *normalizacion.NO_SE_MUEVEN)) == _llaves(bd)
     inmutables = {r["t"] for r in bd.execute("""SELECT DISTINCT tgrelid::regclass::text AS t FROM pg_trigger JOIN pg_proc p ON p.oid = tgfoid
                                                 WHERE p.proname IN ('bloquear_mutacion', 'bloquear_mutacion_hijo')""")}
     assert {t for t, _ in normalizacion.NO_SE_MUEVEN} <= inmutables and not {t for t, _ in normalizacion.TABLAS_EQUIPO} & inmutables

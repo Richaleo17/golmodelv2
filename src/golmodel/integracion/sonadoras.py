@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -18,10 +19,11 @@ from golmodel.cerebro2.decision import Veredicto
 from golmodel.config import hash_config
 from golmodel.integracion import benchmark as bm
 from golmodel.integracion.candidatas import construir_candidatas
-from golmodel.modelos import incertidumbre as inc
-from golmodel.motor import dependencia as dep
+from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor import sonadoras as sn
 from golmodel.motor import tickets as tk
+
+log = logging.getLogger(__name__)
 
 TITULO = "🚨 Soñadoras (Alto Riesgo / EV Negativo)"
 AVISO = "Esta apuesta es un juego de azar con ventaja para la casa. No forma parte de la estrategia de inversión principal."
@@ -59,12 +61,12 @@ def como_salida_tickets(s: sn.Sonadora, version, cfg_v3: dict, ahora: datetime, 
     ticket = tk.Ticket(
         tipo="sonadora", n=s.n, partidos=tuple(sorted(p.partido_id for p in s.piernas)), piernas=s.piernas, p_media=s.p_media,
         p_conservadora=s.p_conservadora, p_independencia=s.p_independencia, lift=s.lift, ic=s.ic, ic_rel=float(ic_rel),
-        error_mc=s.error_mc, metodo="montecarlo_jerarquico", ev_cons=s.ev_cons, cuota_combinada=s.cuota_combinada,
+        error_mc=s.error_mc, metodo=s.metodo, ev_cons=s.ev_cons, cuota_combinada=s.cuota_combinada,
         cuota_combinada_tipo=tk.CUOTA_COMBINADA_TIPO, stake_u=s.stake_u, log_crecimiento_sin_tope=0.0, log_crecimiento_con_tope=0.0,
         techo_estado=ESTADO_MAXIMO, promovible=False, modo_experimental=True, semilla=s.semilla, n_draws=s.n_draws)
     aud = tk.RegistroAuditoria(
         version_tickets=sn.VERSION, version_calibracion_mercado=tuple(sorted({p.calibrador_version for p in s.piernas})),
-        version_incertidumbre=inc.VERSION, version_dependencia=dep.VERSION,
+        version_incertidumbre=dv2.segun(cfg_v3).VERSION_TAU, version_dependencia=dv2.segun(cfg_v3).VERSION,
         version_calibracion_tickets=tk._id_calibracion_tickets(version), calibrado_con=version.calibrado_con,
         c_seg={"c_global": float(version.c_global)}, sigma_g=float(version.sigma_g), sigma_liga=version.sigma_liga,
         modo_experimental=True, techo_estado=ESTADO_MAXIMO, semilla=s.semilla, n_draws=s.n_draws, ahora=ahora.isoformat(),
@@ -75,6 +77,19 @@ def como_salida_tickets(s: sn.Sonadora, version, cfg_v3: dict, ahora: datetime, 
     return tk.SalidaTickets(estado="PROPUESTO", ticket=ticket, por_tamano={}, auditoria=aud)
 
 
+def _comparar_ancho(conn, dia: date, ahora: datetime, candidatas: list, version_hoy, cfg_v3: dict, semilla: int, hoy: sn.SalidaSonadoras, stake: float) -> None:
+    """Modo sombra (R32): la soñadora con la versión 2 de la conjunta, anotada en el log junto a la que se muestra. Un fallo aquí no toca la que se muestra."""
+    try:
+        version = bm.version_en_sombra(conn, ahora, version_hoy)
+        nueva = sn.generar_sonadoras(candidatas, version, dv2.en_activo(cfg_v3), semilla=semilla, ahora=ahora, stake_u=stake)
+        bm.anotar_sombra("sonadora", dia=dia.isoformat(), c_global_hoy=version_hoy.c_global, c_global=version.c_global,
+                         **{k: None if s.sonadora is None else {"n": s.sonadora.n, "p_media": s.sonadora.p_media, "p_conservadora": s.sonadora.p_conservadora,
+                                                                "cuota": s.sonadora.cuota_combinada} for k, s in (("hoy", hoy), ("nueva", nueva))},
+                         elegibles_hoy=hoy.diagnostico["n_selecciones_elegibles"], elegibles=nueva.diagnostico["n_selecciones_elegibles"])
+    except Exception as e:                       # noqa: BLE001
+        log.error("la comparación en sombra de la soñadora falló: %s: %s", type(e).__name__, e)
+
+
 def generar_sonadoras_dia(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3: dict, *, stake_u: float | None = None,
                           version_cal=None, semilla: int | None = None) -> DecisionSonadora:
     stake = resolver_stake(cfg_v3, stake_u)
@@ -82,6 +97,8 @@ def generar_sonadoras_dia(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3
     version_cal = version_cal or bm.resolver_version(conn, ahora, cfg_v3)
     semilla = int(dia.strftime("%Y%m%d")) if semilla is None else int(semilla)
     salida = sn.generar_sonadoras(list(cands.candidatas), version_cal, cfg_v3, semilla=semilla, ahora=ahora, stake_u=stake)
+    if not dv2.activa(cfg_v3):
+        _comparar_ancho(conn, dia, ahora, list(cands.candidatas), version_cal, cfg_v3, semilla, salida, stake)
     if salida.sonadora is None:
         return DecisionSonadora(dia, ahora, salida, None, None, stake)
     mercado = bm.mercado_de_candidatas(conn, cands.candidatas, ahora, cfg_v2, cfg_v3)

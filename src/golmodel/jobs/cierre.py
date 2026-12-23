@@ -1,78 +1,87 @@
-"""Único job automático: snapshot de la cuota de cierre X minutos antes de cada partido con picks.
+"""El proceso de cuotas de cierre: cada minuto toma la de los partidos que están por empezar (`servicios/cierre.py`).
 
-    python -m golmodel.jobs.cierre        # revisa cada minuto
+    python -m golmodel.jobs.cierre
 
-Si el snapshot falla tras los reintentos, el cierre se completa después con el CSV de
-football-data (liquidación); si tampoco hay, el pick queda "sin CLV".
+Con dos contenedores a la vez, la vuelta la hace el que tiene el candado. En Render lo relanza `scripts/arranque_nube.sh`; en local, Docker.
+Si no se consigue la cuota, el cierre se completa después con el CSV de football-data (liquidación); si tampoco hay, el pick queda "sin CLV".
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import signal
 import time
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from golmodel import db, repositorio as repo
-from golmodel.ingesta.normalizacion import ResolverEquipos
+from golmodel.config import cargar
 from golmodel.ingesta.proveedores.http import callar_librerias
-from golmodel.ingesta.tipos import Calidad, Capacidad, Solicitud
+from golmodel.ingesta.proveedores.registro import construir_cadenas, construir_presupuestos, construir_proveedores
+from golmodel.servicios import cierre
 
 log = logging.getLogger("golmodel.cierre")
 
-
-def _capturar(conn, c: dict, cad, resolver: ResolverEquipos, ahora: datetime) -> str | None:
-    """Pide y guarda la cuota de cierre de un partido. Devuelve None si quedó guardada, o el motivo si no la hubo."""
-    ids = {k: str(v) for k, v in (("odds_api", c["odds_api_id"]), ("api_football", c["api_football_id"])) if v}
-    r = cad.obtener(Solicitud(Capacidad.CUOTAS_CIERRE, c["liga"], desde=c["inicio"].date(), hasta=c["inicio"].date(),
-                              ids_partido=ids, para_cierre=True)) if cad else None
-    filas = {}
-    if r is not None and r.calidad is not Calidad.SIN_DATOS:
-        for q in r.datos:
-            if q.id_partido_externo and q.id_partido_externo in ids.values():
-                mismo = True
-            else:
-                lid = resolver.resolver(r.proveedor, q.local, c["liga_id"])
-                vid = resolver.resolver(r.proveedor, q.visitante, c["liga_id"])
-                mismo = (lid, vid) == (c["local_id"], c["visitante_id"])
-            if mismo:
-                filas.setdefault(q.casa, []).append((q.seleccion, q.cuota))
-    if not filas:
-        return "; ".join(r.avisos) if r else "sin cadena de cierre"
-    for casa, f in filas.items():
-        repo.insertar_cuotas(conn, c["partido_id"], repo.casa_id(conn, casa), f, "cierre", r.proveedor, ahora)
-    conn.execute("UPDATE cierres_programados SET estado = 'ok', intentos = intentos + 1 WHERE partido_id = %s",
-                 (c["partido_id"],))
-    return None
+CADA_S = 60
+PLAZO_APAGADO_S = 20                                        # Render espera 30 s entre el aviso y matar el contenedor
 
 
-def procesar_pendientes(conn, cfg: dict, cadenas: dict, ahora: datetime) -> dict:
-    """Cada cierre va en su propio punto de guardado: si uno falla, solo se deshace ese, suma un intento y sigue el siguiente."""
-    res = {"ok": 0, "fallido": 0, "reintentar": 0}
-    max_fallos = cfg["cierre"]["reintentos"]
-    pend = conn.execute("""
-        SELECT c.*, p.liga_id, p.inicio, p.odds_api_id, p.api_football_id, p.local_id, p.visitante_id, l.codigo AS liga
-        FROM cierres_programados c JOIN partidos p ON p.id = c.partido_id JOIN ligas l ON l.id = p.liga_id
-        WHERE l.activa AND c.estado = 'pendiente' AND c.programado_para <= %s AND p.inicio > %s
-    """, (ahora, ahora - timedelta(minutes=1))).fetchall()
-    cad = cadenas.get(Capacidad.CUOTAS_CIERRE)
-    resolver = ResolverEquipos(conn)
-    for c in pend:
-        try:
-            with conn.transaction():
-                error = _capturar(conn, c, cad, resolver, ahora)
-        except Exception as e:                                                  # noqa: BLE001
-            log.exception("falló el cierre del partido %s", c["partido_id"])
-            error = f"error inesperado: {type(e).__name__}"                     # el detalle queda solo en el log
-        if error is None:
-            res["ok"] += 1
-            continue
-        intentos = c["intentos"] + 1
-        estado = "fallido" if intentos >= max_fallos else "pendiente"
-        conn.execute("""UPDATE cierres_programados SET estado = %s, intentos = %s, ultimo_error = %s
-                        WHERE partido_id = %s""", (estado, intentos, error, c["partido_id"]))
-        res["fallido" if estado == "fallido" else "reintentar"] += 1
-    conn.commit()
-    return res
+@dataclass(frozen=True)
+class Proceso:
+    cfg: dict
+    cadenas: dict
+    registrador: repo.RegistradorApi
+    dsn: str | None = None
+    reloj: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
+
+
+def preparar() -> Proceso:
+    cfg = cargar()
+    reg = repo.registrador_api()
+    provs = construir_proveedores(cfg, dict(os.environ), registrar=reg)
+    return Proceso(cfg, construir_cadenas(cfg, provs, construir_presupuestos(cfg)), reg)
+
+
+def un_ciclo(s: Proceso, seguir: Callable[[], bool] = lambda: True) -> dict | None:
+    """Una vuelta. Si algo falla queda en el registro y se intenta en la siguiente; None si no se hizo entera o le toca a otro proceso."""
+    try:
+        s.registrador.vaciar()                              # lo que un corte de la base dejó sin anotar
+        with db.bloqueo(s.dsn, db.CLAVE_CIERRE), contextlib.closing(db.conectar(s.dsn)) as conn:
+            r = cierre.procesar_pendientes(conn, s.cfg, s.cadenas, s.reloj, al_terminar_etapa=conn.commit, seguir=seguir)
+    except db.Ocupado:
+        log.info("esta vuelta la lleva otro proceso")
+        return None
+    except Exception:
+        log.exception("fallo en el job de cierre")
+        return None
+    if any(r.values()):
+        log.info("cierres: %s", r)
+    return r
+
+
+class Apagado:
+    """SIGTERM: se termina el cierre que va a la mitad y no se empieza otro. Si pasado el plazo sigue sin respuesta, se sale sin él."""
+
+    def __init__(self):
+        self.pedido = False
+        signal.signal(signal.SIGTERM, self._pedir)
+        signal.signal(signal.SIGALRM, self._salir)
+
+    def _pedir(self, *_) -> None:
+        if not self.pedido:                                 # el aviso se puede repetir; el plazo es uno
+            self.pedido = True
+            signal.alarm(PLAZO_APAGADO_S)
+
+    def _salir(self, *_) -> None:
+        raise SystemExit("cierre: se apaga sin esperar a que conteste el proveedor")
+
+    def dormir(self, segundos: int) -> None:
+        for _ in range(segundos):
+            if self.pedido:
+                break
+            time.sleep(1)
 
 
 def configurar_logs() -> None:
@@ -81,27 +90,26 @@ def configurar_logs() -> None:
     callar_librerias()
 
 
-def main() -> None:  # pragma: no cover - proceso de larga vida
-    from golmodel.config import cargar
-    from golmodel.ingesta.proveedores.registro import construir_cadenas, construir_presupuestos, construir_proveedores
+def _despedirse(registrador: repo.RegistradorApi) -> None:
+    """Lo que el registrador tenga en espera se escribe en la base o, si no se puede, en el registro del servidor."""
+    signal.alarm(0)
+    registrador.vaciar()
+    for f in registrador.pendientes():
+        log.warning("El proceso termina sin anotar en la base esta llamada: %s %s, costo %s, estado %s, restante %s, %s",
+                    f.proveedor, f.endpoint, f.costo, f.status, f.restante, f.hora.isoformat())
+
+
+def main() -> None:
     configurar_logs()
-    cfg = cargar()
-    reg = repo.registrador_api()
-    provs = construir_proveedores(cfg, dict(os.environ), registrar=reg)
-    cadenas = construir_cadenas(cfg, provs, construir_presupuestos(cfg))
-    while True:
-        reg.vaciar()                                        # lo que un corte de la base dejó sin anotar
-        conn = db.conectar()
-        try:
-            r = procesar_pendientes(conn, cfg, cadenas, datetime.now(timezone.utc))
-            if any(r.values()):
-                log.info("cierres: %s", r)
-        except Exception:
-            log.exception("fallo en el job de cierre")
-        finally:
-            conn.close()
-        time.sleep(60)
+    apagado = Apagado()
+    s = preparar()
+    try:
+        while not apagado.pedido:
+            un_ciclo(s, seguir=lambda: not apagado.pedido)
+            apagado.dormir(CADA_S)
+    finally:
+        _despedirse(s.registrador)
 
 
-if __name__ == "__main__":  # pragma: no cover
+if __name__ == "__main__":
     main()

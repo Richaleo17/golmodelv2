@@ -20,6 +20,7 @@ import dataclasses
 import difflib
 import itertools
 import json
+import logging
 import math
 import os
 import re
@@ -40,9 +41,12 @@ from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import CONDICIONES, PUSH, probabilidad
 from golmodel.motor import bankroll
 from golmodel.motor import dependencia as dep
+from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor.valor import cuota_justa, cuota_minima, ev_neto
 from golmodel.servicios import captura, catalogo
 from golmodel.servicios.prediccion import p_decision
+
+log = logging.getLogger(__name__)
 
 MEDIA_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 MAX_BYTES = 5_000_000
@@ -124,7 +128,7 @@ def _enviar_anthropic(payload: dict, llave: str) -> dict:
     try:
         r = httpx.post(URL_ANTHROPIC, headers={"x-api-key": llave, "anthropic-version": "2023-06-01", "content-type": "application/json"}, json=payload, timeout=150)
     except httpx.HTTPError as e:
-        raise ErrorBoleto(f"No se pudo conectar con Anthropic ({type(e).__name__}).", 502) from e
+        raise ErrorBoleto(f"No se pudo conectar con Anthropic ({type(e).__name__}).", 502) from None
     if r.status_code == 401:
         raise ErrorBoleto("Anthropic rechazó la llave (ANTHROPIC_API_KEY inválida o sin saldo).", 502)
     if r.status_code == 429:
@@ -752,12 +756,26 @@ def _p_de_decision(selecciones, *, sels: dict[str, dict], m, m_mercado, cfg: dic
 def _conjunta(piernas: list[dep.Pierna], decidir: Mapping[int, Callable], sampler, cfg_v3: dict, semilla: int) -> dep.ResultadoConjunta:
     """La conjunta del motor V3, llevada a la p de decisión: se multiplica por Π(p de decisión / p de las λ de la pierna). Con las λ del mercado y α = 0 el factor es 1 o casi
     (la matriz ajusta a las casas con un error de hasta 0.015). Sin ellas, las del modelo solo dan la forma de la incertidumbre: el nivel lo pone p_adj."""
-    r = dep.probabilidad_conjunta(piernas, sampler, cfg_v3, semilla)
+    r = dv2.segun(cfg_v3).probabilidad_conjunta(piernas, sampler, cfg_v3, semilla)
     k = math.prod(decidir[x.partido_id](x.selecciones) / probabilidad(matriz_marcadores(x.lambda_local, x.lambda_visitante, x.rho), *x.selecciones) for x in piernas)
     if k == 1.0:
         return r
     media, cons, indep, bajo, alto = (min(1.0, x * k) for x in (r.p_media, r.p_conservadora, r.p_independencia, *r.ic))
     return dataclasses.replace(r, p_media=media, p_conservadora=cons, p_independencia=indep, ic=(bajo, alto), error_mc=r.error_mc * k)
+
+
+def _comparar_ancho(conn, ahora: datetime, piernas: list[dep.Pierna], pesos_de: dict, decidir: Mapping[int, Callable], version, cfg_v3: dict, semilla: int,
+                    hoy: dep.ResultadoConjunta) -> None:
+    """Modo sombra (R32): la conjunta del boleto con la versión 2, anotada en el log junto a la que se muestra. Un fallo aquí no toca el análisis."""
+    from golmodel.integracion import benchmark as bm
+    try:
+        v, cfg = bm.version_en_sombra(conn, ahora, version), dv2.en_activo(cfg_v3)
+        armadas = [dataclasses.replace(x, **dict(zip(("tau_local", "tau_visit"), (dv2.tau(v.c_global, w, cfg) for w in pesos_de[x.partido_id])))) for x in piernas]
+        r = _conjunta(armadas, decidir, inc.FactorSamplerJerarquico(sigma_g=float(v.sigma_g), sigma_liga=v.sigma_liga), cfg, semilla)
+        bm.anotar_sombra("boleto", n_partidos=len(piernas), c_global_hoy=version.c_global, c_global=v.c_global,
+                         **{k: {"p_media": x.p_media, "p_conservadora": x.p_conservadora, "lift_dependencia": x.lift_dependencia} for k, x in (("hoy", hoy), ("nueva", r))})
+    except Exception as e:                       # noqa: BLE001
+        log.error("la comparación en sombra del boleto falló: %s: %s", type(e).__name__, e)
 
 
 SIN_VENTAJA = "sin ventaja medible"
@@ -891,6 +909,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     filas, piernas, avisos = [], [], []
     ind: list[tuple[dict, Callable]] = []                # (fila, su p de decisión) de los partidos que van por el bloque independiente
     decidir: dict[int, Callable] = {}                    # partido -> p de decisión de unas selecciones suyas (None: no se sabe)
+    pesos_de: dict[int, tuple[float, float]] = {}        # partido -> historial efectivo de sus dos equipos
     sin_matriz: list[str] = []                           # partidos con p de decisión, pero sin λ de mercado
     for pid, gs in por_partido.items():
         p = conn.execute("""SELECT p.*, l.codigo AS liga, l.solo_mercado, el.nombre AS local, ev.nombre AS visitante FROM partidos p JOIN ligas l ON l.id = p.liga_id
@@ -949,7 +968,8 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
             sin_matriz.append(base["partido"])
             lam = (pred["lambda_local"], pred["lambda_visitante"])
         piernas.append((fila, dep.Pierna(pid, p["liga"], float(lam[0]), float(lam[1]), float(pred["rho"]), tuple(base["selecciones"]),
-                                         inc.tau_idiosincratico(version.c_global, pesos[p["local_id"]]), inc.tau_idiosincratico(version.c_global, pesos[p["visitante_id"]]))))
+                                         *(dv2.segun(cfg_v3).tau(version.c_global, pesos[p[k]], cfg_v3) for k in ("local_id", "visitante_id")))))
+        pesos_de[pid] = (pesos[p["local_id"]], pesos[p["visitante_id"]])
     # El EV solo es correcto si la CUOTA corresponde a las MISMAS selecciones que la probabilidad. La cuota total del boleto cubre todas sus filas:
     # si alguna quedó fuera del cálculo (o va por otro bloque), se usa el producto de las cuotas incluidas; si no se puede saber, no hay EV.
     faltan = [f for f in filas if f["estado"] != "ok"]
@@ -962,7 +982,7 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     resultado = None
     if piernas:
         r, sl = _conjunta([x[1] for x in piernas], decidir, sampler, cfg_v3, semilla), version.sigma_liga
-        resultado = {"n_partidos": len(piernas), "p_media": r.p_media, "p_conservadora": r.p_conservadora, "p_independencia": r.p_independencia, "lift": r.lift, "ic": list(r.ic),
+        resultado = {"n_partidos": len(piernas), "p_media": r.p_media, "p_conservadora": r.p_conservadora, "p_independencia": r.p_independencia, "lift": r.lift_dependencia, "ic": list(r.ic),
                      "dependencia_medida": version.sigma_g > 0 or any((sl.get(x.liga, 0.0) if isinstance(sl, dict) else sl) > 0 for _, x in piernas),      # con σ = 0 el lift no mide dependencia
                      "cuota_justa_conservadora": cuota_minima(r.p_conservadora, 0.0, perfil=perfil)}                      # la que tiene que pagar la casa para no perder, ya con impuestos
         if cuota_v3:
@@ -973,6 +993,8 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
                               "stake_referencia_u": stake, "stake_motivo": motivo})
             if monto:
                 resultado["monto"] = float(monto)
+        if not dv2.activa(cfg_v3):
+            _comparar_ancho(conn, ahora, [x[1] for x in piernas], pesos_de, decidir, version, cfg_v3, semilla, r)
         if len(piernas) > 1:
             sin = []
             for i, (fila, _) in enumerate(piernas):

@@ -23,6 +23,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ / "src"))
 
 from golmodel import db  # noqa: E402
+from golmodel.backtest.calibracion_tickets import METODO_ANCHO  # noqa: E402
 from golmodel.config import cargar, cargar_v3  # noqa: E402
 from golmodel.integracion import backtest_oos as bo  # noqa: E402
 
@@ -64,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     ruta.write_text(bo.reporte_md(r, version_id=vid), encoding="utf-8")
     print(f"{'✓' if r.gates_ok else '✗'} gates {bo.ETIQUETA_VEREDICTO[r.veredicto]} · calibrado_con={r.calibrado_con} · "
           f"c_global={r.version.c_global:.4f} · σ_g={r.sigma_g} · versión {vid if vid else 'no guardada'}")
+    if r.version.metodo == METODO_ANCHO:
+        print("  en sombra: la app sigue con la calibración anterior (docs/operacion.md §19)")
     print(f"  motivo: {r.motivo}\n  reporte: {ruta}")
     return {"superados": 0, "no_superados": 3, "no_evaluable": 4}[r.veredicto]
 

@@ -25,6 +25,7 @@ import numpy as np
 from golmodel.modelos import incertidumbre as inc
 from golmodel.modelos.mercados import APTAS_PARLAY
 from golmodel.motor import dependencia as dep
+from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor.tickets import Candidata, PiernaTicket
 
 VERSION = "sonadoras-v1"
@@ -46,6 +47,7 @@ class Sonadora:
     stake_u: float                      # fijo, simbólico (NO Kelly)
     semilla: int
     n_draws: int
+    metodo: str                         # con qué se calculó la conjunta (`dependencia.ResultadoConjunta.metodo`)
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,7 @@ def generar_sonadoras(candidatas: list[Candidata], version_cal, cfg: dict, *, se
         raise ValueError(f"stake_u inválido: {stake_u!r}")
     if int(semilla) < 0:
         raise ValueError("semilla debe ser >= 0")
+    motor = dv2.segun(cfg)
     q = float(cfg["dependencia"]["percentil_conservador"])
     S = int(cfg["dependencia"]["n_draws"])
     n_min, n_max, objetivo = int(sc["n_min"]), int(sc["n_max"]), float(sc["cuota_objetivo"])
@@ -108,10 +111,9 @@ def generar_sonadoras(candidatas: list[Candidata], version_cal, cfg: dict, *, se
             razones["crs_alto"] += 1
         else:
             pierna = dep.Pierna(c.partido_id, c.liga, c.lambda_local, c.lambda_visitante, c.rho, tuple(c.selecciones),
-                                inc.tau_idiosincratico(version_cal.c_global, c.peso_efectivo_local),
-                                inc.tau_idiosincratico(version_cal.c_global, c.peso_efectivo_visitante))
-            arr, p_ind = dep.p_pierna_sorteos(pierna, factores, semilla)
-            p_cons = float(np.quantile(arr, q))
+                                motor.tau(version_cal.c_global, c.peso_efectivo_local, cfg), motor.tau(version_cal.c_global, c.peso_efectivo_visitante, cfg))
+            arr, p_ind = motor.p_pierna_sorteos(pierna, factores, semilla)
+            p_cons = motor.cota(pierna, arr, p_ind, q)
             if not p_cons > float(sc["p_min_pierna"]):
                 razones["p_conservadora_no_supera_el_minimo"] += 1
             else:
@@ -148,7 +150,7 @@ def generar_sonadoras(candidatas: list[Candidata], version_cal, cfg: dict, *, se
         if not float(np.prod([e[0].cuota for e in elegida])) > objetivo:
             return _no("cuota_objetivo_inalcanzable_con_la_seleccion")
     elegida = sorted(elegida, key=lambda e: e[0].partido_id)
-    res = dep.resumir_conjunta([e[2] for e in elegida], [e[3] for e in elegida], cfg, semilla)
+    res = motor.resumir_conjunta([e[2] for e in elegida], [e[3] for e in elegida], cfg, semilla)
     C = float(np.prod([e[0].cuota for e in elegida]))
     piernas = tuple(PiernaTicket(c.partido_id, c.liga, tuple(c.selecciones), float(c.cuota), float(c.calibrada.p_calibrada), pc, pi,
                                  float(pc * c.cuota - 1.0), c.crs_total, c.calibrada.calibrador_version, bool(c.calibrada.calibrado),
@@ -156,5 +158,5 @@ def generar_sonadoras(candidatas: list[Candidata], version_cal, cfg: dict, *, se
     s = Sonadora(n=len(elegida), piernas=piernas, cuota_combinada=C, p_media=res.p_media, p_conservadora=res.p_conservadora,
                  p_independencia=res.p_independencia, lift=res.lift, ic=(float(res.ic[0]), float(res.ic[1])), error_mc=res.error_mc,
                  ev_real=float(res.p_media * C - 1.0), ev_cons=float(res.p_conservadora * C - 1.0), stake_u=float(stake_u),
-                 semilla=int(semilla), n_draws=S)
+                 semilla=int(semilla), n_draws=S, metodo=res.metodo)
     return SalidaSonadoras("PROPUESTA", s, None, diag)

@@ -1,16 +1,21 @@
-"""Límites de entrada y errores de la API y de diag: tope de tamaño del cuerpo, 422 sin la entrada recibida y 500 con número de incidente.
+"""Límites de entrada y errores de la API y de diag: tope de tamaño del cuerpo, 422 sin la entrada recibida, 503 si la base tarda de más y 500 con
+número de incidente.
 
 * `LimiteCuerpo` cuenta los bytes que llegan (no lo que diga `Content-Length`) y al pasar el tope responde 413 sin leer más. El tope general vale para
   toda ruta que no esté en `por_ruta`: una ruta nueva, o escrita de otra forma, queda con el más estricto. Topes en `config.yaml` → `api.max_cuerpo_kb`.
 * `Ruta` es la clase de TODAS las rutas: antes de atender la petición revisa, ya con su tipo, cada texto y cada entero que llega por la ruta, la
   consulta o el cuerpo, y responde 422 si PostgreSQL no lo puede guardar ni buscar. Las rutas de `@app.…` la toman de `app.router.route_class`; un
   `APIRouter` conserva la suya al unirlo con `include_router`, así que se crea con `APIRouter(route_class=limites.Ruta)`. Una prueba
-  (`tests/test_api_limites.py`) falla si alguna ruta de la API o de diag no usa esta clase.
+  (`tests/test_api_limites.py`) falla si alguna ruta de la API o de diag no usa esta clase. También hace que una dependencia con `yield`, como la
+  conexión, termine antes de responder: la persona recibe «listo» cuando su cambio ya está confirmado, y si confirmar o armar la respuesta falla,
+  recibe el error y no queda nada.
 * `error_validacion` dice qué campo está mal y por qué, nunca qué valor llegó.
+* `error_de_espera` dice que la base tardó de más (`db.CORTES`) y si algo pudo quedar guardado.
 * `error_interno` responde un texto fijo con el número de incidente; el detalle queda en el registro del servidor con ese mismo número.
 """
 from __future__ import annotations
 
+import dataclasses
 import functools
 import inspect
 import logging
@@ -19,7 +24,8 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from datetime import date
 
-from fastapi import HTTPException, Request
+import psycopg
+from fastapi import HTTPException, Request, params
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
@@ -64,6 +70,14 @@ def _no_admitidos(valor, loc: tuple) -> Iterator[dict]:
             yield from _no_admitidos(v, (*loc, i))
 
 
+def _termina_antes(p: inspect.Parameter) -> inspect.Parameter:
+    """Si es una dependencia con `yield`, la misma pero que termina con la respuesta ya armada y sin enviar."""
+    d = p.default
+    if isinstance(d, params.Depends) and inspect.isgeneratorfunction(d.dependency):
+        return p.replace(default=dataclasses.replace(d, scope="function"))
+    return p
+
+
 def _con_entrada_admitida(ruta: str, atender: Callable) -> Callable:
     """`atender` con la misma firma; antes de llamarla revisa sus argumentos (las dependencias, como la conexión, no son texto ni entero)."""
     en_ruta = set(re.findall(r"{(\w+)", ruta))
@@ -83,7 +97,8 @@ def _con_entrada_admitida(ruta: str, atender: Callable) -> Callable:
             revisar(argumentos)
             return atender(**argumentos)
     functools.update_wrapper(envuelta, atender)
-    envuelta.__signature__ = inspect.signature(atender, eval_str=True)          # FastAPI lee de aquí los parámetros y sus tipos
+    firma = inspect.signature(atender, eval_str=True)                           # FastAPI lee de aquí los parámetros y sus tipos
+    envuelta.__signature__ = firma.replace(parameters=[_termina_antes(p) for p in firma.parameters.values()])
     return envuelta
 
 
@@ -119,6 +134,18 @@ class LimiteCuerpo:
 
 async def error_validacion(request: Request, exc: RequestValidationError) -> JSONResponse:
     return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]}, status_code=422)
+
+
+CORTO_LA_BASE = {                                    # y con eso deshizo lo que llevaba la petición
+    psycopg.errors.QueryCanceled: "La consulta tardó demasiado y se detuvo, sin guardar nada. Vuelve a intentarlo en un momento.",
+    psycopg.errors.LockNotAvailable: "Otro proceso está cambiando esos datos: no se guardó nada. Vuelve a intentarlo en un minuto.",
+}
+DEJO_DE_CONTESTAR = "La base de datos dejó de contestar. Si estabas guardando algo, revisa si quedó antes de repetirlo."
+
+
+async def error_de_espera(request: Request, exc: Exception) -> JSONResponse:
+    log.warning("la base tardó de más (%s) en %s %r", type(exc).__name__, request.method, request.url.path, exc_info=exc)
+    return JSONResponse({"detail": CORTO_LA_BASE.get(type(exc), DEJO_DE_CONTESTAR)}, status_code=503)
 
 
 async def error_interno(request: Request, exc: Exception) -> JSONResponse:

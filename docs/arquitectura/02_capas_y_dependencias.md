@@ -105,7 +105,6 @@ baja:
 | Archivo | `.execute(` hoy | Objetivo |
 |---|---|---|
 | `jobs/automatico.py` | 8 | 0: la agenda pasa a `servicios/agenda.py` y las escrituras a `repositorio.py` |
-| `jobs/cierre.py` | 3 | 0: la lógica pasa a `servicios/cierre.py` |
 
 `api/main.py` tiene 31 rutas y ese es su tope; las demás se mueven a su tema al tocarlas. **Las rutas nuevas van en
 `api/rutas/<tema>.py`**: el archivo define `agregar(ruta, servicio, conexion)`, y
@@ -116,7 +115,7 @@ registro de rutas.
 
 **Lo común de las dos apps vive en `limites.py`**, en la capa base, para que `api` y `diag` lo usen sin importarse: el tope
 de tamaño del cuerpo, las respuestas de error y `Ruta`, la clase de todas las rutas, que valida los textos y enteros
-recibidos. `registrar_todas` pone esa clase en el router de la app; `tests/test_api_limites.py` falla si una ruta no la usa.
+recibidos y hace que la conexión confirme antes de responder ([R16](03_datos.md)). `registrar_todas` pone esa clase en el router de la app; `tests/test_api_limites.py` falla si una ruta no la usa.
 `api/lector.py` arma, con funciones puras, la vista del estado para el rol lector.
 
 ## R0 · Nada sin capa
