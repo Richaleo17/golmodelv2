@@ -213,6 +213,9 @@ ESQUEMA: dict[str, Any] = {
     "nba": {"activo": SINO, "dias": CUENTA, "max_jugadores": CUENTA0},
     "api": {"max_cuerpo_kb": {"general": CUENTA, "boleto": CUENTA}},
     "db": {"limites": {"sentencia_s": POSITIVO, "candado_s": POSITIVO}},
+    # Se da señal cada minuto: con un margen menor de 2 minutos habría avisos falsos.
+    "salud": {"umbral_min": {"cierre": _num(2), "auto": _num(2), "auto_en_etapa": _num(2)}, "memoria_mb": _num(sobre=0, nulo=True),
+              "memoria_max_pct": _num(sobre=0, maximo=100)},
 }
 
 ESQUEMA_V3: dict[str, Any] = {

@@ -1026,3 +1026,17 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   hasta que termina el despliegue.
 * **En pantalla:** un monto negativo se lee «-$6.07» y el ejemplo del momio cabe completo en un celular de 375 px. La nota de córners y tarjetas ya no
   menciona al árbitro, que no entra en el partido que se predice.
+
+### 2026-12-23 (a) · La app avisa si uno de sus procesos deja de trabajar
+
+* **Motivo:** si el proceso de cierre o el hilo automático se quedaban atorados, nadie se enteraba hasta que faltaban cuotas. Tampoco se veía cuánta
+  memoria ni cuánta base se está usando.
+* **Una tabla y no solo una consulta:** el hilo automático puede pasar horas sin nada que hacer, y eso no deja filas atrasadas que contar. Por eso cada
+  proceso reescribe su fila de `latidos`. Los cierres atrasados se cuentan además, porque un proceso puede dar señal y no estar tomando cuotas.
+* **Sin falsas alarmas:** el margen es por proceso, y mayor si la última señal dice que va a la mitad de una etapa. Un aviso que suena sin motivo deja
+  de leerse.
+* **Solo avisa:** la sonda que mira Render sigue sin consultar nada. Reiniciar la app por un aviso podría dejarla reiniciándose sin fin.
+* **Costo medido:** unos 3,500 latidos al día, de 0.1 ms cada uno en la base de pruebas; la tabla no pasa de 32 kB. Leer la memoria y el tamaño de la
+  base suma menos de 1 ms a `/estado`.
+* **El tamaño de la base no tiene aviso:** el espacio contratado no está en el repositorio. Con ese dato se le puede poner un tope.
+* **La última actualización completa** se muestra etapa por etapa: antes, la calibración semanal o un reintento de una sola etapa parecían la completa.

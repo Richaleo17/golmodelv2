@@ -28,6 +28,13 @@ _LIBRES = """
       AND (c.ultimo_error IS DISTINCT FROM %(a_la_mitad)s OR c.actualizado_en <= now() - make_interval(secs => %(reclamo_s)s))"""
 
 
+def atrasados(conn, ahora: datetime, margen: timedelta) -> int:
+    """Los que debieron tomarse hace más de `margen` y siguen pendientes. Los de hace más de un día ya no se cuentan: no hay nada que hacer con ellos."""
+    return conn.execute("""SELECT count(*) AS n FROM cierres_programados c JOIN partidos p ON p.id = c.partido_id JOIN ligas l ON l.id = p.liga_id
+                           WHERE l.activa AND c.estado = 'pendiente' AND c.programado_para < %s AND p.inicio > %s
+                             AND p.estado NOT IN ('pospuesto','cancelado','abandonado')""", (ahora - margen, ahora - timedelta(days=1))).fetchone()["n"]
+
+
 def _filtro(cfg: dict, ahora: datetime) -> dict:
     return {"tope": cfg["cierre"]["reintentos"], "ahora": ahora, "ya_empezado": ahora - timedelta(minutes=1), "a_la_mitad": A_LA_MITAD,
             "reclamo_s": RECLAMO_S}
@@ -92,7 +99,7 @@ def procesar_pendientes(conn, cfg: dict, cadenas: dict, reloj: Callable[[], date
     cad = cadenas.get(Capacidad.CUOTAS_CIERRE)
     resolver = ResolverEquipos(conn)
     al_terminar_etapa()
-    fallas = 0                                                                  # respuestas seguidas con error de un proveedor
+    fallas = 0                                                                  # partidos seguidos sin cuota por el error de un proveedor
     for partido_id in pend:
         if not seguir() or (cad and fallas == cad.interruptor.fallos_para_abrir - 1):
             break
@@ -100,15 +107,17 @@ def procesar_pendientes(conn, cfg: dict, cadenas: dict, reloj: Callable[[], date
         al_terminar_etapa()
         if c is None:
             continue
+        r = None
         try:
             r = cad.obtener(_solicitud(c)) if cad else None
             sello = reloj()                                                     # la de su respuesta: si tardó, el precio puede ser ya en vivo
-            fallas = fallas + 1 if r and any(i.resultado == "error" for i in r.intentos) else 0
             with conn.transaction():
                 error = _guardar(conn, c, r, resolver, sello)
         except Exception as e:                                                  # noqa: BLE001
             log.exception("falló el cierre del partido %s", partido_id)
             error = f"error inesperado: {type(e).__name__}"                     # el detalle queda solo en el log
+        if r:                                                                   # si otro proveedor dio la cuota, no fue una falla
+            fallas = fallas + 1 if error not in (None, A_LA_MITAD) and any(i.resultado == "error" for i in r.intentos) else 0
         if error is None:
             res["ok"] += 1
         else:

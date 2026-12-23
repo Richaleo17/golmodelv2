@@ -39,7 +39,7 @@ MUTABLES = frozenset("""
     partidos conflictos_datos estadisticas_partido calendario_equipos calendario_cobertura
     jugadores jugador_produccion contexto_lesiones alineaciones bajas_partido plantilla_jugadores equipos_espn participaciones_espn
     dashboard_registro calibracion_kpi cierres_programados backtest_runs
-    ejecuciones ejecucion_etapas llamadas_api migraciones usuarios_app accesos_app
+    ejecuciones ejecucion_etapas llamadas_api latidos migraciones usuarios_app accesos_app
     nfl_juegos nfl_epa_juego nfl_cuotas nba_juegos nba_jugadores nba_lesiones tenis_partidos tenis_eventos
 """.split())
 # Qué filas son de backtest en cada tabla que puede tenerlas (las que crea `_poblar`).

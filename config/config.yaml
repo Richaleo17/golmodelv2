@@ -576,3 +576,12 @@ db:
   limites:
     sentencia_s: 120      # lo más que dura una consulta
     candado_s: 10         # lo más que se espera un dato que otro proceso está cambiando. También al fijar el id de un partido en la etapa de cuotas
+
+# Cuándo avisa la app de sí misma (servicios/salud.py). Los avisos salen en el encabezado; ninguno reinicia el servidor.
+salud:
+  umbral_min:             # minutos sin señal de vida. Cada proceso da una por minuto
+    cierre: 5             # cuotas de cierre. También es el margen para decir que una no se tomó a su hora
+    auto: 10              # actualizaciones automáticas
+    auto_en_etapa: 120    # las mismas, a la mitad de una etapa: la calibración semanal pasa una hora en la misma
+  memoria_mb: null        # límite de memoria del servidor. null = el que diga el propio contenedor; si no lo dice, no hay aviso
+  memoria_max_pct: 95     # desde qué parte del límite se avisa

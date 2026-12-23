@@ -37,7 +37,7 @@ GET /dia/{fecha} · lector · fecha:string! · [].partido_id [].liga [].local []
 GET /docs · lector
 GET /docs/oauth2-redirect · lector
 GET /ejecuciones/{eid} · lector · eid:integer! · id tipo estado iniciada_en terminada_en costo_estimado disparada_por etapas
-GET /estado · lector · - · ahora_local frescura consumo_api ejecucion_en_curso alias_pendientes conflictos_abiertos modelo crs_modo_ajuste casa_manual ejecuciones_interrumpidas cobertura_ligas calibracion ligas_sin_historico cobertura_xg llaves alertas interruptores ultima_ejecucion
+GET /estado · lector · - · ahora_local frescura consumo_api ejecucion_en_curso alias_pendientes conflictos_abiertos modelo crs_modo_ajuste casa_manual ejecuciones_interrumpidas cobertura_ligas calibracion ligas_sin_historico cobertura_xg llaves alertas interruptores ultima_ejecucion trabajos_atrasados cierres_atrasados memoria bd_mb
 GET /mercados/{partido_id} · lector · partido_id:integer! · partido_id liga local visitante corners tarjetas jugadores avisos spearman
 POST /nba/actualizar · admin · - · estado
 GET /nba/dashboard · lector · - · n referencia buckets mae_margen mae_total acierto_favorito
@@ -54,6 +54,7 @@ POST /picks/{pick_id}/evento · admin · pick_id:integer! tipo:string! cuota_rea
 GET /redoc · lector
 GET /resumen/{fecha} · lector · fecha:string! · texto
 GET /salud · publica · - · ok
+GET /salud/trabajos · lector · - · ok trabajos cierres_atrasados
 POST /sgp/probabilidad · admin · partido_id:integer! selecciones:array(string)! · p_conjunta p_conservadora p_independencia lift marginales cuota_justa
 GET /sonadoras/{fecha} · lector · fecha:string! stake_u:null|number · titulo aviso dia estado motivo diagnostico stake_u stake_tipo promovible estado_cerebro2 cerebro2 sonadora
 GET /sonadoras_analiticas/{fecha} · lector · fecha:string! cuota_min:null|number cuota_max:null|number · estado motivo diagnostico ticket alternativas dia stake_u aviso

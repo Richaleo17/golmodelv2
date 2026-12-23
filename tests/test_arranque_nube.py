@@ -18,7 +18,7 @@ import pytest
 
 GUION = Path(__file__).resolve().parents[1] / "scripts/arranque_nube.sh"
 TOPE_S = 30                                                  # solo se agota si algo se atoró
-VIVE = """trap '[ -z "$SORDO" ] || { SORDO=; continue; }; /bin/sleep "${TARDA:-0}"; echo "$yo fin"; exit 0' TERM
+VIVE = """trap '[ -z "$MUDO" ] || continue; [ -z "$SORDO" ] || { SORDO=; continue; }; /bin/sleep "${TARDA:-0}"; echo "$yo fin"; exit 0' TERM
 echo "$yo arranca $$"; while :; do /bin/sleep 0.05; done"""
 # En Python, como la de verdad: el guion la lanza con el aviso apagado y un programa de shell ya no podría atenderlo.
 APP = """import os, signal, sys, time
@@ -119,6 +119,17 @@ def test_al_apagarse_avisa_a_todos_y_los_espera(arrancar, cuando, entorno):
     assert g.vivos() == [] and "app fin" in g.lineas()
     if cuando != "en_pausa":
         assert "cierre fin" in g.lineas() and sum("arranca" in f for f in g.lineas()) == 2       # y no lanza otro
+
+
+@pytest.mark.parametrize("muere", ["la_app", "nadie"])
+def test_un_cierre_que_no_atiende_el_aviso_se_termina_a_la_fuerza(arrancar, muere):
+    """Si no, con la app muerta el contenedor se quedaría encendido sin servir a nadie."""
+    g = arrancar(MUDO="1")
+    [cierre], [app] = g.espera(r"cierre arranca (\d+)"), g.espera(r"app arranca (\d+)")
+    os.kill(int(app), signal.SIGKILL) if muere == "la_app" else g.p.send_signal(signal.SIGTERM)
+    assert g.p.wait(TOPE_S) == (137 if muere == "la_app" else 0) and g.vivos() == []
+    assert f"No atendió el aviso en 25 s y se termina a la fuerza: {cierre}" in g.lineas() and "cierre fin" not in g.lineas()
+    assert sum("arranca" in f for f in g.lineas()) == 2
 
 
 def test_la_app_termina_en_orden(arrancar, tmp_path):

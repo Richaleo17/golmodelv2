@@ -38,7 +38,8 @@ Reglas:
    [04, R31](04_procesos.md#r31--previo-se-decide-por-hora)). No miran lo ya guardado: `predicciones.escrita_en` es la hora
    del servidor, y `NULL` marca las predicciones de antes de esa migración.
 5. **Son mutables y conviene saberlo:** `partidos`, `dashboard_registro` (se recalcula), `calibracion_kpi`,
-   `cierres_programados`, `ejecuciones`, `llamadas_api` y las tablas `nfl_*`, `nba_*` y `tenis_*`.
+   `cierres_programados`, `ejecuciones`, `llamadas_api`, `latidos` (una fila por proceso, que se reescribe) y las tablas
+   `nfl_*`, `nba_*` y `tenis_*`.
 
 ## R10 · Un dueño por tabla
 El **dueño** es el archivo, o la **lista cerrada de archivos**, que puede escribir la tabla (`INSERT`, `UPDATE`,
@@ -73,6 +74,7 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | Usuarios | `usuarios_app`, `accesos_app`, `acciones_admin` | `usuarios.py` | — |
 | Operación | `ejecuciones`, `ejecucion_etapas` | `repositorio.py` | — |
 | | `llamadas_api` | `repositorio.py` | — |
+| | `latidos` | `repositorio.py` | — |
 | | `migraciones` | `migraciones.py` | — |
 | Otros deportes | `nfl_*`, `nba_*`, `tenis_*` | el `servicio.py` de su paquete `motor_<x>/` (R13) | — |
 

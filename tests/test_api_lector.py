@@ -228,7 +228,8 @@ def test_una_alerta_nueva_se_anuncia_sin_su_texto_hasta_que_se_agregue_a_la_list
 def test_el_lector_recibe_todos_los_datos_de_estado(ver):
     """Un campo nuevo de /estado hay que agregarlo también a `lector.ESTADO` (o decidir que es solo del administrador)."""
     a, l = ver(acceso.ADMIN, "/estado"), ver(acceso.LECTOR, "/estado")
-    assert set(a) == set(l) and {k for k in a if a[k] != l[k]} <= {"ahora_local"}
+    assert set(a) == set(l) and {k for k in a if a[k] != l[k]} <= {"ahora_local", "memoria"}        # se miden en cada petición
+    assert set(a["memoria"]) == set(l["memoria"]) and a["memoria"]["limite_mb"] == l["memoria"]["limite_mb"]
 
 
 def test_estado_dice_con_que_impuestos_se_calcula_el_valor(ver):

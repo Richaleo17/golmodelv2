@@ -104,6 +104,7 @@ DUENO: dict[str, set[str]] = {
     # usuarios y operación
     "usuarios_app": {"usuarios.py"}, "accesos_app": {"usuarios.py"}, "acciones_admin": {"usuarios.py"},
     "ejecuciones": {"repositorio.py"}, "ejecucion_etapas": {"repositorio.py"}, "llamadas_api": {"repositorio.py"},
+    "latidos": {"repositorio.py"},
     "migraciones": {"migraciones.py"},
 }
 PREFIJO_DEPORTE = {"motor_nfl": "nfl_", "motor_nba": "nba_", "motor_tenis": "tenis_"}      # sus tablas las escribe solo su paquete (R13)

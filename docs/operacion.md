@@ -227,6 +227,11 @@ Si ya tienes el servicio `golmodelv2` y la base `golmodel-db` creados (no se cre
    - Comprueba en **Datos → Accesos** que tus dos entradas más recientes muestran la IP de la red de cada una (la que da cualquier página de «cuál es mi IP»). Después, con datos móviles escribe 6 veces una clave incorrecta y entra desde tu WiFi: debe dejarte entrar.
    - Si algo no coincide, regresa el valor a `null`: el freno vuelve a contar en conjunto, como antes de medir.
 7. **Si la app dice que una consulta tardó demasiado o que otro proceso está cambiando los datos** (503), vuelve a intentarlo. Si se repite, busca en **Logs** `la base tardó de más`: dice la ruta y el tipo. `QueryCanceled` es una consulta de más de 120 s; `LockNotAvailable`, un dato ocupado más de 10 s; `SinRespuesta`, la base no contesta (revisa `golmodel-db`). Los límites están en `config/config.yaml`, `db.limites`.
+8. **Avisos sobre la propia app** (en el encabezado y en **Datos**). Ninguno reinicia nada:
+   - `El proceso de cuotas de cierre no da señal de vida`: en **Logs** busca `cierre:`. Si se repite `el proceso terminó con código…`, las líneas de arriba dicen por qué. Si no hay nada nuevo desde hace minutos, reinicia el servicio.
+   - `El hilo de actualizaciones automáticas no da señal de vida`: busca `auto:`. Si acaba de haber un despliegue o un apagón, espera dos minutos. Si sigue, reinicia el servicio: la corrida que iba a la mitad se retoma sola.
+   - `N cuotas de cierre sin tomar a su hora`: si no hay aviso del proceso, revisa que The Odds API no esté en pausa o sin créditos. Esas cuotas ya no se recuperan de ahí; las llena después el archivo de football-data.
+   - `El servidor tiene la memoria al N %`: si se queda ahí, Render puede reiniciar el servicio en la siguiente actualización. El dato está en `memoria`, en `/estado`; compáralo con **Metrics**.
 Notas: el plan `starter` y el de la base son de pago pero ya los tienes; el gratuito duerme el servicio y apaga el worker. Datos reales = tus llaves corriendo allá.
 
 ## 15. Navegación, diagnóstico y validaciones

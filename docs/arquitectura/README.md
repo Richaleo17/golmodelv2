@@ -163,4 +163,4 @@ que el código ya hace.
 | [0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) | Nada que cambie una probabilidad mostrada o un stake se activa sin prueba prerregistrada | **aceptado** 22-dic-2026 | no |
 | [0016](adr/0016-perfil-de-impuestos-por-despliegue.md) | Perfil de impuestos por despliegue, sobre el pago bruto hasta verificar la base | **aceptado** 22-dic-2026 | en parte |
 | [0017](adr/0017-regla-de-dinero-real.md) | La regla de dinero real usa CLV neto, por casa, en hitos fijos y con estado «No» | **aceptado** 22-dic-2026 | no |
-| [0018](adr/0018-tablas-nuevas-de-la-remodelacion.md) | Tablas nuevas de la remodelación: qué guarda cada una, quién la escribe y si es inmutable | **aceptado** 22-dic-2026 | en parte (`acciones_admin`, `mercados_extra_registro`) |
+| [0018](adr/0018-tablas-nuevas-de-la-remodelacion.md) | Tablas nuevas de la remodelación: qué guarda cada una, quién la escribe y si es inmutable | **aceptado** 22-dic-2026 | en parte (`acciones_admin`, `mercados_extra_registro`, `latidos`) |

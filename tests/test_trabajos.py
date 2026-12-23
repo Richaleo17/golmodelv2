@@ -21,7 +21,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from golmodel import db, migraciones, repositorio as repo
+from golmodel import db, diag, migraciones, repositorio as repo
 from golmodel.api import main
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Pipeline
@@ -769,6 +769,44 @@ def test_la_semanal_va_sola_de_madrugada(auto, con, monkeypatch):
     monkeypatch.setattr(automatico, "decidir", lambda *a: "actualizar_todo")
     auto.vuelta()
     assert pidio == [True, False]                                            # la completa no se queda una hora con el candado
+
+
+def test_la_ultima_actualizacion_no_se_confunde_con_la_semanal_ni_con_un_reintento(auto, cli, con, base, monkeypatch):
+    """Una corrida de una sola etapa no borra de la pantalla lo que dejaron las demás: cada una sale como quedó la última vez que le tocó."""
+    monkeypatch.setenv("DATABASE_URL", base)
+    monkeypatch.setenv("DIAG_TOKEN", "x" * 24)
+
+    def ultima():
+        e = cli.get("/estado").json()["ultima_ejecucion"]
+        d = TestClient(diag.app).get("/diag/etapas", headers={"Authorization": "Bearer " + "x" * 24}).json()
+        assert d["ejecucion"] == e["id"] and [(x["etapa"], x["estado"]) for x in d["etapas"]] == [(x["etapa"], x["estado"]) for x in e["etapas"]]
+        return e["id"], e["estado"], {x["etapa"]: x["estado"] for x in e["etapas"]}, {x["etapa"]: x["ejecucion_id"] for x in d["etapas"]}
+    auto.vuelta(lesiones=_revienta, cuotas=_revienta)
+    completa, estado, etapas, de = ultima()
+    assert estado == "parcial" and list(etapas) == COMPLETA and set(de.values()) == {completa}
+    pasan(con, 16)
+    assert auto.vuelta()[1][0] == "lesiones"                                 # el reintento sale bien; las cuotas no se repiten
+    reintento, estado, etapas, de = ultima()
+    assert estado == "parcial" and list(etapas) == COMPLETA                  # su fila dice «ok», pero a la completa todavía le falta
+    assert [e for e, x in etapas.items() if x == "error"] == ["cuotas"] and [e for e, x in de.items() if x == reintento] == ["lesiones"]
+    with monkeypatch.context() as m:
+        m.setattr(automatico, "decidir", lambda *a: automatico.SEMANAL)
+        auto.vuelta(reajuste_modelo=_revienta)
+    semanal, estado, etapas, de = ultima()
+    assert semanal > reintento and list(etapas) == COMPLETA and [e for e, x in etapas.items() if x == "error"] == ["reajuste_modelo", "cuotas"]
+    monkeypatch.setattr(automatico, "decidir", lambda *a: "actualizar_todo")
+    con.execute("DELETE FROM ejecuciones")
+    auto.vuelta()
+    assert ultima()[1:3] == ("ok", dict.fromkeys(COMPLETA, "ok"))
+    con.execute("DELETE FROM ejecuciones")
+    with monkeypatch.context() as m:
+        m.setattr("golmodel.ingesta.pipeline.ResolverEquipos", _revienta)
+        auto.vuelta()
+    assert ultima()[1] == "error"                                            # una entera que ni empezó dice lo suyo
+    monkeypatch.setattr(automatico, "decidir", lambda *a: "solo_cuotas")
+    auto.vuelta()
+    e = cli.get("/estado").json()["ultima_ejecucion"]                        # la de cuotas sigue diciendo lo suyo
+    assert e["tipo"] == "solo_cuotas" and [x["etapa"] for x in e["etapas"]] == ["cuotas", "recalculo_modulos"]
 
 
 # ------------------------------------------------------------------ se corta la base a media corrida

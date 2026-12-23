@@ -45,14 +45,21 @@ def preparar() -> Proceso:
 
 
 def un_ciclo(s: Proceso, seguir: Callable[[], bool] = lambda: True) -> dict | None:
-    """Una vuelta. Si algo falla queda en el registro y se intenta en la siguiente; None si no se hizo entera o le toca a otro proceso."""
+    """Una vuelta. Si algo falla queda en el registro y se intenta en la siguiente; None si no se hizo entera o le toca a otro proceso.
+    Da señal de vida al empezar, con cada cierre y también si la vuelta es de otro: el que espera está vivo."""
     try:
         s.registrador.vaciar()                              # lo que un corte de la base dejó sin anotar
-        with db.bloqueo(s.dsn, db.CLAVE_CIERRE), contextlib.closing(db.conectar(s.dsn)) as conn:
-            r = cierre.procesar_pendientes(conn, s.cfg, s.cadenas, s.reloj, al_terminar_etapa=conn.commit, seguir=seguir)
-    except db.Ocupado:
-        log.info("esta vuelta la lleva otro proceso")
-        return None
+        with contextlib.closing(db.conectar(s.dsn)) as conn:
+            def confirmar() -> None:
+                conn.commit()
+                repo.latido(conn, repo.CIERRE)
+            try:
+                with db.bloqueo(s.dsn, db.CLAVE_CIERRE):
+                    r = cierre.procesar_pendientes(conn, s.cfg, s.cadenas, s.reloj, al_terminar_etapa=confirmar, seguir=seguir)
+            except db.Ocupado:
+                repo.latido(conn, repo.CIERRE)
+                log.info("esta vuelta la lleva otro proceso")
+                return None
     except Exception:
         log.exception("fallo en el job de cierre")
         return None

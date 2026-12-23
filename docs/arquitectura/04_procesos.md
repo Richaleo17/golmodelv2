@@ -15,7 +15,9 @@ Reglas: R12, R14, R20, R22, R23, R27, R31. Decisiones: [ADR 0003](adr/0003-postg
 
 El guion se queda al frente del contenedor. Cuando Render lo apaga (SIGTERM) avisa a los dos procesos y espera a que terminen; si la
 app termina sola, apaga el de cierre y sale con el código de la app. Si es el de cierre el que termina, escribe en el registro con qué
-código y lanza otro a los 10 s. Si dura menos de un minuto una y otra vez, la espera se duplica hasta 160 s.
+código y lanza otro a los 10 s. Si dura menos de un minuto una y otra vez, la espera se duplica hasta 160 s. Al apagarse, el de
+cierre tiene 25 s: si para entonces no atendió el aviso, el guion lo termina a la fuerza. Así un proceso atorado no deja encendido un
+contenedor cuya app ya murió.
 
 Aparte corre el servicio de diagnóstico (`golmodel.diag:app`), sobre la misma base.
 
@@ -66,7 +68,8 @@ cada una lanza a lo más una corrida:
 - **Intentos:** el que falla o no encuentra cuota se reintenta en la vuelta siguiente, sin afectar a los demás. Nunca se consulta más de
   `cierre.reintentos` veces (`config/config.yaml`); con el último queda `fallido`.
 - **Hora:** la del sello es la de su propia respuesta. Si llegó más de un minuto después del inicio, la base la rechaza y se pierde solo esa.
-- **Proveedor con errores:** tras dos seguidos se corta la vuelta y los que faltan esperan a la siguiente, sin perder un intento. Así una
+- **Proveedor con errores:** tras dos partidos seguidos sin cuota por eso se corta la vuelta y los que faltan esperan a la siguiente, sin
+  perder un intento. Si otro proveedor de la cadena sí dio la cuota, no cuenta como falla. Así una
   falla de menos de un minuto no lo pausa 15 minutos (invariante 9), que se llevarían todos los cierres de esa hora.
 - **Apagado:** con SIGTERM termina el cierre que va a la mitad y no empieza otro. Si el proveedor no contesta en 20 s, sale sin él.
 - Un fallo de la base o del proveedor no termina el proceso: queda en el registro y se intenta en la vuelta siguiente.
@@ -74,7 +77,8 @@ cada una lanza a lo más una corrida:
 ## Los candados
 Son candados consultivos de PostgreSQL. **Hay uno por tipo de trabajo**, con número fijo. Uno nuevo se anota aquí.
 `db.py::bloqueo` toma el que se le pida (sin clave, el del fútbol) y avisa `Ocupado` si ya lo tiene otra sesión, del mismo
-contenedor o de otro. Dura lo que la sesión: si el proceso muere, la base lo suelta. Qué candado toca a cada tipo está en
+contenedor o de otro. Dura lo que la sesión: si el proceso muere, la base lo suelta. Si se pierde la red sin despedirse, la base pregunta
+si sigue ahí y lo suelta a los 3 minutos (`db.py::SIGUE_AHI`). Qué candado toca a cada tipo está en
 `db.py::CANDADOS`. Para saber si alguien lo tiene se usa `db.py::candados_tomados`, que mira sin tomarlo: tomarlo un instante
 le diría «ocupado» al trabajo que empieza en ese momento.
 
@@ -97,6 +101,10 @@ Un trabajo que no es del fútbol tiene una sola etapa en `ejecucion_etapas`, con
 llama `cierre` (`repositorio.py::ETAPA_TRABAJO`) porque la tabla solo admite los nombres de `db/schema.sql` y ese no lo usa
 ninguna corrida de fútbol. La pestaña de cada deporte la lee con `repositorio.py::ultima_ejecucion`. `/estado` solo muestra
 las corridas del fútbol, y el hilo automático solo espera a esas.
+
+La calibración semanal y los reintentos son una `actualizar_todo` con una parte de las etapas. Para no confundirlos con la completa,
+`/estado` y `/diag/etapas` muestran cada etapa como quedó la última vez que le tocó
+(`repositorio.py::etapas_de_la_completa`), con el estado del conjunto.
 
 ## Las reglas
 
@@ -219,5 +227,32 @@ columna `estado`. Un cierre nunca es posterior al inicio. Lo aplica el código y
 - **Un rechazo solo pierde esa fila.** El partido queda en `omitidos`, el pick en los avisos de la corrida y el cierre se
   reintenta; lo demás se guarda.
 
-## Salud y supervisión **(objetivo)**
-Cada trabajo de fondo anota un latido en la base y el estado de los latidos está a la vista. Los umbrales son por proceso, para que una corrida larga no dé una alarma falsa.
+## Salud y supervisión
+**La sonda es superficial.** Render reinicia la app si `/_stcore/health` falla, así que esa ruta y `/salud` no consultan nada: ningún
+aviso de esta sección puede reiniciar el servidor.
+
+**Señal de vida.** Cada proceso reescribe su fila de `latidos` con `repositorio.py::latido`:
+
+| Proceso | Cuándo da señal | Margen (`salud.umbral_min`) |
+|---|---|---|
+| `cierre` | En cada vuelta (una por minuto), también si la hace otro contenedor, y con cada cierre | 5 min |
+| `auto` | En cada vuelta (una por minuto) y al empezar y terminar cada etapa y cada deporte | 10 min; 120 a la mitad de una etapa |
+
+- **El margen largo es por la calibración semanal**, que pasa una hora en la misma etapa. Vale solo cuando la última señal dice que va a la
+  mitad de una (`detalle`).
+- **Un latido no detiene el trabajo.** Va en la conexión que ya usa quien late, espera a lo más 1 s por su fila y, si no se puede
+  escribir, solo queda en el registro.
+- **Los botones no laten:** corren en su propio hilo, y su corrida ya se ve en `ejecuciones`.
+- **Al desplegar no hay alarma:** la migración deja la primera señal y el contenedor anterior no tiene que saber latir. Tras un apagón de
+  más de 10 minutos, el aviso del automático puede durar hasta el minuto y medio que tarda en dar su primera vuelta.
+- **Donde no corre el automático** (en local) no se espera su señal (`jobs/automatico.py::vigilados`).
+- **Cuánto escribe:** unas 3,500 veces al día sobre las mismas dos filas. La tabla se queda en 32 kB.
+
+**Qué se vigila** (`servicios/salud.py`, sección `salud` de `config/config.yaml`). Se ve como aviso en `/estado`, con sus campos
+`trabajos_atrasados`, `cierres_atrasados`, `memoria` y `bd_mb`; y los procesos, también en `GET /salud/trabajos`, que pide sesión y contesta 200
+aunque algo esté mal.
+- **Cierres atrasados:** los que siguen pendientes 5 minutos después de su hora, en el último día. Es la otra cara de la señal de vida: un
+  proceso puede latir y no estar tomando cierres.
+- **Memoria:** la del contenedor entero contra su límite, según el propio contenedor, sin contar los archivos leídos que el sistema guarda y
+  suelta solo. Avisa al 95%. Fuera de un contenedor es la del proceso, y sin un límite conocido no hay aviso.
+- **Tamaño de la base:** se informa, sin aviso.

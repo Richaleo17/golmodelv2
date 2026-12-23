@@ -72,7 +72,7 @@ Una ruta de la API que ninguna pantalla usa se conecta o se retira.
 
 ## Acceso
 Así debe ser. Estado: reservado.
-- Toda ruta exige sesión, salvo salud, inicio de sesión y los archivos estáticos de la PWA, que no contienen datos.
+- Toda ruta exige sesión, salvo la sonda de salud, inicio de sesión y los archivos estáticos de la PWA, que no contienen datos.
 - Si falta configuración de seguridad, la app se cierra; no se abre.
 - Dos roles: administrador y lector. El lector no modifica nada.
 - Una ruta que modifica datos usa un método distinto de `GET`; una ruta solo para el administrador va bajo `/admin`.

@@ -241,12 +241,14 @@ def _registrar_parlays(s, tipo: str) -> None:
     _correr(s, "parlays_registro", registrar)
 
 
+@repo.late_como(repo.AUTO)
 def un_paso(s) -> str | None:
-    """Revisa y, si toca, corre UNA actualización (bloqueante). Devuelve lo que corrió."""
+    """Revisa y, si toca, corre UNA actualización (bloqueante). Devuelve lo que corrió. Da señal de vida al empezar y con cada etapa."""
     if s.registrador:
         s.registrador.vaciar()                              # lo que un corte de la base dejó sin anotar
     ahora = s.reloj()
     with contextlib.closing(db.conectar(s.dsn)) as conn:
+        repo.latido(conn, repo.AUTO)
         if n := repo.cerrar_huerfanas(conn):
             log.warning("auto: %s sin terminar: su proceso murió", n)
         conn.commit()
@@ -282,10 +284,20 @@ def un_paso(s) -> str | None:
     return tipo
 
 
+def _corre_aqui() -> bool:
+    """Solo en Render (variable RENDER que pone la plataforma) o con GOLMODEL_AUTO=1; nunca en pruebas."""
+    return bool(os.environ.get("RENDER") or os.environ.get("GOLMODEL_AUTO") == "1") and os.environ.get("GOLMODEL_AUTO") != "0"
+
+
+def vigilados() -> tuple[str, ...]:
+    """Los procesos de los que esta instalación espera señal de vida: donde no corre el automático, solo el de cierre."""
+    return repo.PROCESOS if _corre_aqui() else (repo.CIERRE,)
+
+
 def arrancar(servicio: Callable[[], object]) -> threading.Thread | None:
-    """Hilo de fondo. Solo en Render (variable RENDER que pone la plataforma) o con GOLMODEL_AUTO=1; nunca en pruebas. `servicio()` da el del proceso;
-    si no se pudo construir (la base no contestaba), se vuelve a pedir en cada vuelta. Con `auto.activo` apagado, el hilo no lanza nada."""
-    if not (os.environ.get("RENDER") or os.environ.get("GOLMODEL_AUTO") == "1") or os.environ.get("GOLMODEL_AUTO") == "0":
+    """Hilo de fondo, donde le toca (`_corre_aqui`). `servicio()` da el del proceso; si no se pudo construir (la base no contestaba), se vuelve a
+    pedir en cada vuelta. Con `auto.activo` apagado, el hilo no lanza nada."""
+    if not _corre_aqui():
         return None
 
     def bucle():

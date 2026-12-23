@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -15,7 +16,7 @@ from golmodel.modelos.matriz import Matriz, matriz_marcadores
 from golmodel.modelos.mercados import PUSH
 from golmodel.momios import cuota_min_mostrada
 from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, cuota_minima, ev_neto, p_suficiente
-from golmodel.servicios import pronostico_selecciones
+from golmodel.servicios import pronostico_selecciones, salud
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
 from golmodel.servicios.prediccion import (
     EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, motivo_sin_stake, p_decision, stake_comprometido, vigente,
@@ -35,16 +36,6 @@ def nombre_casa(clave: str | None, cfg: dict) -> str:
 def _matriz(arr: list[float], lh: float, la: float, rho: float) -> Matriz:
     n = int(round(math.sqrt(len(arr))))
     return Matriz(np.array(arr).reshape(n, n), lh, la, rho, False, 0.0)
-
-
-def _ultima_ejecucion(conn) -> dict | None:
-    """La del fútbol: la de cada deporte sale en su pestaña."""
-    e = conn.execute("SELECT * FROM ejecuciones WHERE estado <> 'en_curso' AND tipo = ANY(%s) ORDER BY id DESC LIMIT 1",
-                     (list(db.TIPOS_FUTBOL),)).fetchone()
-    if e:
-        e["etapas"] = conn.execute("""SELECT etapa, estado, error, resumen FROM ejecucion_etapas
-                                      WHERE ejecucion_id = %s ORDER BY orden""", (e["id"],)).fetchall()
-    return e
 
 
 def _omitidos_por_error(conn) -> list[int]:
@@ -107,7 +98,8 @@ def calibracion(conn) -> dict | None:
 
 
 def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
-           registrador: repo.RegistradorApi | None = None) -> dict:
+           registrador: repo.RegistradorApi | None = None, procesos: Iterable[str] = repo.PROCESOS) -> dict:
+    """`procesos`: de cuáles se espera señal de vida."""
     zona = ZoneInfo(cfg["zona_horaria"])
     interrumpidas = repo.huerfanas(conn)                                  # aquí solo se cuentan: las cierra el automático o quien actualice
     fres = {r["etapa"]: r["ultima_ok"] for r in conn.execute("SELECT * FROM v_frescura")}
@@ -143,6 +135,8 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
                        "reintenta cada minuto.")
     if n := registrador.rechazadas if registrador else 0:
         alertas.append(f"La base rechazó {n} registro{'s' if n > 1 else ''} de llamadas a proveedores; el detalle está en el registro del servidor.")
+    vida, memoria = salud.trabajos(conn, cfg, ahora, procesos), salud.memoria(cfg)
+    alertas += salud.avisos(cfg, vida, memoria)
     f = cfg["fuentes"]
     consumo = repo.consumo_actual(conn, registrador)
     limites = {"api_football": ("dia", f["api_football"]["limite_diario"]),
@@ -168,7 +162,9 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
         "casa_manual": cfg["mercado"]["casa_manual_nombre"],
         "impuestos": perfil_activo().resumen(),                  # el perfil con el que salen el EV, el stake y la cuota mínima
         "ejecuciones_interrumpidas": len(interrumpidas),
-        "ultima_ejecucion": _ultima_ejecucion(conn),
+        "trabajos_atrasados": [t for t in vida["trabajos"] if t["atrasado"]], "cierres_atrasados": vida["cierres_atrasados"],
+        "memoria": memoria, "bd_mb": salud.bd_mb(conn),
+        "ultima_ejecucion": repo.ultima_de_futbol(conn),        # la de cada deporte sale en su pestaña
         "cobertura_ligas": cobertura_ligas(conn, cfg, ahora),
         "calibracion": calibracion(conn),
         # Ligas activas sin partidos jugados cargados: sus nombres no se pueden resolver todavía

@@ -24,7 +24,7 @@ from golmodel import acceso, db, limites, migraciones, repositorio as repo, usua
 from golmodel.api import lector, rutas, seguridad
 from golmodel.config import cargar_v3, config
 from golmodel.ingesta.pipeline import ETAPAS
-from golmodel.jobs import trabajos
+from golmodel.jobs import automatico, trabajos
 from golmodel.jobs.servicio import Servicio as ServicioBase
 from golmodel.modelos.mercados import CONDICIONES
 from golmodel.servicios import boleto, captura, catalogo, sugerencias, vistas
@@ -213,7 +213,6 @@ def raiz():
 @app.on_event("startup")
 def _arrancar_automatico() -> None:
     """Actualizaciones automáticas (cuotas cada pocas horas y la completa diaria). Solo en Render o con GOLMODEL_AUTO=1."""
-    from golmodel.jobs import automatico
     if os.environ.get("RENDER") or os.environ.get("GOLMODEL_AUTO") == "1":
         try:
             servicio()
@@ -267,7 +266,7 @@ def _dia(fecha: str, s: Servicio) -> date:
 
 @app.get("/estado")
 def get_estado(request: Request, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado(), s.registrador)
+    e = vistas.estado(conn, s.cfg, s.reloj(), s.interruptor.estado(), s.registrador, automatico.vigilados())
     # Solo si cada llave está presente (nunca su valor)
     e["llaves"] = {k: bool(os.environ.get(k, "").strip())
                    for k in ("API_FOOTBALL_KEY", "ODDS_API_KEY", "FOOTBALL_DATA_ORG_KEY", "ANTHROPIC_API_KEY")}
