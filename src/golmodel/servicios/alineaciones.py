@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from golmodel import repositorio as repo
@@ -192,12 +193,13 @@ def bajas_probables(conn, equipo_id: int) -> list[dict]:
 
 
 def sincronizar_fotmob(conn, fuente, ahora: datetime, *, horizonte_h: float = 48, refresco_min: float = 180,
-                       refresco_cerca_min: float = 30, ventana_min: float = 100) -> dict:
+                       refresco_cerca_min: float = 30, ventana_min: float = 100, reloj: Callable[[], datetime] | None = None) -> dict:
     """Lesiones, sanciones y convocatorias con selección (FotMob) de los partidos de las próximas `horizonte_h` horas.
-    Se vuelven a pedir cada `refresco_min` (cada `refresco_cerca_min` dentro de la ventana previa al partido)."""
+    Se vuelven a pedir cada `refresco_min` (cada `refresco_cerca_min` dentro de la ventana previa al partido). Cada lista se guarda con la hora
+    en que llegó (`reloj`; sin él, `ahora`), y no se guarda si el partido ya empezó."""
     from golmodel.ingesta.proveedores import fotmob as F
     res = {"partidos": 0, "emparejados": 0, "consultados": 0, "bajas": 0, "sin_emparejar": [], "errores": 0}
-    cands = _candidatos(conn, ahora, horizonte_h)
+    cands = [p for p in _candidatos(conn, ahora, horizonte_h) if not repo.ya_empezo(p["inicio"], ahora)]
     res["partidos"] = len(cands)
     grupos: dict[int, list[dict]] = defaultdict(list)
     for p in cands:
@@ -235,19 +237,31 @@ def sincronizar_fotmob(conn, fuente, ahora: datetime, *, horizonte_h: float = 48
             except Exception:                                            # noqa: BLE001
                 res["errores"] += 1
                 continue
-            if b is None:
+            llego = reloj() if reloj else ahora
+            if b is None or repo.ya_empezo(p["inicio"], llego):
                 continue
             with conn.transaction():
-                conn.execute("DELETE FROM bajas_partido WHERE partido_id = %s AND fuente = 'fotmob'", (p["id"],))
-                for lado in ("local", "visitante"):
-                    for j in b.get(lado) or []:
-                        conn.execute("""INSERT INTO bajas_partido (partido_id, lado, jugador, externo_id, tipo, regreso, fuente, capturado_en)
-                                        VALUES (%s, %s, %s, %s, %s, %s, 'fotmob', %s) ON CONFLICT DO NOTHING""",
-                                     (p["id"], lado, j["nombre"], j["id"] or None, j["tipo"], j["regreso"], ahora))
-                        res["bajas"] += 1
-                repo.marcar_bajas_revisadas(conn, p["id"], ahora)
+                res["bajas"] += _guardar_bajas(conn, p["id"], b, llego)
+                repo.marcar_bajas_revisadas(conn, p["id"], llego)
             res["consultados"] += 1
     return res
+
+
+def _guardar_bajas(conn, partido_id: int, bajas: dict, llego: datetime) -> int:
+    """Deja `bajas` como la lista vigente del partido y devuelve cuántas trae. Lo que ya no está o cambió no se borra: se retira, con su hora, y
+    se sigue pudiendo leer (`bajas_confirmadas`). Lo que sigue igual no se repite."""
+    nuevas = {(lado, j["nombre"]): (j["id"] or None, j["tipo"], j["regreso"]) for lado in ("local", "visitante") for j in bajas.get(lado) or []}
+    habia = {(f["lado"], f["jugador"]): (f["externo_id"], f["tipo"], f["regreso"]) for f in conn.execute(
+        "SELECT lado, jugador, externo_id, tipo, regreso FROM bajas_partido WHERE partido_id = %s AND fuente = 'fotmob'", (partido_id,))}
+    for (lado, jugador), datos in habia.items():
+        if nuevas.get((lado, jugador)) != datos:
+            conn.execute("UPDATE bajas_partido SET partido_id = NULL, retirada_en = %s WHERE partido_id = %s AND lado = %s AND jugador = %s",
+                         (llego, partido_id, lado, jugador))
+    for (lado, jugador), datos in nuevas.items():
+        if habia.get((lado, jugador)) != datos:
+            conn.execute("""INSERT INTO bajas_partido (partido_id, lado, jugador, externo_id, tipo, regreso, fuente, capturado_en)
+                            VALUES (%s, %s, %s, %s, %s, %s, 'fotmob', %s) ON CONFLICT DO NOTHING""", (partido_id, lado, jugador, *datos, llego))
+    return sum(len(bajas.get(lado) or []) for lado in ("local", "visitante"))
 
 
 def _partido_fotmob(r: ResolverEquipos, p: dict, calendario: list[dict]) -> dict | None:
@@ -269,11 +283,16 @@ def _norm(nombre: str) -> str:
     return re.sub(r"[^a-z]", "", unicodedata.normalize("NFKD", str(nombre)).encode("ascii", "ignore").decode().lower())
 
 
-def bajas_confirmadas(conn, partido_id: int) -> dict[str, list[dict]]:
-    """{'local': [...], 'visitante': [...]} con las bajas reales (FotMob) guardadas para el partido."""
+def bajas_confirmadas(conn, partido_id: int, ahora: datetime | None = None) -> dict[str, list[dict]]:
+    """{'local': [...], 'visitante': [...]} con las bajas reales (FotMob) que se sabían en `ahora`. Nunca una capturada con el partido empezado:
+    después, o sin `ahora`, son las últimas de antes del inicio."""
     out: dict[str, list[dict]] = {"local": [], "visitante": []}
     try:
-        filas = conn.execute("SELECT lado, jugador, tipo, regreso FROM bajas_partido WHERE partido_id = %s ORDER BY jugador", (partido_id,)).fetchall()
+        filas = conn.execute("""
+            SELECT b.lado, b.jugador, b.tipo, b.regreso FROM bajas_partido b JOIN partidos p ON p.id = b.captura_partido_id
+            WHERE b.captura_partido_id = %(p)s AND b.capturado_en < p.inicio AND b.capturado_en <= COALESCE(%(a)s::timestamptz, 'infinity')
+              AND (b.retirada_en IS NULL OR b.retirada_en >= p.inicio OR b.retirada_en > %(a)s::timestamptz)
+            ORDER BY b.jugador""", {"p": partido_id, "a": ahora}).fetchall()
     except Exception:                                                    # noqa: BLE001 — base sin la migración 017
         return out
     for f in filas:
@@ -325,10 +344,11 @@ def principales(conn, equipo_id: int) -> list[dict]:
     return sorted(out, key=lambda x: (-x["aporte"], -x["uso"]))
 
 
-def analizar(conn, partido_id: int) -> dict:
-    """{'estado': 'sin_datos'|'pendiente'|'publicada', 'local': {...}, 'visitante': {...}, 'nivel': 'bajo'|'medio'|'alto', 'aviso': texto}."""
+def analizar(conn, partido_id: int, ahora: datetime | None = None) -> dict:
+    """{'estado': 'sin_datos'|'pendiente'|'publicada', 'local': {...}, 'visitante': {...}, 'nivel': 'bajo'|'medio'|'alto', 'aviso': texto}.
+    Con las bajas que se sabían en `ahora` (ver `bajas_confirmadas`)."""
     p = conn.execute("SELECT id, local_id, visitante_id, espn_id FROM partidos WHERE id = %s", (partido_id,)).fetchone()
-    confirmadas = bajas_confirmadas(conn, partido_id) if p is not None else {"local": [], "visitante": []}
+    confirmadas = bajas_confirmadas(conn, partido_id, ahora) if p is not None else {"local": [], "visitante": []}
     if p is None or (not p["espn_id"] and not (confirmadas["local"] or confirmadas["visitante"])):
         return {"estado": "sin_datos"}
     filas = conn.execute("""SELECT equipo_id, jugador_externo, jugador_nombre, titular, posicion, formacion, capturada_en

@@ -19,6 +19,7 @@ Son ajustes de DISEÑO, con tope, documentados con su fuente; PROVISIONALES hast
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
 import yaml
@@ -51,6 +52,19 @@ def cargar_sedes(ruta: Path | str = RUTA_SEDES) -> dict[str, dict]:
         for nombre, s in (d.get(grupo) or {}).items():
             out[str(nombre)] = s
     return out
+
+
+def fecha_de(entrada: dict | None) -> date | None:
+    """La `fecha` (AAAA-MM-DD) de una entrada cargada a mano, o None si no la trae o no es una fecha."""
+    try:
+        return date.fromisoformat(str(entrada["fecha"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def del_dia(entrada: dict | None, dia: date) -> dict | None:
+    """Lo cargado a mano para un cruce vale solo para el partido de su fecha: el mismo cruce de otro día no lo hereda."""
+    return entrada if fecha_de(entrada) == dia else None
 
 
 def _pct(x: float) -> str:

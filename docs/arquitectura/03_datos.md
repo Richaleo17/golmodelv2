@@ -10,7 +10,7 @@ Reglas: R0, R9, R10, R10b, R11, R16, R19. Decisiones: [ADR 0003](adr/0003-postgr
 - **R11 · `src/` no escribe archivos.** **Se cumple hoy: sí.** Solo algunos scripts manuales escriben reportes.
 
 ## R9 · Tablas inmutables
-Diecinueve tablas llevan dos triggers: uno rechaza `UPDATE` y `DELETE` y el otro rechaza vaciarlas, también en cascada
+Veinte tablas llevan dos triggers: uno rechaza `UPDATE` y `DELETE` y el otro rechaza vaciarlas, también en cascada
 (`bloquear_mutacion` y `bloquear_mutacion_hijo`, en `db/schema.sql`; los de vaciado de las primeras dieciocho, en
 `db/migraciones/024_inmutables_truncate.sql`):
 
@@ -18,7 +18,8 @@ Diecinueve tablas llevan dos triggers: uno rechaza `UPDATE` y `DELETE` y el otro
 `predicciones_seleccion`, `picks`, `pick_eventos`, `pick_liquidaciones`, `parlays_sugeridos`, `parlay_bloques`,
 `parlay_eventos`, `parlay_liquidaciones` (de `db/schema.sql`), `auditoria_decisiones`, `evaluaciones_riesgo` (de
 `db/migraciones/004_cerebro2.sql`), `versiones_calibrador_tickets` (de `db/migraciones/005_version_calibrador_tickets.sql`), `parlays_registro` (de
-`db/migraciones/022_parlays_registro.sql`) y `acciones_admin` (de `db/migraciones/025_acciones_admin.sql`).
+`db/migraciones/022_parlays_registro.sql`), `acciones_admin` (de `db/migraciones/025_acciones_admin.sql`) y
+`mercados_extra_registro` (de `db/migraciones/029_contexto_con_fecha.sql`).
 
 Reglas:
 1. Ningún código hace `UPDATE`, `DELETE`, `TRUNCATE` ni `ON CONFLICT DO UPDATE` sobre ellas. **Se cumple hoy: sí.**
@@ -60,6 +61,7 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | | `cierres_programados` | `servicios/prediccion.py` (programa) y `servicios/cierre.py` (reclama y marca) | — |
 | Modelo | `versiones_modelo`, `parametros_liga`, `parametros_equipo` | `servicios/modelo.py` | — |
 | | `predicciones`, `predicciones_seleccion` | `servicios/prediccion.py` | — |
+| | `mercados_extra_registro` | `integracion/mercados_extendidos.py` | — |
 | | `calibracion_kpi` | `servicios/calibracion_kpi.py` | — |
 | | `versiones_calibrador_tickets` | `integracion/almacen_calibradores.py` | un script manual, fuera de `src/` |
 | Decisión | `auditoria_decisiones`, `evaluaciones_riesgo` | `cerebro2/persistencia.py` | — |
@@ -112,6 +114,10 @@ Notas:
   no la ve, porque el nombre de la tabla es una variable. Una tabla nueva con llave hacia `equipos` va en esa lista o, si es
   inmutable, en `NO_SE_MUEVEN`; `tests/test_normalizacion.py` falla si falta. No se pierde ninguna fila: lo que el otro equipo
   ya tiene, y los parámetros de una versión del modelo, se quedan en el duplicado, que entonces no se borra.
+- **Bajas con historial.** `bajas_partido` conserva lo que se sabía a cada hora: una baja que cambia o desaparece no se borra,
+  se retira (`retirada_en`). `partido_id` solo lo llevan las vigentes; el partido de cualquiera está en
+  `captura_partido_id`. Se leen con `servicios/alineaciones.py::bajas_confirmadas`, que recibe la hora y nunca devuelve una
+  capturada con el partido empezado.
 - **Tablas sin lector** (se escriben y ningún código las consulta): `parlays_registro`, `evaluaciones_riesgo`. Antes de
   construir sobre una tabla, comprueba que alguien la lee y alguien la escribe.
 - `dashboard_registro` alimenta el Dashboard; la pantalla de aciertos se calcula al leer (`servicios/aciertos.py`).

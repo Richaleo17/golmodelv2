@@ -955,3 +955,25 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   sus cuotas se guardan igual.
 * **Proveedores:** cada llamada tiene un plazo total, con sus intentos y esperas. Sin pedir otro son cuatro veces el límite de cada lectura
   (80 s con el de 20 s): caben todos los intentos de antes.
+
+### 2026-12-22 (o) · Lo que acompaña a una predicción también lleva fecha
+
+* **Problema:** los córners y tarjetas del Diario se calculaban al abrirlo. Al ver un día pasado, el modelo ya conocía ese partido y hasta su árbitro. La
+  forma contaba el propio resultado, de las bajas solo quedaba la última lista y lo cargado a mano valía para cualquier partido con esos dos equipos.
+* **Córners y tarjetas:** cada recálculo registra en `mercados_extra_registro` lo que el Diario va a mostrar (línea, lado y probabilidad). Solo agrega
+  fila si algo cambió, y no cambia después. El Diario lee lo registrado; un partido empezado nunca se vuelve a calcular. El árbitro ya no entra en el
+  partido que se predice, porque la fuente lo publica con el resultado; sigue sirviendo para ajustar el modelo con los partidos jugados.
+* **Volumen y tiempo**, medidos con cinco ligas de 20 equipos y cuatro corridas al día: unas 21 filas por día en promedio, 40 el día que más, y menos
+  de un segundo por recálculo.
+* **No evaluables:** los córners y tarjetas mostrados antes de aplicar la migración 029 no quedaron registrados. No se rehacen ni se cuentan como
+  aciertos: esos días el Diario ya no los trae.
+* **Bajas:** una baja que cambia o desaparece se retira, no se borra, y se puede leer la lista de cualquier hora. Lo que llega con el partido empezado no
+  se guarda. De antes de la migración solo queda la última lista de cada partido.
+* **Lo cargado a mano** (`config/bajas.yaml`, `config/motivacion.yaml`) exige `fecha`, el día del partido en México. Con la de otro día, no se
+  aplica. Una entrada vale completa o no vale: si le falta la fecha, está repetida o trae algo que la app no reconoce, se descarta solo ella; si el
+  archivo entero no se puede leer, no existe o está vacío, se descarta el archivo. En los dos casos la app dice en Datos cuál archivo, cuál entrada y
+  por qué, y la corrida sigue. Un archivo con `partidos:` y nada debajo está bien.
+* **Topes de esos dos archivos:** hasta 32 KB (unos 60 partidos) y 20 niveles; el que se pasa no se lee y se avisa. Cada dato se escribe completo: una
+  entrada que repite otro con `*` se descarta. El aviso nombra las primeras 5 entradas y dice cuántas más hay. Los espacios duros y los caracteres
+  invisibles que se pegan desde una página se limpian solos.
+* **Para quitarla:** la versión anterior de la app funciona con la base ya migrada. Ve solo las bajas vigentes y no toca el registro.

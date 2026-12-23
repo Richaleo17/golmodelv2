@@ -69,7 +69,6 @@
       "ingesta/proveedores/odds_api.py: datetime.combine(…, utc)": 5,
       "ingesta/proveedores/thesportsdb.py: .date() sin zona": 2,
       "ingesta/proveedores/understat.py: .date() sin zona": 2,
-      "integracion/mercados_extendidos.py: .date() sin zona": 2,
       "motor_nba/servicio.py: .date() sin zona": 1,
       "motor_tenis/datos.py: .date() sin zona": 2,
       "motor_tenis/servicio.py: .date() sin zona": 4,

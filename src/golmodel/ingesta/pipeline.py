@@ -389,7 +389,7 @@ class Pipeline:
                 with st.conn.transaction():
                     res["fotmob"] = _al.sincronizar_fotmob(st.conn, self.fotmob, st.ahora, horizonte_h=float(f.get("horizonte_h", 48)),
                                                            refresco_min=float(f.get("refresco_min", 180)),
-                                                           refresco_cerca_min=float(f.get("refresco_cerca_min", 30)))
+                                                           refresco_cerca_min=float(f.get("refresco_cerca_min", 30)), reloj=self.reloj)
             except Exception as e:                                # noqa: BLE001 — FotMob es opcional
                 res["fotmob"] = {"error": f"{type(e).__name__}: {e}"[:200]}
         return res
