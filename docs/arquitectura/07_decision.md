@@ -20,6 +20,9 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
   (`alpha_motivo`, de `servicios/modelo.py::calibrar_alpha`) y la app lo avisa (`servicios/vistas.py::estado`).
 - **Sin mercado no hay p de decisión:** `p_adj` queda vacía, no nace ningún pick y el panel muestra `p_modelo` con la
   fuente «solo modelo».
+- **Liga sin base suficiente:** si en los últimos 12 meses jugó menos de `modelo.densidad_min` partidos por equipo, no entra al
+  ajuste (`servicios/modelo.py::reajustar`) y no tiene `p_modelo` ni predicción nueva. Cuáles son se guarda con la versión del
+  modelo (`sin_base`) y se avisa en la cobertura por liga (`servicios/vistas.py::cobertura_ligas`).
 - **Selecciones nacionales: ahí no manda solo el mercado.** Si el modelo propio de selecciones tiene historial de los dos
   equipos, la p de decisión mezcla con un α fijo, `selecciones_modelo.alpha` (0.35 en `config/config.yaml`), que no está
   calibrado (`servicios/prediccion.py::construir_mercado`). Es una excepción conocida de R32. En las demás competiciones

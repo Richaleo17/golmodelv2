@@ -176,6 +176,8 @@ Pestaña **Capturar cuotas**:
 Abre **Partidos → Cobertura por liga**: dice, por liga, cuántos partidos de histórico hay, cuántos próximos y por qué falta alguno.
 - **Sin histórico:** carga con `scripts/cargar_historico.py --ligas ...` (el panel te da el comando).
 - **Nombres por revisar:** pestaña Datos.
+- **Sin base suficiente:** la liga casi no tiene partidos en los últimos 12 meses (`modelo.densidad_min`, partidos por equipo) y el modelo no la predice.
+  No se vuelve a pedir su histórico cada día: las fuentes de hoy no lo tienen. Regresa sola, en el siguiente ajuste, cuando junte partidos.
 - **Sin partidos próximos:** puede ser receso de la liga. El calendario viene de API-Football, football-data.org, The Odds API y TheSportsDB, en ese orden de respaldo.
 
 ## 11. Ligas y créditos

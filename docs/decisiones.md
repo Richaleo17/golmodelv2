@@ -1059,3 +1059,17 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Avisos de las actualizaciones:** `/estado` trae en `avisos_24h` los distintos del último día, con su etapa, en cuántas corridas salieron y la hora de la
   última vez. Antes solo se veían los de la última corrida, y hay decenas al día.
 * **La API solo agrega campos** y un valor de estado; una app anterior sigue mostrando números correctos.
+
+### 2026-12-23 (c) · Datos históricos: la hora que se perdía y las ligas sin partidos recientes
+
+* **Hora repetida:** los partidos de la hora que se repite al terminar el horario de verano británico (la noche del sábado en América) se descartaban.
+  Ahora se guardan con la segunda de las dos horas. Los que faltan entran con la siguiente carga del histórico (`scripts/cargar_historico.py`).
+* **Fechas con el año primero** se leen como tales. Hoy el archivo no las trae.
+* **La consulta diaria del CSV usa las reglas de la carga del histórico** (`ingesta/reglas_csv.py`): sin marcadores imposibles, filas repetidas ni
+  mercados incompletos o con un margen imposible. Lo descartado queda en el registro.
+* **Casas de 2026/27:** se leen cuatro más (Betfred, BetVictor, Paddy Power y Sky Bet), porque de las anteriores solo quedan dos. No son elegibles para
+  el consenso de Cerebro 2. Los nombres de los prefijos, también el de `BW`, están por confirmar en `notes.txt`.
+* **Liga sin base suficiente:** el total de partidos guardados no dice si son recientes. La Liga MX Femenil tiene más de mil y casi ninguno en el
+  último año. Una liga entra al modelo si en los últimos 12 meses jugó al menos 15 partidos por equipo (`modelo.densidad_min`). Una temporada completa
+  da de 29 a 38 y la Femenil tiene unos 2: 15 es la mitad de una temporada y no lo eligió ninguna rejilla.
+* **Qué se ve:** esa liga deja de tener predicciones nuevas y la cobertura por liga dice por qué. No se reintenta su histórico cada día.

@@ -72,9 +72,15 @@ def cobertura_ligas(conn, cfg: dict, ahora: datetime) -> list[dict]:
         FROM ligas l LEFT JOIN partidos p ON p.liga_id = l.id
         WHERE l.codigo = ANY(%(l)s) GROUP BY l.id, l.codigo ORDER BY l.codigo
     """, {"a": ahora, "l": cfg["ligas_activas"]}).fetchall()
+    # Las que dejó fuera el último ajuste, que es el modelo que se está usando
+    modelo = ultima_version(conn)
+    sin_base = (modelo["hiperparametros"].get("sin_base") if modelo else None) or {}
     for f in filas:
         if f["finalizados"] == 0:
             f["problema"] = "Sin histórico: sin él el modelo no puede predecir esta liga. Cárgalo (ver instrucciones abajo)."
+        elif f["codigo"] in sin_base:
+            f["problema"] = (f"Sin base suficiente: {sin_base[f['codigo']]} partidos por equipo en los últimos 12 meses (mínimo "
+                             f"{cfg['modelo']['densidad_min']}). El modelo no la predice; regresa sola cuando junte partidos.")
         elif f["proximos"] == 0 and f["pendientes"]:
             f["problema"] = (f"Hay partidos sin guardar porque {f['pendientes']} nombres de equipo esperan "
                              "revisión (pestaña Datos).")

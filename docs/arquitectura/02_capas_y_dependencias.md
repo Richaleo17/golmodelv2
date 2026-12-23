@@ -30,6 +30,9 @@ job ni en una pantalla.
 deporte solo lo reciben, salvo `motor_nfl/servicio.py::semana`, que es la entrada de su vista. El catálogo de casas y la casa
 activa también irán ahí (objetivo).
 
+**`ingesta/reglas_csv.py`** dice qué filas y cuotas de un CSV de football-data se aceptan. Lo usan la consulta diaria
+(`FootballDataCsv.obtener`) y la carga del histórico (`ingesta/limpieza.py`).
+
 **(objetivo)** Un módulo nuevo: `servicios/actualizacion.py`, donde vivirá el orquestador.
 
 ## R1 · Quién puede importar a quién

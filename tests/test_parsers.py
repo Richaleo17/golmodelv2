@@ -195,6 +195,68 @@ def test_csv_extra_renombra_columnas():
     assert {c.casa for c in fdc.cuotas_desde_df(df, cierre=True)} == {"pinnacle", "promedio"}
 
 
+@pytest.mark.parametrize("fecha", ["25/10/2026", "26/10/2025"])
+def test_hora_ambigua_del_cambio_de_horario_no_se_descarta(fecha):
+    """La 01:00 de Londres de ese domingo ocurre dos veces: en América es la noche del sábado, con partidos. Se lee la segunda (GMT)."""
+    texto = CSV_EXTRA.replace("08/11/2026,20:00", f"{fecha},01:00")
+    [p] = fdc.partidos_desde_df(fdc.leer_csv(texto, "MX1"))
+    d, m, a = map(int, fecha.split("/"))
+    assert p.inicio == datetime(a, m, d, 1, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("fecha", ["2026-11-08", "2026/11/08", "08/11/2026", "08/11/26"])
+def test_csv_fecha_iso_no_se_voltea(fecha):
+    df = fdc.leer_csv(CSV_EXTRA.replace("08/11/2026", fecha), "MX1")
+    assert [p.inicio for p in fdc.partidos_desde_df(df)] == [datetime(2026, 11, 8, 20, tzinfo=timezone.utc)]
+
+
+def test_csv_con_los_dos_formatos_de_fecha():
+    texto = CSV_EXTRA + CSV_EXTRA.splitlines()[1].replace("08/11/2026", "2026-11-09") + "\n"
+    assert [p.inicio.day for p in fdc.partidos_desde_df(fdc.leer_csv(texto, "MX1"))] == [8, 9]
+
+
+def _obtener_csv(texto, capacidad):
+    p = fdc.FootballDataCsv(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=texto)))
+    return p.obtener(Solicitud(capacidad, "EPL", temporada="2026-2027"))
+
+
+CSV_CON_ERRORES = """Div,Date,Time,HomeTeam,AwayTeam,FTHG,FTAG,PSCH,PSCD,PSCA,PC>2.5,PC<2.5
+E0,08/11/2026,15:00,Arsenal,Chelsea,2,1,2.05,3.55,3.75,1.85,2.05
+E0,08/11/2026,15:00,Fulham,Leeds,25,1,2.05,3.55,3.75,1.85,2.05
+E0,08/11/2026,15:00,Everton,Wolves,2.5,1,2.05,3.55,3.75,1.85,2.05
+E0,08/11/2026,15:00,Burnley,Spurs,1,,2.05,3.55,3.75,1.85,2.05
+E0,08/11/2026,17:30,Brighton,Brentford,0,0,205,3.55,3.75,1.85,
+"""
+
+
+def test_obtener_descarta_marcador_imposible(caplog):
+    """La consulta diaria aplica las mismas reglas que la carga del histórico, y dice cuánto descartó."""
+    caplog.set_level("INFO", logger=fdc.__name__)
+    ps = _obtener_csv(CSV_CON_ERRORES, Capacidad.RESULTADOS)
+    assert [(p.local, p.goles_local, p.goles_visitante) for p in ps] == [("Arsenal", 2, 1), ("Brighton", 0, 0)]
+    assert "'marcador inválido': 3" in caplog.text
+
+
+def test_obtener_descarta_cuotas_imposibles_o_incompletas():
+    cu = _obtener_csv(CSV_CON_ERRORES, Capacidad.CUOTAS_CIERRE)
+    assert {(c.local, c.seleccion, c.cuota) for c in cu} == {
+        ("Arsenal", "1X2:1", 2.05), ("Arsenal", "1X2:X", 3.55), ("Arsenal", "1X2:2", 3.75),
+        ("Arsenal", "OU:2.5:over", 1.85), ("Arsenal", "OU:2.5:under", 2.05)}
+    assert all(c.fuente == "football_data_csv" and c.tipo == "cierre" and c.inicio.tzinfo for c in cu)
+
+
+def test_csv_2026_27_trae_tres_casas_reales():
+    """Prefijos de casas del encabezado de 2026/27: de las casas de antes solo quedan B365 y BW."""
+    prefijos = ("B365", "BFD", "BV", "BW", "PP", "SKB", "Max", "Avg", "BFE")
+    cols = [f"{p}{c}{r}" for p in prefijos for c in ("", "C") for r in "HDA"]
+    texto = (",".join(["Div,Date,Time,HomeTeam,AwayTeam,FTHG,FTAG", *cols]) + "\n"
+             + ",".join(["E0,08/11/2026,15:00,Arsenal,Chelsea,2,1", *["2.05,3.40,3.55"] * (len(cols) // 3)]) + "\n")
+    for cierre in (False, True):
+        casas = {c.casa for c in fdc.cuotas_desde_df(fdc.leer_csv(texto, "EPL"), cierre=cierre)}
+        assert len(casas - {"promedio"}) >= 3, casas
+        assert not {"maximo", "Max"} & casas
+
+
 def test_csv_rutas():
     assert fdc.ruta_csv("EPL", 2026) == "/mmz4281/2627/E0.csv"
     assert fdc.ruta_csv("MX1", None) == "/new/MEX.csv"

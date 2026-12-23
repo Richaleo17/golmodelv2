@@ -18,7 +18,7 @@ from golmodel.modelos.dixon_coles import ajustar, nll_y_gradiente, preparar
 from golmodel.modelos.matriz import matriz_marcadores, rango_rho
 from golmodel.modelos.mercados import GRUPOS, PUSH, probabilidad, probabilidad_push, todos
 from golmodel.motor.valor import clasificar, ev, umbral_efectivo
-from golmodel.servicios.modelo import alpha_para
+from golmodel.servicios.modelo import alpha_para, sin_base
 
 CASOS = [(1.5, 1.1, -0.08), (0.4, 0.3, -0.15), (3.2, 0.6, 0.05), (2.0, 2.0, 0.0), (1.0, 2.6, -0.2)]
 
@@ -352,3 +352,33 @@ def test_gradiente_con_prior_de_rho(liga_estable):
     f = lambda x: nll_y_gradiente(x, D, 0.7, 0.3, z, z, -0.06, 200.0)[0]
     g = lambda x: nll_y_gradiente(x, D, 0.7, 0.3, z, z, -0.06, 200.0)[1]
     assert check_grad(f, g, x) / np.linalg.norm(g(x)) < 1e-5
+
+
+# ---------------- Base suficiente ----------------
+
+def _temporadas(liga: str, equipos: int, por_equipo: dict[int, float], ahora: pd.Timestamp) -> pd.DataFrame:
+    """`por_equipo`: partidos por equipo jugados en cada año hacia atrás (0 = los últimos 12 meses)."""
+    filas = []
+    for anio, n in por_equipo.items():
+        total = round(n * equipos / 2)
+        for k in range(total):
+            filas.append({"liga": liga, "inicio": ahora - pd.Timedelta(days=365 * anio + 1 + 363 * k / max(total, 1)),
+                          "local": f"{liga}{k % equipos}", "visitante": f"{liga}{(k + 1 + k // equipos % (equipos - 1)) % equipos}",
+                          "goles_local": 1.0, "goles_visitante": 0.0})
+    return pd.DataFrame(filas)
+
+
+def test_liga_con_meses_vacios_queda_sin_base_suficiente():
+    """MXF: más de mil partidos guardados, pero 18 meses casi vacíos. El total no cuenta: cuenta lo que se jugó en los últimos 12 meses."""
+    ahora = pd.Timestamp("2026-12-23", tz="UTC")
+    minimo = cargar()["modelo"]["densidad_min"]
+    completa = {a: 34 for a in range(5)}
+    ligas = [("MXF", 18, {**completa, 0: 2, 1: 18}), ("MX1", 18, completa), ("EPL", 23, {a: 33 for a in range(5)}), ("L1", 21, {a: 29 for a in range(5)})]
+    df = pd.concat([_temporadas(liga, n, d, ahora) for liga, n, d in ligas], ignore_index=True)
+    assert (df["liga"] == "MXF").sum() > 100
+    assert set(sin_base(df, ahora.to_pydatetime(), minimo)) == {"MXF"}
+    # Media temporada sin datos todavía alcanza: el aviso es para un hueco de verdad
+    assert sin_base(_temporadas("MXF", 18, {**completa, 0: 18}, ahora), ahora.to_pydatetime(), minimo) == {}
+    # Pocos partidos cada año, siempre igual: la suma pasa de 100 y tampoco alcanza
+    escasa = _temporadas("MXF", 18, {a: 3 for a in range(5)}, ahora)
+    assert len(escasa) > 100 and set(sin_base(escasa, ahora.to_pydatetime(), minimo)) == {"MXF"}
