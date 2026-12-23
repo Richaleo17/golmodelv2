@@ -117,7 +117,7 @@ def _livescore(conn, fuente, cfg: dict, ahora: datetime, res: dict, vistos: dict
         d = hoy
     else:
         d = max(r["corte"] + timedelta(days=7), (r["ult"] or r["corte"]) - timedelta(days=int(t.get("espn_reprocesar_dias", 10))))
-    comps = list(ch.get("competencias") or ["ATP Challenger"])
+    comps = list(ch["competencias"])
     fallas = 0
     while d <= hoy + timedelta(days=int(t["dias"])):
         try:
@@ -288,7 +288,7 @@ def _estado(conn, cfg: dict):
 def superficie_de(torneo: str, torneos: dict, cfg: dict) -> str:
     """Superficie de un torneo de The Odds API: reglas de config por palabra clave, luego el torneo más parecido del histórico."""
     t = _plano(torneo)
-    for palabra, sup in (cfg["tenis"].get("superficies") or {}).items():
+    for palabra, sup in cfg["tenis"]["superficies"].items():
         if re.search(rf"\b{re.escape(_plano(palabra))}\b", t):       # palabra completa: «halle» no debe pegar en «challenger»
             return sup
     ruido = {"atp", "wta", "open", "masters", "championships", "international", "tennis", "cup", "the", "de", "singles", "challenger", "ch"}

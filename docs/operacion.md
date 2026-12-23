@@ -266,7 +266,7 @@ Todo esto son **módulos paralelos**: Dixon-Coles (1X2 y goles), los tickets V3 
 
 **NFL** (`motor_nfl/`, pestaña 🏈). Margen ~ Normal con μ = mezcla de Elo (estilo FiveThirtyEight) y EPA por jugada (nflverse); total ~ Normal; σ estimadas con los residuos. Moneyline, spread y totales con push en líneas enteras; cuota de **una** casa (Pinnacle si está). DVOA es de pago y no se usa. «Actualizar NFL» (solo administrador) baja calendario y EPA de nflverse (gratis) y cuotas de The Odds API (≈ 3 créditos, del mismo presupuesto que el fútbol). Límite: los números clave 3 y 7 no se modelan aparte.
 
-**Liga MX Femenil**: `config/v3_umbrales.yaml → ligas_femeniles.con_modelo_propio` ya la registra con modelo propio; solo la Champions femenil sigue como solo mercado.
+**Liga MX Femenil**: está en `config/config.yaml → ligas_activas` (MXF), con modelo propio; solo la Champions femenil sigue como solo mercado (`competiciones_mercado.femeniles`).
 
 ## 18. Respaldo y restauración de la base
 La base guarda cosas que no se pueden volver a bajar: cuotas capturadas, cierres, predicciones y registros. `scripts/respaldar.py` saca una copia y `scripts/restaurar.py` la levanta y comprueba que salió igual (filas de cada tabla y triggers). Un respaldo que nunca se ha restaurado no cuenta como respaldo.

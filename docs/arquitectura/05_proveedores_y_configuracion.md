@@ -103,11 +103,13 @@ Tres variables eligen lo propio de cada despliegue sin tocar el repo:
   salvo `RENDER` y `DATABASE_URL`, que las ponen la plataforma o `docker-compose.yml`, y las dos de un script manual
   (`UNDERSTAT_BASE` y `UNDERSTAT_PAUSA`).
 
-### R24 · Lo que se lee existe, y lo que existe se lee **(objetivo)**
+### R24 · Lo que se lee existe, y lo que existe se lee
 1. Toda clave que el código lee existe en el YAML. El valor por defecto en el código, si lo hay, es igual al del YAML.
 2. Toda clave del YAML tiene al menos un lector; una clave que nadie lee se borra.
-3. `config.py::cargar` valida al arrancar las secciones que se usan. **Se cumple hoy: sí.** Las claves, tipos, rangos y topes de
+3. `config.py::cargar` valida al arrancar las secciones que se usan. Las claves, tipos, rangos y topes de
    los dos YAML de reglas están en `config.py` (`ESQUEMA` y `ESQUEMA_V3`): una clave nueva se agrega en el YAML y ahí.
-4. Un mismo concepto tiene una sola clave.
+4. Un mismo concepto tiene una sola clave. La unidad de la banca se escribe en `config.yaml` y `cargar_v3` la agrega a V3.
 
-**Se cumple hoy: en parte** (faltan 1, 2 y 4). Antes de usar una clave, comprueba con `grep` que existe y que alguien la lee.
+**Se cumple hoy: sí.** Lo cuida `tests/test_config_claves.py`, que sigue la configuración por el código (`src/`, `scripts/`, `ui/`) y compara. Su
+lista de excepciones solo se encoge, y cada una cita su ADR. Hoy hay una: `crs.ajuste_favorito.criterio_activacion`, la nota del
+[ADR 0015](adr/0015-activar-solo-con-prueba-prerregistrada.md) que solo comprueba una prueba.

@@ -528,7 +528,7 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
                 for r in cuotas[cuotas["casa"] == casa].itertuples():
                     if r.cuota > 1.0 and vigente(r.capturada_en, f["inicio"], ahora, cfg):       # una cuota no válida (NaN) no se muestra
                         ejec[r.seleccion] = {"cuota": float(r.cuota),
-                                             "casa_nombre": cfg["mercado"].get("casa_manual_nombre", "Tu casa")
+                                             "casa_nombre": cfg["mercado"]["casa_manual_nombre"]
                                              if casa == "manual" else casa.capitalize()}
         info = analizar_partido(f, sels.get(f["prediccion_id"], {}), pesos_v.get(f["version_id"], {}), forma, ejec, cfg, zona,
                                 perfil=perfil)

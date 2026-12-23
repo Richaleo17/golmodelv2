@@ -52,9 +52,9 @@ def _coincide_femenil(clave: str, regla: dict) -> bool:
 
 
 def elegir_competiciones(deportes: list[dict], modeladas: set[str], cm: dict) -> list[dict]:
-    pats = [x.lower() for x in cm.get("patrones", [])]
-    excl = [x.lower() for x in cm.get("excluir", [])]
-    femeniles = cm.get("femeniles") or []
+    pats = [x.lower() for x in cm["patrones"]]
+    excl = [x.lower() for x in cm["excluir"]]
+    femeniles = cm["femeniles"]
     elegidos = []
     fem_de: dict[str, bool] = {}
     for d in deportes:
@@ -105,7 +105,7 @@ def diagnostico(deportes: list[dict], modeladas: set[str], cm: dict) -> dict:
     claves = lambda d: str(d["key"]).lower()                                                       # noqa: E731
     elegidas = elegir_competiciones(deportes, modeladas, cm)
     reglas = []
-    for r in cm.get("femeniles") or []:
+    for r in cm["femeniles"]:
         hallazgos = [_ficha(d) for d in deportes if _coincide_femenil(claves(d), r)]
         reglas.append({"nombre": r.get("nombre", "?"), "ofrecida": bool(hallazgos), "coincide": hallazgos})
     return {"total_futbol_activo": len(deportes), "elegidas": [_ficha(d) for d in elegidas],

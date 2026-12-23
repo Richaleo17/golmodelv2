@@ -197,7 +197,7 @@ def cfgs():
     v3 = _cfg()
     v3["calibracion_tickets"].update({"n_draws": 200, "gate_n_min_bin": 5, "gate_bins": 4, "sigma_liga": 0.1})
     v3["calibracion_tickets"]["cestas_historicas"].update({"paso_dias": 7, "n_cestas_por_dia": 15})
-    v3["backtest_oos"].update({"n_folds": 3, "min_cestas_entrenamiento": 40, "folds_min_validos": 1, "min_buckets_poblados": 1})   # mundo chico: la config real exige 8
+    v3["backtest_oos"].update({"n_folds": 3, "min_cestas_entrenamiento": 40, "min_buckets_poblados": 1})   # mundo chico: la config real exige 8
     v3["backtest_oos"]["protocolo_sigma_g"] = copy.deepcopy(PROTO)
     return cargar(), v3
 

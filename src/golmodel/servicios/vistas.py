@@ -27,7 +27,7 @@ FUERA_DEL_CONTEO = ("cancelado", "abandonado", "pospuesto")      # los mismos es
 
 def nombre_casa(clave: str | None, cfg: dict) -> str:
     if clave == "manual":
-        return cfg["mercado"].get("casa_manual_nombre", "Tu casa")
+        return cfg["mercado"]["casa_manual_nombre"]
     return (clave or "").capitalize()
 
 
@@ -168,7 +168,7 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) 
             "xi": v["hiperparametros"].get("xi"), "w_xg": v["hiperparametros"].get("w_xg"),
             "calibrado": v["hiperparametros"].get("calibrado", False)},
         "crs_modo_ajuste": cfg["crs"]["ajuste_favorito"]["modo"],
-        "casa_manual": cfg["mercado"].get("casa_manual_nombre", "Tu casa"),
+        "casa_manual": cfg["mercado"]["casa_manual_nombre"],
         "impuestos": perfil_activo().resumen(),                  # el perfil con el que salen el EV, el stake y la cuota mínima
         "ejecuciones_interrumpidas": interrumpidas,
         "ultima_ejecucion": _ultima_ejecucion(conn),

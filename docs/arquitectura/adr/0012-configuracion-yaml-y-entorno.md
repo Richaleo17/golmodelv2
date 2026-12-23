@@ -1,7 +1,7 @@
 # ADR 0012 · Reglas en YAML dentro de la imagen; secretos e interruptores en variables de entorno
 
 - **Estado:** aceptado (aprobado por el dueño del repositorio, Richaleo17, el 2026-12-22).
-  La separación ya existe; la limpieza de claves es objetivo.
+  La separación ya existe; la limpieza de claves se hizo el 2026-12-22.
 - **Fecha:** 2026-12-11
 - **Reglas que toca:** R15, R24
 
@@ -21,8 +21,7 @@
    `diag.py`), `db.py` y `config.py`, y viajan hacia abajo como parámetro. Todas están en `.env.example`.
 3. **Lo que debe cambiar sin desplegar** (catálogos, alias, usuarios, versiones) vive en la base.
 4. Una clave que se lee existe; una clave que existe se lee; si hay valor por defecto en el código, es el del YAML.
-   (objetivo)
-5. Un mismo concepto tiene una sola clave (hoy `bankroll` está en los dos YAML). (objetivo)
+5. Un mismo concepto tiene una sola clave.
 
 ## Alternativas consideradas
 | Alternativa | Por qué no |
@@ -34,7 +33,7 @@
 ## Consecuencias
 - Cambiar una regla = un PR visible y un despliegue.
 - Los datos manuales también exigen despliegue. Pasarlos a la base sería otro ADR.
-- Hay que borrar o conectar las claves sin lector y crear las que se leen y no existen.
+- Una clave sin lector se borra; una que se lee y no existe se crea.
 
 ## Cómo se comprueba
-R15 en la prueba de arquitectura; para R24, una prueba que compare las claves leídas con las del YAML.
+R15 en la prueba de arquitectura; para R24, `tests/test_config_claves.py`, que compara las claves leídas con las del YAML.

@@ -842,3 +842,21 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **La hora del recálculo** es la de cuando empieza, no la del arranque de la corrida. Por eso el Ticket V3 ya usa las cuotas bajadas en esa misma corrida.
 * **Créditos:** los mismos. Las consultas no cambian; los precios que no se guardan se cuentan en `en_vivo`.
 * **Datos ya guardados:** no se tocan. La lectura ignora las cuotas capturadas después del inicio.
+
+### 2026-12-22 (h) · Toda clave de configuración se usa, y toda clave que se usa está en el archivo
+
+* **Motivo:** había claves que se podían cambiar sin que pasara nada, y valores que solo estaban escritos en el código.
+* **Se borraron** las claves que nadie leía. De `config.yaml`: `parlays`, `bankroll.kelly_fraccion_parlay`, `bankroll.stake_max_parlay_u`,
+  `bankroll.banca_inicial`, `operacion.criterio_go`, `nfl.dias`, `crs.copas.europeas` y, en `fuentes`, los `plan`, `football_data`,
+  `football_data_org` y `thesportsdb`. También `normalizacion`, que la entrada (f) dejó sin efecto.
+  De `v3_umbrales.yaml`: las de `docs/v3_umbrales_prerregistro.md` §2.16, `devig_c1`,
+  `bankroll.kelly_fraccion_simple`, `calibracion_tickets.calibrado_con` y dos notas de `cerebro2.consenso_mercado`.
+* **Se crearon**, con el valor que el código ya usaba: `parlays_usuario.boletos` y `boleto_piernas`, `calibracion_tickets.sigma_g` y
+  `sigma_liga`, y la sección `incertidumbre`.
+* **La banca, en un solo lugar cada regla:** la unidad, en `config.yaml` (V3 la toma de ahí); el Kelly y el tope de los parlays, en
+  `v3_umbrales.yaml`. La copia en el otro archivo no carga.
+* **Dos candados más al cargar:** `dependencia.ic` lleva dos números, el menor primero, y `dependencia.percentil_conservador` no pasa de 0.5.
+* **Ningún valor efectivo cambia.** Se comparó, lectura por lectura, lo que recibe el código antes y después.
+* **Huella:** al cambiar las claves cambia el `config_hash` de los picks y versiones nuevos, aunque las reglas son las mismas.
+* **Un archivo viejo no carga** y el mensaje dice qué claves sobran.
+* **Datos ya guardados:** no se tocan.

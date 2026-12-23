@@ -172,7 +172,7 @@ def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> d
                                ORDER BY inicio""", (actual, semana_sel, ahora - timedelta(hours=4))).fetchall() if semana_sel is not None else []
     casas = list(n["casas_preferidas"])
     umbral = float(n["umbral_edge"])
-    alfa = float(n.get("peso_modelo", 1.0))
+    alfa = float(n["peso_modelo"])
     juegos = []
     for j in proximos:
         pr = md.prediccion(est, j["local"], j["visitante"], cfg, j["neutral"], j.get("qb_local"), j.get("qb_visitante"))
@@ -332,7 +332,7 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
     n = cfg["nfl"]
     zona = ZoneInfo(cfg["zona_horaria"])
     u = float(cfg["valor"]["umbral_edge"])
-    alfa = float(n.get("peso_modelo", 1.0))
+    alfa = float(n["peso_modelo"])
     est, _ = _estado(conn, cfg, desde_temporada=None)
     sig = float(n["modelo"]["sigma_margen"])
     if est.n_juegos >= int(n["modelo"]["min_juegos_sigma"]):

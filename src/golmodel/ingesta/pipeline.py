@@ -138,7 +138,7 @@ class Pipeline:
                 cm = self.cfg.get("competiciones_mercado") or {}
                 con_mercado = tipo != "previa_partido" or any(p.get("solo_mercado") for p in partidos)
                 if cm.get("activo") and self._proveedor_mercado() is not None and tipo != "snapshot_cierre" and con_mercado:
-                    total["odds_api"] += int(cm.get("max_creditos_por_actualizacion", 0)) + int(cm.get("max_creditos_resultados", 0))   # cota superior
+                    total["odds_api"] += int(cm["max_creditos_por_actualizacion"]) + int(cm["max_creditos_resultados"])   # cota superior
             return dict(total)
         finally:
             conn.close()
@@ -489,7 +489,7 @@ class Pipeline:
         elegidos = elegir_competiciones(deportes, modeladas, cm)          # orden de prioridad = orden de los patrones (Champions primero)
         hasta = st.hoy() + timedelta(days=max(self.cfg["recalculo"]["dias"]))
         costo_por = len(getattr(prov, "regiones", [1])) * len(getattr(prov, "mercados", [1, 2]))
-        tope = int(cm.get("max_creditos_por_actualizacion", 16))
+        tope = int(cm["max_creditos_por_actualizacion"])
         cache: dict = {}
         for d in elegidos:
             try:
@@ -542,7 +542,7 @@ class Pipeline:
         def pendientes() -> list[dict]:
             return repo.jugados_sin_resultado(st.conn, st.ahora - timedelta(hours=2), solo_mercado=True)
 
-        tope = int(cm.get("max_creditos_resultados", 16))
+        tope = int(cm["max_creditos_resultados"])
         titulos = {d["key"]: d.get("title") or d["key"] for d in deportes}
         por_cerrar = {p["clave"] for p in pendientes() if p["clave"] and p["inicio"] > st.ahora - timedelta(days=DIAS_SCORES)}
         relevantes = por_cerrar | {k for k in titulos if de_selecciones(k) and "women" not in k.lower()}

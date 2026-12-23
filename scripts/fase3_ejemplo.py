@@ -108,7 +108,7 @@ def construir(args) -> dict:
                        "clasificacion": clasificar(e, umbral) if e is not None else "sin_cuota"}
 
     # SGP de ejemplo: gana local + Over 2.5, sumando celdas de la matriz.
-    ev_sgp = sgp.evaluar(m, ("1X2:1", "OU:2.5:over"), ratio_redundancia=cfg["parlays"]["redundancia_ratio"])
+    ev_sgp = sgp.evaluar(m, ("1X2:1", "OU:2.5:over"))
     mm = matriz_mercado(p_mercado, modelo.rho) if p_mercado else None
     p_sgp_mercado = probabilidad(mm.matriz, *ev_sgp.selecciones) if (mm and mm.usable) else None
     p_sgp_adj = p_ajustada(ev_sgp.p_conjunta, p_sgp_mercado, alpha)

@@ -340,8 +340,8 @@ def sincronizar_ligas(conn, cfg: dict) -> list[str]:
     a la columna `ligas.activa`. Las excluidas dejan de aparecer en el panel, las sugerencias,
     los parlays, el Dashboard y la calibración, y dejan de gastar créditos. NO se borran filas (cuotas, predicciones y picks son
     inmutables por diseño: son la auditoría). Quitar una liga de la lista la reactiva. Devuelve los códigos que quedaron inactivos."""
-    excluidas = [str(x) for x in (cfg.get("ligas_excluidas") or [])]
-    patrones = [str(x).lower() for x in (cfg.get("ligas_excluidas_patrones") or [])]
+    excluidas = [str(x) for x in cfg["ligas_excluidas"]]
+    patrones = [str(x).lower() for x in cfg["ligas_excluidas_patrones"]]
     conn.execute("""UPDATE ligas SET activa = (codigo <> ALL(%(c)s) AND NOT (solo_mercado AND EXISTS (
                         SELECT 1 FROM unnest(%(p)s::text[]) pt WHERE position(pt in lower(coalesce(odds_api_sport_key, ''))) > 0)))""",
                  {"c": excluidas, "p": patrones})

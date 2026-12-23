@@ -599,6 +599,26 @@ lo prudente. La población incluye CRS de 40 a 69, donde el ajuste no se aplicar
 proponer el cambio, que aprueba el dueño. El veto con CRS ≥ 70 no depende de este criterio. El vigente lo calcula
 `backtest/crs_eval.py::evaluar`; el propuesto, `evaluar_senal`.
 
+### 2.16 Claves que salieron del YAML (2026-12-22) — nota; ningún umbral cambia
+
+Nadie leía estas claves de `config/v3_umbrales.yaml`: cambiarlas no hacía nada. Se borraron y su registro queda aquí. Para aplicar una, se
+escribe primero el código que la lee.
+
+| Qué | Valor registrado | Hoy |
+|---|---|---|
+| U1 `q_conservador` | 0.25 | lo aplica `dependencia.percentil_conservador` |
+| U2 `sigma_g` | 0.0 | lo aplican `calibracion_tickets.sigma_g` al ajustar y `version_provisional.sigma_g` sin ajuste |
+| U10 `tasa_rechazos_correctos_min` | 0.60 | sin aplicar |
+| U11 `viabilidad_min_tickets`, `viabilidad_por_dias` | 1 ticket, 15 días | sin aplicar |
+| `validacion.cobertura_min_buckets`, `_neff_bucket`, `_neff_total` | 8, 200, 3000 | sin aplicar; el gate usa `backtest_oos.min_buckets_poblados` y `calibracion_tickets.gate_n_min_bin` |
+| `validacion.tickets_min_validacion`, `discriminacion_min_por_lado` | 500, 200 | sin aplicar |
+| `validacion.bootstrap_ic`, `wilson_ic` | 0.99, 0.95 | sin aplicar |
+| `backtest_oos.folds_min_validos` | 2 | sin aplicar desde la v0.14: ese gate es informativo |
+| `calibracion_tickets.n0`, `presupuesto_min_por_temporada_liga` | 150, 30 | la unión por segmento usa `incertidumbre.n0` (150) |
+| `ligas_femeniles` (§2.11) | — | se declaran en `config.yaml`: `ligas_activas` y `competiciones_mercado.femeniles` |
+
+Se crearon, con el valor que el código ya usaba: la sección `incertidumbre` y `calibracion_tickets.sigma_g` / `sigma_liga` (0.0).
+
 ## 3. Alternativas descartadas
 
 - **Presentar estos números como finales:** no hay datos para validarlos en esta sesión; son provisionales.

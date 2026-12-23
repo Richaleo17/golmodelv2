@@ -120,7 +120,7 @@ def control_negativo(p_media, y, dia, cfg_a: dict) -> list[dict]:
     errores de esa magnitud en estos datos."""
     p = np.asarray(p_media, float)
     res = []
-    for f in cfg_a.get("control_negativo_factores", []):
+    for f in cfg_a["control_negativo_factores"]:
         r = evaluar_calibracion_media(np.minimum(1.0, p * float(f)), y, dia, cfg_a)
         res.append({"factor": float(f), "modo": r["modo"], "z_global": r["global"]["z"] if r["global"] else None, "detectado": r["modo"] == "descalibrado",
                     "motivo": r["motivo"]})

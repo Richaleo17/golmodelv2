@@ -105,7 +105,7 @@ def elegir_por_partido(cands: list[dict], cfg: dict) -> list[dict]:
     """Qué meter y Soñadoras: de cada partido, la jugada más segura (por p_conservadora) del menú y dentro de [p_min, p_max], con hasta
     2 alternativas del mismo partido. NBA, NFL y tenis traen sus propias jugadas (moneyline, líneas alternativas, sets)."""
     cp = cfg.get("parlays_usuario") or {}
-    p_min, p_max = float(cp.get("p_min", 0.55)), float(cp.get("p_max", 0.93))
+    p_min, p_max = float(cp.get("p_min", 0.65)), float(cp.get("p_max", 0.93))
     menu = set(cp.get("jugadas") or MENU)
     por: dict = {}
     for c in cands:
@@ -303,7 +303,7 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
     for clave, nombre, fn in fuentes:                            # otros deportes: si fallan, siguen los parlays de fútbol
         conn.execute(f"SAVEPOINT parlays_{clave}")
         try:
-            extra = fn(conn, cfg, ahora, hasta, float(cp.get("p_min", 0.55)))
+            extra = fn(conn, cfg, ahora, hasta, float(cp.get("p_min", 0.65)))
             conn.execute(f"RELEASE SAVEPOINT parlays_{clave}")
             # Cada deporte trae lo mínimo que hay que cobrar por unidad; aquí se pasa a la cuota que tiene que publicar la casa
             cands += [{**x, **cuota_min_mostrada(cuota_bruta(x["cuota_min"], perfil))} for x in extra]
@@ -317,9 +317,6 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
     piernas, avisos = quitar_duplicados(elegir_por_partido(cands, cfg))
     avisos += avisos_extra + [f"Cerebro 2 dejó fuera {v}" for v in vetados]
     cands = [c for c in cands if not _vetada(c)]
-    bandas = cp.get("boletos") or [{"titulo": "🏆 Boleto más probable", "p_min": 0.75, "p_max": 0.92},
-                                   {"titulo": "🏆 Boleto balanceado", "p_min": 0.66, "p_max": 0.85},
-                                   {"titulo": "🏆 Boleto que paga más", "p_min": 0.58, "p_max": 0.75}]
     dueno: dict = {}                                             # mismo equipo a la misma hora en dos «partidos» = dato malo
     limpios = []
     for c in sorted(cands, key=lambda x: str(x["partido_id"])):
@@ -330,7 +327,7 @@ def armar(conn, cfg: dict, dia: date, ahora: datetime) -> dict:
         for k in claves:
             dueno[k] = c["partido_id"]
         limpios.append(c)
-    boletos = armar_boletos(limpios, bandas, int(cp.get("boleto_piernas", 7)))
+    boletos = armar_boletos(limpios, cp["boletos"], int(cp["boleto_piernas"]))
     qm, rep_qm = armar_opciones(piernas, list(cp.get("que_meter", [3, 4, 5])))
     so, rep_so = armar_opciones(piernas, list(cp.get("sonadoras", [6, 8, 10])))
     nombres = {"que_meter": ("Opción A · la más probable", "Opción B", "Opción C"),

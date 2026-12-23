@@ -394,7 +394,7 @@ def get_dashboard(dias: int = 60, s: Servicio = Depends(servicio), conn=Depends(
     cd = s.cfg.get("dashboard") or {}
     out = aciertos.dashboard(conn, _dia("hoy", s), max(7, min(dias, 365)),
                              desde=_date.fromisoformat(str(cd["desde"])) if cd.get("desde") else None)
-    base = (s.cfg.get("dashboard") or {}).get("linea_base") or {}
+    base = s.cfg["dashboard"]["linea_base"]
     from golmodel.servicios import calibracion_kpi
     lab = calibracion_kpi.vigentes(conn)
     for k in out["kpis"]:

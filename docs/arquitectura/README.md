@@ -88,7 +88,7 @@ y puesto al día con cada cambio que se une después.
 | R5 | Clientes, proveedores, interruptor y presupuesto se construyen en un solo lugar | en parte (3) |
 | R15 | El YAML se lee solo en `config.py`; las variables de entorno, solo en las entradas, `db.py` y `config.py` | en parte (4 + 1) |
 | R17 | Un proveedor con costo tiene un solo cliente, deja registro y siempre pasa por `Presupuesto` | reservado |
-| R24 | Toda clave que el código lee existe en el YAML y toda clave del YAML tiene lector | no |
+| R24 | Toda clave que el código lee existe en el YAML y toda clave del YAML tiene lector | sí |
 | R28 | La puerta de red no escribe secretos en registros ni los envía a otro dominio | reservado |
 
 ### Deportes, decisión y pantallas ([06](06_deportes.md), [07](07_decision.md), [08](08_pantallas.md))
