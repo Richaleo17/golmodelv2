@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
 
-from golmodel.backtest.calibracion_tickets import VersionCalibradorTickets
+from golmodel.backtest.calibracion_tickets import METODO_ANCHO, VersionCalibradorTickets
 from golmodel.integracion import almacen_calibradores as al
 from golmodel.integracion import benchmark as bm
 from tests.test_integracion import AHORA as AHORA_BD, cargado, cfg, dsn, mundo  # noqa: F401
@@ -70,9 +71,42 @@ def test_misma_marca_de_tiempo_desempata_por_id(con):  # noqa: F811
     assert al.cargar_ultima_valida(con, t)[0] == b
 
 
+DEL_CODIGO_ANTERIOR = "SELECT * FROM versiones_calibrador_tickets WHERE gates_ok AND calibrado_con = 'oos_real' ORDER BY creado_en DESC, id DESC LIMIT 1"
+
+
+def test_el_ancho_contra_el_cierre_se_guarda_en_sombra_y_el_codigo_anterior_no_lo_carga(con, v3):  # noqa: F811
+    a = al.guardar_version(con, _v(c=2.0), gates_ok=True, resultado={})
+    fila = con.execute("SELECT * FROM versiones_calibrador_tickets WHERE id = %s", (a,)).fetchone()
+    nueva = dataclasses.replace(_v(c=0.8), metodo=METODO_ANCHO)
+    b = al.guardar_version(con, nueva, gates_ok=True, resultado={"folds": []})
+    assert b != a and con.execute("SELECT * FROM versiones_calibrador_tickets WHERE id = %s", (a,)).fetchone() == fila      # fila nueva; la anterior, igual
+    guardada = con.execute("SELECT * FROM versiones_calibrador_tickets WHERE id = %s", (b,)).fetchone()
+    assert guardada["calibrado_con"] == "no_calibrado" and guardada["resultado_json"] == {"folds": [], "en_sombra": {"calibrado_con": "oos_real"}}
+    assert con.execute(DEL_CODIGO_ANTERIOR).fetchone()["id"] == a                      # la consulta con la que e51ed92 elige la vigente
+    assert al.cargar_ultima_valida(con)[0] == a and al.cargar_ultima_en_sombra(con) == (b, nueva)
+    ahora = datetime.now(timezone.utc) + timedelta(days=1)
+    assert v3["dependencia"]["modo_ancho"] == "sombra" and bm.resolver_version(con, ahora, v3).c_global == 2.0
+    activo = copy.deepcopy(v3)
+    activo["dependencia"]["modo_ancho"] = "activo"
+    assert bm.resolver_version(con, ahora, activo) == nueva
+
+
+def test_en_sombra_solo_sirve_la_que_supero_sus_pruebas_con_datos_reales(con, v3):  # noqa: F811
+    al.guardar_version(con, _v(c=2.0), gates_ok=True, resultado={})
+    for con_, ok in (("sinteticos", True), ("no_calibrado", False)):
+        al.guardar_version(con, dataclasses.replace(_v(c=0.8, con_=con_), metodo=METODO_ANCHO), gates_ok=ok, resultado={})
+    assert al.cargar_ultima_en_sombra(con) is None
+    activo = copy.deepcopy(v3)
+    activo["dependencia"]["modo_ancho"] = "activo"
+    assert bm.resolver_version(con, datetime.now(timezone.utc) + timedelta(days=1), activo).c_global == 2.0       # sin una propia, sigue la vigente
+    t = datetime(2026, 3, 1, tzinfo=timezone.utc)
+    i = al.guardar_version(con, dataclasses.replace(_v(c=0.7), metodo=METODO_ANCHO), gates_ok=True, resultado={}, creado_en=t)
+    assert al.cargar_ultima_en_sombra(con, t)[0] == i and al.cargar_ultima_en_sombra(con, t - timedelta(seconds=1)) is None
+
+
 def test_sin_la_migracion_devuelve_none_y_la_conexion_sigue_usable(con):  # noqa: F811
     con.execute("DROP TABLE versiones_calibrador_tickets")
-    assert al.cargar_ultima_valida(con) is None
+    assert al.cargar_ultima_valida(con) is None and al.cargar_ultima_en_sombra(con) is None
     assert con.execute("SELECT 1 AS uno").fetchone()["uno"] == 1                                # el SAVEPOINT evitó abortar la transacción
 
 

@@ -20,6 +20,7 @@ from golmodel.modelos.combinacion import matriz_mercado
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import CONDICIONES, PUSH, probabilidad
 from golmodel.motor import dependencia as dep
+from golmodel.motor import dependencia_v2 as dv2
 from golmodel.servicios import boleto as bo
 from golmodel.servicios import prediccion as pr
 from golmodel.servicios import pronostico_selecciones as nac
@@ -395,6 +396,47 @@ def test_dice_si_la_dependencia_esta_medida(con, cfg, monkeypatch, sigma_g, sigm
     p = _partidos(con, _dia(con))[0]
     _predecir(con, p["id"], MODELO, MERCADO)
     assert _analizar(con, cfg, [_leg(p)])["conjunta"]["dependencia_medida"] is medida
+
+
+def _con_ancho(con, cfg, monkeypatch, legs, cuota=None, *, activo=True, **version):  # noqa: F811
+    """La conjunta del boleto con otra versión de calibración y con el ancho nuevo activo o en sombra."""
+    v = dataclasses.replace(bm.version_provisional(_cfg(), _momento()), **version)
+    monkeypatch.setattr(bm, "resolver_version", lambda *a, **k: v)
+    return bo.analizar(con, cfg, dv2.en_activo(_cfg()) if activo else _cfg(), _momento(), legs, cuota_total=cuota)["conjunta"]
+
+
+def test_en_activo_y_sin_factores_compartidos_la_conjunta_es_la_de_partidos_independientes(con, cfg, monkeypatch):  # noqa: F811
+    """Cinco «Más de 2.5»: la incertidumbre de cada partido ensancha el rango, pero no sube la probabilidad ni sale como dependencia."""
+    ps = _partidos(con, _dia(con))[:5]
+    for p in ps:
+        _predecir(con, p["id"], MODELO, MERCADO)
+    c = _con_ancho(con, cfg, monkeypatch, [_leg(p, "OU:2.5:over", 1.85) for p in ps], 1.85 ** 5)
+    assert c["n_partidos"] == 5 and c["p_media"] == c["p_independencia"] == pytest.approx(0.52 ** 5, rel=1e-3)
+    assert c["lift"] == 1.0 and not c["dependencia_medida"] and c["ic"][0] < c["p_conservadora"] < c["p_media"] < c["ic"][1]
+    assert c["ev_media"] < 0                                                              # a cuotas con margen, sin ventaja
+
+
+def test_en_activo_la_cota_del_boleto_baja_con_la_incertidumbre(con, cfg, monkeypatch):  # noqa: F811
+    ps = _partidos(con, _dia(con))[:4]
+    for p in ps:
+        _predecir(con, p["id"], MODELO, _mercado(0.80, 0.13, over=0.70))
+    for sels in (("1X2:1",) * 4, ("DC:1X", "OU:2.5:over", "1X2:1", "DC:12"), ("DC:1X",)):
+        cs = [_con_ancho(con, cfg, monkeypatch, [_leg(p, s) for p, s in zip(ps, sels)], c_global=c) for c in (0.01, 0.5, 2.0, 5.0)]
+        assert len({c["p_media"] for c in cs}) == 1 and all(b["p_conservadora"] < a["p_conservadora"] <= a["p_media"] for a, b in zip(cs, cs[1:]))
+
+
+def test_el_boleto_muestra_solo_lo_que_viene_de_los_factores_compartidos(con, cfg, monkeypatch):  # noqa: F811
+    """Con σ > 0 el lift trae dos partes. La pantalla lo rotula «dependencia», así que sale solo esa; la otra es la curvatura de la p de cada pierna."""
+    ps = _partidos(con, _dia(con))[:3]
+    lams = [(p, _predecir(con, p["id"], MODELO, MERCADO)[1]) for p in ps]
+    legs = [_leg(p, "OU:2.5:over") for p in ps]
+    c = _con_ancho(con, cfg, monkeypatch, legs, sigma_g=0.3)
+    ver = bm.resolver_version()
+    r = dv2.probabilidad_conjunta([dep.Pierna(p["id"], p["liga"], m.lambda_local, m.lambda_visitante, RHO, ("OU:2.5:over",)) for p, m in lams],
+                                  inc.FactorSamplerJerarquico(sigma_g=0.3, sigma_liga=ver.sigma_liga), _cfg(), int(_momento().strftime("%Y%m%d")))
+    assert c["dependencia_medida"] and c["lift"] == pytest.approx(r.lift_dependencia) and abs(r.lift - r.lift_dependencia) > 0.005
+    hoy = _con_ancho(con, cfg, monkeypatch, legs, activo=False, sigma_g=0.3)
+    assert hoy["lift"] == pytest.approx(hoy["p_media"] / hoy["p_independencia"])          # en sombra, el lift de siempre
 
 
 def test_el_perfil_de_la_prueba_es_el_del_repo():

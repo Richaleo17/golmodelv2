@@ -21,6 +21,7 @@ from golmodel.integracion import almacen_calibradores as al
 from golmodel.integracion import backtest_oos as bo
 from golmodel.integracion import cestas_historicas as ch
 from golmodel.modelos.incertidumbre import ResultadoGateIncert
+from golmodel.motor import dependencia_v2 as dv2
 from tests.test_integracion_cestas import DF, FECHAS, INICIO, _mundo
 from tests.test_tickets import _cfg
 
@@ -317,6 +318,117 @@ def test_si_el_protocolo_activa_sigma_g_la_prueba_b_lo_recibe_y_no_es_evaluable(
     monkeypatch.setattr(bo, "evaluar_sigma_g", lambda *a, **k: {"pasa": True, "reduccion_relativa": 0.5})
     r = bo.ejecutar_con_cestas(res2, v3, desde=desde, hasta=hasta, semilla=1)                       # con la prueba B REAL
     assert r.sigma_g == 0.2 and r.prueba_b["modo"] == "no_evaluable" and "σ_ℓ o σ_g > 0" in r.prueba_b["motivo"] and r.veredicto == "no_evaluable"
+
+
+def _con_referencias(res, cfg_v3, c=1.0, semilla=8):
+    """Dos referencias por partido, a lo más: la p con las λ movidas por un ruido del ancho que da `c`."""
+    rng = np.random.default_rng(semilla)
+    from golmodel.modelos.matriz import matriz_marcadores
+    from golmodel.modelos.mercados import probabilidad
+    unicas = {(ph.partido_id, ph.selecciones): (m.t_dia, ph) for k, m in zip(res.cestas, res.meta) for ph in k.piernas}
+    refs, vistas = [], {}
+    for t, ph in unicas.values():
+        vistas[ph.partido_id] = vistas.get(ph.partido_id, 0) + 1
+        if vistas[ph.partido_id] > 2:
+            continue
+        dl, dv = np.exp(rng.normal(0.0, 1.0, 2) * c / np.sqrt([ph.peso_efectivo_local, ph.peso_efectivo_visitante]))
+        refs.append(ch.ReferenciaCierre(t, ph, float(probabilidad(matriz_marcadores(ph.lambda_local * dl, ph.lambda_visitante * dv, ph.rho), *ph.selecciones))))
+    return dataclasses.replace(res, referencias=tuple(refs))
+
+
+@pytest.fixture(scope="module")
+def cfg_ancho(cfgs):
+    v3 = copy.deepcopy(cfgs[1])
+    v3["calibracion_tickets"]["sigma_liga"] = 0.0                       # como producción
+    return v3
+
+
+def test_con_cierre_el_ancho_se_ajusta_por_cobertura_y_la_version_lo_dice(cfg_ancho, mundo_cestas):
+    res, desde, hasta = mundo_cestas
+    r = bo.ejecutar_con_cestas(_con_referencias(res, cfg_ancho), cfg_ancho, desde=desde, hasta=hasta, semilla=1)
+    assert r.version.metodo == ct.METODO_ANCHO != ct.METODO_LOGLOSS
+    assert r.version.segmentos_calibrados == [] and r.version.segmentos_fallback                # un solo c: ningún segmento tiene el suyo
+    assert 0.7 < r.version.c_global < 1.4 and r.ajuste_final["ancho"]["c"] == r.version.c_global
+    assert abs(r.ajuste_final["ancho"]["cobertura_q"] - 0.75) < 0.01
+    evaluados = [f for f in r.folds if f.omitido is None]
+    assert evaluados and all(f.ancho_test["c"] == f.c_train and f.ancho_test["n"] > 0 for f in evaluados)
+    assert r.resultado_json["folds"][-1]["ancho_test"] == r.folds[-1].ancho_test
+    assert "Ancho de los intervalos contra el cierre" in bo.reporte_md(r, version_id=None)
+
+
+def test_el_ancho_de_cada_fold_solo_usa_el_cierre_ya_conocido(cfg_ancho, mundo_cestas):
+    res, desde, hasta = mundo_cestas
+    con = _con_referencias(res, cfg_ancho)
+    base = bo.ejecutar_con_cestas(con, cfg_ancho, desde=desde, hasta=hasta, semilla=1)
+    f = next(x for x in base.folds if x.omitido is None)
+    corte = datetime.fromisoformat(f.test_desde) - timedelta(days=cfg_ancho["backtest_oos"]["embargo_dias"])
+
+    def fold(cambia):
+        otras = tuple(dataclasses.replace(x, p_ref=0.5) if cambia(x) else x for x in con.referencias)
+        r = bo.ejecutar_con_cestas(dataclasses.replace(con, referencias=otras), cfg_ancho, desde=desde, hasta=hasta, semilla=1)
+        return next(x for x in r.folds if x.k == f.k)
+    futuro, pasado = fold(lambda x: x.t_dia > corte), fold(lambda x: x.t_dia <= corte)
+    assert futuro.c_train == f.c_train and futuro.ancho_test != f.ancho_test
+    assert pasado.c_train != f.c_train
+
+
+def test_con_poco_cierre_no_se_ajusta_nada(cfg_ancho, mundo_cestas):
+    res, desde, hasta = mundo_cestas
+    con = _con_referencias(res, cfg_ancho)
+    r = bo.ejecutar_con_cestas(dataclasses.replace(con, referencias=con.referencias[:5]), cfg_ancho, desde=desde, hasta=hasta, semilla=1)
+    assert all(f.omitido for f in r.folds) and any("cierre insuficiente" in f.omitido for f in r.folds)
+    assert not r.gates_ok and r.veredicto == "no_evaluable"
+
+
+def test_sin_cierre_el_ajuste_es_el_de_siempre_mientras_el_ancho_este_en_sombra(cfg_ancho, mundo_cestas):
+    """En activo, sin cierre y sin factores compartidos, nada identifica el ancho: el valor sale en el borde y la versión no se despliega."""
+    res, desde, hasta = mundo_cestas
+    hoy, activo = (bo.ejecutar_con_cestas(res, c, desde=desde, hasta=hasta, semilla=1, n_draws=50) for c in (cfg_ancho, dv2.en_activo(cfg_ancho)))
+    assert hoy.version.metodo == activo.version.metodo == ct.METODO_LOGLOSS and hoy.resultado_json["prueba_c"] is activo.resultado_json["prueba_c"] is None
+    de_siempre = ct.ajustar(list(res.cestas), {"calibracion_tickets": {**cfg_ancho["calibracion_tickets"], "n_draws": 50}}, 1)
+    assert (hoy.version.c_global, hoy.ajuste_final["coste"]) == (de_siempre.c_global, de_siempre.coste) and activo.ajuste_final["coste"] != de_siempre.coste
+    assert bo.c_en_borde(activo.version.c_global) and not activo.gates_ok and activo.veredicto != "superados"
+
+
+def _ancho(q, ic95, n=100):
+    return {"c": 1.0, "n": n, "cobertura_q": q, "cobertura_central": 0.5, "cobertura_ic95": ic95}
+
+
+@pytest.mark.parametrize("anchos, modo", [
+    ([_ancho(0.75, 0.95)], "ok"), ([_ancho(0.72, 0.93)], "ok"), ([_ancho(0.78, 0.97)], "ok"),                     # los bordes entran
+    ([_ancho(0.71, 0.95)], "fuera_de_rango"), ([_ancho(0.79, 0.95)], "fuera_de_rango"), ([_ancho(0.75, 0.92)], "fuera_de_rango"), ([_ancho(0.75, 0.98)], "fuera_de_rango"),
+    ([_ancho(0.60, 0.95, 10), _ancho(0.76, 0.95, 990)], "ok"), ([_ancho(0.60, 0.95, 990), _ancho(0.76, 0.95, 10)], "fuera_de_rango"),      # cada fold pesa por sus piernas
+    ([], "no_evaluable")])
+def test_la_prueba_c_compara_la_cobertura_con_los_rangos_fijados(cfgs, anchos, modo):
+    r = bo.evaluar_cobertura_cierre(anchos, cfgs[1]["backtest_oos"]["cobertura_cierre"])
+    assert r["modo"] == modo and r["n"] == sum(a["n"] for a in anchos) and r["motivo"]
+
+
+@pytest.mark.parametrize("cobertura, veredicto", [(0.75, "superados"), (0.60, "no_superados")])
+def test_la_cobertura_contra_el_cierre_decide_si_la_version_sirve(cfg_ancho, mundo_cestas, monkeypatch, cobertura, veredicto):
+    """Aunque A y B pasen, un ancho que no cubre el cierre en el test no se carga."""
+    res, desde, hasta = mundo_cestas
+    monkeypatch.setattr(bo, "decidir_veredicto", lambda a, b: "superados")
+    real = ct.medir_ancho
+    monkeypatch.setattr(ct, "medir_ancho", lambda *a, **k: dataclasses.replace(real(*a, **k), cobertura_q=cobertura, cobertura_ic95=0.95))
+    monkeypatch.setattr(ct, "ajustar_ancho", lambda piernas, p_ref, cfg, semilla=0: ct.CoberturaAncho(0.9, len(piernas), 0.75, 0.5, 0.95))
+    r = bo.ejecutar_con_cestas(_con_referencias(res, cfg_ancho), cfg_ancho, desde=desde, hasta=hasta, semilla=1, datos_reales=True)
+    assert r.veredicto == veredicto and r.gates_ok is (veredicto == "superados") and r.calibrado_con == ("oos_real" if r.gates_ok else "no_calibrado")
+    assert "C (ancho contra el cierre)" in r.motivo and r.resultado_json["prueba_c"]["cobertura_q"] == pytest.approx(cobertura)
+
+
+def test_la_huella_de_la_version_incluye_lo_que_decide_su_ancho(cfg_ancho, mundo_cestas, monkeypatch):
+    res, desde, hasta = mundo_cestas
+    monkeypatch.setattr(ct, "ajustar_ancho", lambda piernas, p_ref, cfg, semilla=0: ct.CoberturaAncho(0.9, len(piernas), 0.75, 0.5, 0.95))
+    monkeypatch.setattr(ct, "ajustar", lambda cestas, cfg, semilla=0: ct.ResultadoAjuste(0.9, 0.5, [], []))
+    con = _con_referencias(res, cfg_ancho)
+
+    def huella(res, **cambios):
+        v3 = {**cfg_ancho, "dependencia": {**cfg_ancho["dependencia"], **cambios}}
+        return bo.ejecutar_con_cestas(res, v3, desde=desde, hasta=hasta, semilla=1, n_draws=20).version.config_hash
+    distintas = [huella(con), huella(con, tau_max=0.9), huella(con, s_base=0.05), huella(con, peso_min=2.0)]
+    assert len(set(distintas)) == 4
+    assert huella(res) == huella(res, peso_min=2.0) not in distintas                       # sin cierre no intervienen
 
 
 def test_sin_cestas_falla_en_voz_alta(cfgs):

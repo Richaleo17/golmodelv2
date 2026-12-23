@@ -3,22 +3,25 @@
 * `guardar_version`: una fila inmutable por corrida del backtest OOS, SIEMPRE (también cuando los gates fallan: queda el registro).
 * `cargar_ultima_valida`: lo único que la app usa — la versión más reciente con `gates_ok` Y `calibrado_con = 'oos_real'` creada
   `<= hasta` (as-of). Una versión `sinteticos`/`no_calibrado`, o una que falló sus gates, NUNCA se carga: ni siquiera por error.
+* Una versión con el ancho ajustado contra el cierre (`METODO_ANCHO`) solo sirve para `motor/dependencia_v2.py`. Su fila dice `no_calibrado`, así que ni el
+  código anterior ni la copia a Render la toman por vigente; lo que logró va en `resultado_json.en_sombra`. La lee `cargar_ultima_en_sombra`.
 * Fail-closed: sin la migración 005 (o sin versión válida) devuelve `None` y el llamador usa la versión provisional (`no_calibrado`).
 """
 from __future__ import annotations
 
+import dataclasses
 from datetime import datetime
 
 import psycopg
 from psycopg.types.json import Jsonb
 
-from golmodel.backtest.calibracion_tickets import VersionCalibradorTickets
+from golmodel.backtest.calibracion_tickets import METODO_ANCHO, VersionCalibradorTickets
 
 
 def a_filas(v: VersionCalibradorTickets) -> dict:
     """VersionCalibradorTickets -> columnas de la tabla (c_seg_json / sigma_json)."""
     return {"datos_hasta": v.datos_hasta, "config_hash": v.config_hash, "n_draws": int(v.n_draws), "semilla": int(v.semilla),
-            "metodo": v.metodo, "calibrado_con": v.calibrado_con,
+            "metodo": v.metodo, "calibrado_con": "no_calibrado" if v.metodo == METODO_ANCHO else v.calibrado_con,
             "c_seg": {"c_global": float(v.c_global), "segmentos_calibrados": [list(s) for s in v.segmentos_calibrados],
                       "segmentos_fallback": [list(s) for s in v.segmentos_fallback]},
             "sigma": {"sigma_g": float(v.sigma_g), "sigma_liga": v.sigma_liga}}
@@ -39,6 +42,8 @@ def guardar_version(conn, v: VersionCalibradorTickets, *, gates_ok: bool, result
     if v.calibrado_con == "oos_real" and not gates_ok:
         raise ValueError("una versión no puede declararse 'oos_real' si no superó los gates de cobertura en todos los folds")
     f = a_filas(v)
+    if v.metodo == METODO_ANCHO:
+        resultado = {**resultado, "en_sombra": {"calibrado_con": v.calibrado_con}}
     return conn.execute("""
         INSERT INTO versiones_calibrador_tickets (creado_en, datos_hasta, config_hash, n_draws, semilla, metodo, c_seg_json, sigma_json,
                                                   calibrado_con, gates_ok, resultado_json)
@@ -53,14 +58,23 @@ def _dumps(o):
                       allow_nan=False)
 
 
-def cargar_ultima_valida(conn, hasta: datetime | None = None) -> tuple[int, VersionCalibradorTickets] | None:
-    """La versión más reciente VÁLIDA (gates_ok y oos_real) creada `<= hasta`; None si no hay o si la tabla no existe (sin 005).
-    Corre en un SAVEPOINT: un fallo aquí no aborta la transacción del llamador."""
+def _ultima(conn, hasta: datetime | None, filtro: str, *params) -> dict | None:
+    """Corre en un SAVEPOINT: un fallo aquí no aborta la transacción del llamador. Sin la migración 005, None."""
     try:
         with conn.transaction():
-            f = conn.execute("""SELECT * FROM versiones_calibrador_tickets WHERE gates_ok AND calibrado_con = 'oos_real'
-                                AND (%s::timestamptz IS NULL OR creado_en <= %s) ORDER BY creado_en DESC, id DESC LIMIT 1""",
-                             (hasta, hasta)).fetchone()
+            return conn.execute(f"""SELECT * FROM versiones_calibrador_tickets WHERE gates_ok AND {filtro}
+                                    AND (%s::timestamptz IS NULL OR creado_en <= %s) ORDER BY creado_en DESC, id DESC LIMIT 1""", (*params, hasta, hasta)).fetchone()
     except psycopg.errors.UndefinedTable:
         return None
+
+
+def cargar_ultima_valida(conn, hasta: datetime | None = None) -> tuple[int, VersionCalibradorTickets] | None:
+    """La versión más reciente VÁLIDA (gates_ok y oos_real) creada `<= hasta`; None si no hay o si la tabla no existe (sin 005)."""
+    f = _ultima(conn, hasta, "calibrado_con = 'oos_real'")
     return None if f is None else (f["id"], de_fila(f))
+
+
+def cargar_ultima_en_sombra(conn, hasta: datetime | None = None) -> tuple[int, VersionCalibradorTickets] | None:
+    """La versión más reciente con el ancho ajustado contra el cierre que superó sus gates con datos reales, creada `<= hasta`."""
+    f = _ultima(conn, hasta, "metodo = %s AND resultado_json -> 'en_sombra' ->> 'calibrado_con' = 'oos_real'", METODO_ANCHO)
+    return None if f is None else (f["id"], dataclasses.replace(de_fila(f), calibrado_con="oos_real"))

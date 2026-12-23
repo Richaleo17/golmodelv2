@@ -92,6 +92,29 @@ def test_tau_puro_determinista():
     assert a == b
 
 
+# --- τ: tope, equipos con poco historial y parte que no baja con más partidos -----------------------------------
+
+def _cfg_tau(**cambios):
+    from golmodel.config import cargar_v3
+    cfg = cargar_v3()
+    cfg["dependencia"].update(cambios)
+    return cfg
+
+
+def test_tau_acotado_con_peso_minimo():
+    cfg = _cfg_tau()
+    tope = cfg["dependencia"]["tau_max"]
+    assert inc.tau_idiosincratico(2.0, 0.02, cfg) <= tope and inc.tau_idiosincratico(2.0, 0.0, cfg) <= tope
+    assert inc.tau_idiosincratico(2.0, 0.02, cfg, s_hessiano=9.0) <= tope
+    assert inc.tau_idiosincratico(2.0, 40.0, cfg) == inc.tau_idiosincratico(2.0, 40.0) == pytest.approx(2.0 / 40.0 ** 0.5, rel=1e-15)   # lejos del tope, la de siempre
+
+
+def test_la_desviacion_tiene_una_parte_que_no_baja_con_mas_partidos():
+    assert inc.desviacion_estimacion(25.0) == pytest.approx(0.2) and inc.desviacion_estimacion(25.0, base=0.15) == pytest.approx(0.25)
+    assert inc.desviacion_estimacion(1e9, base=0.15) == pytest.approx(0.15)
+    assert inc.tau_idiosincratico(2.0, 25.0, _cfg_tau(s_base=0.15)) == pytest.approx(0.5)
+
+
 # --- pooling de c_seg y fallback explícito --------------------------------------
 
 def test_c_seg_fallback_global_cuando_pocos_datos():

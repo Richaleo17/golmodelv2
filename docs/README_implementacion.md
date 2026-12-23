@@ -317,8 +317,8 @@ timestamp se llama `creado_en` como el resto del esquema). Defensa en BD: `oos_r
 usa esa versión si existe y, si no, la provisional (`no_calibrado`). Una versión `sinteticos` o que falló sus gates NUNCA se carga.
 
 **Orquestador (`scripts/backtest_oos.py`):** cestas ex-post → folds walk-forward estrictos (expanding window, embargo de 1 día; el ajuste de cada fold solo ve cestas resueltas ANTES del test,
-verificado alterando resultados) → `ajustar` en train / gate de cobertura bilateral en test → protocolo de σ_g (decisión 13; solo si hay ≥ 2000 cestas entre-ligas y ≥ 600 días; si no, σ_g = 0 con el motivo)
-→ versión final + almacén + `reports/backtest_oos_resultado.md`. **Alcance real:** `calibracion_tickets` v1 ajusta UN `c` global y marca segmentos calibrado/fallback; **σ_ℓ NO se ajusta** (se conserva el de la config) y el
+verificado alterando resultados) → `ajustar_ancho` contra el cierre sin margen en train (sin cierre en el período, `ajustar`) / gate de cobertura bilateral en test → protocolo de σ_g (decisión 13; solo si hay ≥ 2000 cestas entre-ligas y ≥ 600 días; si no, σ_g = 0 con el motivo)
+→ versión final + almacén + `reports/backtest_oos_resultado.md`. **Alcance real:** `calibracion_tickets` ajusta UN `c` global (con cierre, ningún segmento queda «calibrado» y la versión queda en sombra: `operacion.md` §19); **σ_ℓ NO se ajusta** (se conserva el de la config) y el
 reporte lo dice. `calibrado_con='oos_real'` solo con gates superados Y `--datos-reales`; con gates OK sin esa declaración queda `sinteticos` (no sirve para apagar `modo_experimental`). El script **nunca**
 modifica `modo_experimental` ni la config. Códigos de salida: 0 gates superados · 3 gates NO superados (algún fold estrecho/ancho con evidencia suficiente) · **4 NO EVALUABLE** (sin evidencia: < 8 buckets poblados, muestra chica o `c` en el borde del intervalo de búsqueda; no es un fallo del calibrador) · 2 error de uso/datos. En 3 y 4 la versión queda registrada y no se usa.
 Lento por diseño (Monte Carlo sobre miles de cestas; presupuesto §2.7): `--n-draws` baja la precisión para una prueba rápida.

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Copia la calibración VALIDADA (la última versión `oos_real` con gates superados) de tu base local a la base de Render.
 #
+# Con `--sombra` copia en su lugar la última versión en sombra (ancho ajustado contra el cierre) que superó sus gates: Render la usa para la comparación que
+# guarda junto a cada ticket, no para lo que muestra. Sin `--sombra` esa versión nunca se copia. Ver docs/operacion.md §19.
+#
 # Qué hace, en este orden, y se detiene al primer problema:
 #   1. Lee de tu base local la última versión válida y te la muestra.
 #   2. Te pide la «External Database URL» de Render (la escribes aquí, oculta: NO la pegues en ningún chat).
@@ -9,11 +12,17 @@
 #   5. Vuelve a leer Render y comprueba que c_global, fechas y huella de configuración coinciden con la local.
 # Solo INSERTA en `golmodel.versiones_calibrador_tickets` (tabla inmutable): no modifica ni borra nada más.
 #
-# Uso, desde la carpeta del proyecto en tu Mac (con Docker corriendo):   bash scripts/copiar_calibracion_a_render.sh
+# Uso, desde la carpeta del proyecto en tu Mac (con Docker corriendo):   bash scripts/copiar_calibracion_a_render.sh [--sombra]
 # Variables opcionales: RENDER_URL (si ya la tienes en el entorno), LOCAL_URL (usar psql directo en vez de docker compose).
 set -euo pipefail
 
 TABLA="golmodel.versiones_calibrador_tickets"
+case "${1:-}" in
+  "") FILTRO="gates_ok AND calibrado_con = 'oos_real'"; CUAL="validada"; LISTO="Render ya calcula con la calibración validada (oos_real)" ;;
+  --sombra) FILTRO="gates_ok AND metodo = 'global_cobertura_cierre' AND resultado_json->'en_sombra'->>'calibrado_con' = 'oos_real'"
+            CUAL="en sombra"; LISTO="Render la usa para comparar; lo que muestra no cambia mientras modo_ancho diga sombra" ;;
+  *) echo "Opción desconocida: $1. Uso: bash scripts/copiar_calibracion_a_render.sh [--sombra]" >&2; exit 2 ;;
+esac
 
 psql_local() {
   if [ -n "${LOCAL_URL:-}" ]; then psql "$LOCAL_URL" "$@"
@@ -26,12 +35,12 @@ psql_render() {
 }
 
 RESUMEN="SELECT id, creado_en, datos_hasta, c_seg_json->>'c_global', calibrado_con, gates_ok, config_hash
-         FROM $TABLA WHERE gates_ok AND calibrado_con = 'oos_real' ORDER BY creado_en DESC, id DESC LIMIT 1;"
+         FROM $TABLA WHERE $FILTRO ORDER BY creado_en DESC, id DESC LIMIT 1;"
 
-echo "1) Versión validada en TU base local:"
+echo "1) Versión $CUAL en TU base local:"
 LOCAL_FILA="$(psql_local -At -F ' | ' -c "$RESUMEN")"
 if [ -z "$LOCAL_FILA" ]; then
-  echo "   ✗ No hay ninguna versión oos_real con gates superados en tu base local. No hay nada que copiar (corre antes el backtest real)." >&2
+  echo "   ✗ No hay ninguna versión $CUAL con gates superados en tu base local. No hay nada que copiar (corre antes el backtest real)." >&2
   exit 1
 fi
 echo "   id | creado_en | datos_hasta | c_global | calibrado_con | gates_ok | config_hash"
@@ -56,7 +65,7 @@ if [ "$EXISTE" != "t" ]; then
   echo "   ✗ En Render todavía no existe $TABLA. Abre la app una vez (https://golmodelv2.onrender.com/app/) para que aplique las migraciones y vuelve a correr esto." >&2
   exit 1
 fi
-echo "   Versiones válidas ya en Render: $(psql_render -At -c "SELECT count(*) FROM $TABLA WHERE gates_ok AND calibrado_con = 'oos_real';")"
+echo "   Versiones de ese tipo ya en Render: $(psql_render -At -c "SELECT count(*) FROM $TABLA WHERE $FILTRO;")"
 
 echo
 echo "4) Copiando..."
@@ -65,7 +74,7 @@ GEN="SELECT format('INSERT INTO $TABLA (creado_en, datos_hasta, config_hash, n_d
   WHERE NOT EXISTS (SELECT 1 FROM $TABLA WHERE config_hash = %L AND datos_hasta = %L::timestamptz AND creado_en = %L::timestamptz);',
   creado_en, datos_hasta, config_hash, n_draws, semilla, metodo, c_seg_json::text, sigma_json::text, calibrado_con, gates_ok, resultado_json::text,
   config_hash, datos_hasta, creado_en)
-  FROM $TABLA WHERE gates_ok AND calibrado_con = 'oos_real' ORDER BY creado_en DESC, id DESC LIMIT 1;"
+  FROM $TABLA WHERE $FILTRO ORDER BY creado_en DESC, id DESC LIMIT 1;"
 psql_local -At -c "$GEN" | psql_render -v ON_ERROR_STOP=1 --single-transaction -f - >/dev/null
 echo "   ✓ Hecho (si ya estaba copiada, no se duplicó)."
 
@@ -76,9 +85,9 @@ echo "   $REMOTA_FILA"
 # Se comparan todo menos el id (cada base asigna el suyo).
 l="$(echo "$LOCAL_FILA" | cut -d'|' -f2-)"; r="$(echo "$REMOTA_FILA" | cut -d'|' -f2-)"
 if [ "$l" = "$r" ]; then
-  echo "   ✓ Coincide con la local: Render ya calcula con la calibración validada (oos_real)."
+  echo "   ✓ Coincide con la local: $LISTO."
 else
-  echo "   ✗ La última versión válida de Render NO coincide con la local (puede haber en Render una más reciente)." >&2
+  echo "   ✗ La última versión $CUAL de Render NO coincide con la local (puede haber en Render una más reciente)." >&2
   echo "     local : $l" >&2; echo "     render: $r" >&2
   exit 1
 fi

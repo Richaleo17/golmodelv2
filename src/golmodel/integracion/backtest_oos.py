@@ -1,9 +1,10 @@
 """Orquestador del backtest OOS de `calibracion_tickets` (integración: encadena módulos existentes; NO contiene lógica de modelo).
 
 Encadena: cestas ex-post (`cestas_historicas`) -> walk-forward estricto por folds -> ajuste de `c` en el tramo de ENTRENAMIENTO
-(`calibracion_tickets.ajustar`) -> en el tramo de TEST: prueba A (calibración de `p_media`, cestas de todos los folds agregadas) y, sobre las piernas
+(`calibracion_tickets.ajustar_ancho` contra el cierre sin margen; si el período no tiene cierre, `ajustar`) -> en el tramo de TEST: prueba A (calibración de `p_media`, cestas de todos los folds agregadas) y, sobre las piernas
 del período, prueba B (sobredispersión día × liga) — ENMIENDA v0.14, ver `pruebas_tickets.py` y pre-registro §2.12 — -> protocolo de σ_g pre-registrado
-(decisión 13) -> versión final + almacén (`versiones_calibrador_tickets`) -> reporte. El veredicto sale SOLO de A y B; el gate de cobertura por buckets
+(decisión 13) -> versión final + almacén (`versiones_calibrador_tickets`) -> reporte. El veredicto sale SOLO de A y B, y de C (cobertura del ancho contra el
+cierre) si la versión se ajustó contra él; esa versión es para `motor/dependencia_v2.py` y queda en sombra. El gate de cobertura por buckets
 (`gate_cobertura_tickets`) se sigue calculando pero es INFORMATIVO (declarado inválido para la cota de un ticket de 5-8 piernas).
 
 Alcance REAL (v1 de `calibracion_tickets`, sin cambiarlo): se ajusta UN `c` global y se marca cada segmento como calibrado o fallback; σ_ℓ NO se
@@ -31,10 +32,11 @@ from golmodel.integracion import almacen_calibradores as almacen
 from golmodel.integracion.cestas_historicas import ResultadoCestas, construir_cestas_historicas
 from golmodel.integracion.pruebas_tickets import (control_negativo, decidir_veredicto, evaluar_calibracion_media, evaluar_sobredispersion,
                                                   filtrar_por_p_minima)
+from golmodel.motor import dependencia_v2 as dv2
 
 EPS = 1e-12
-# Intervalo de búsqueda de `c` en calibracion_tickets.ajustar (np.log(0.1), np.log(5.0)). Si el óptimo cae en el borde, el ajuste NO está identificado.
-C_MIN, C_MAX = 0.1, 5.0
+# Intervalo de búsqueda de `c` en calibracion_tickets. Si el óptimo cae en el borde, el ajuste NO está identificado.
+C_MIN, C_MAX = ct.C_MIN, ct.C_MAX
 TOL_BORDE = 1e-3
 
 
@@ -59,6 +61,7 @@ class ResultadoFold:
     logloss_test: float | None = None
     omitido: str | None = None
     confiabilidad: list | None = None     # tabla de diagnóstico por bucket de p_conservadora (NO decide nada; ver `tabla_confiabilidad`)
+    ancho_test: dict | None = None        # cobertura de los intervalos contra el cierre en el test (None sin cierre): lo que mide la prueba C
 
 
 @dataclass
@@ -114,6 +117,19 @@ def decidir_calibrado_con(gates_ok: bool, datos_reales: bool) -> str:
     if not gates_ok:
         return "no_calibrado"
     return "oos_real" if datos_reales else "sinteticos"
+
+
+def evaluar_cobertura_cierre(anchos: list[dict], cfg: dict) -> dict:
+    """Prueba C, solo del ancho ajustado contra el cierre: en el test de todos los folds juntos, el cierre queda sobre el cuantil q y dentro del intervalo de 95 %
+    en las proporciones fijadas de antemano (`backtest_oos.cobertura_cierre`)."""
+    n = sum(a["n"] for a in anchos)
+    if not n:
+        return {"modo": "no_evaluable", "motivo": "ningún fold tiene cierre en su test", "n": 0}
+    q, ic95 = (sum(a["n"] * a[k] for a in anchos) / n for k in ("cobertura_q", "cobertura_ic95"))
+    q_min, q_max, ic_min, ic_max = cfg["q_min"], cfg["q_max"], cfg["ic95_min"], cfg["ic95_max"]
+    ok = q_min <= q <= q_max and ic_min <= ic95 <= ic_max
+    return {"modo": "ok" if ok else "fuera_de_rango", "n": n, "cobertura_q": q, "cobertura_ic95": ic95,
+            "motivo": f"cierre sobre el cuantil q en {q:.3f} [{q_min}, {q_max}] y dentro del 95 % en {ic95:.3f} [{ic_min}, {ic_max}] de {n} piernas"}
 
 
 def _logloss_por_cesta(res: list, cestas: list[ct.CestaHistorica]) -> np.ndarray:
@@ -183,6 +199,8 @@ def ejecutar_con_cestas(res: ResultadoCestas, cfg_v3: dict, *, desde: datetime, 
                         datos_reales: bool = False, n_draws: int | None = None, progreso=lambda s: None) -> ResultadoBacktest:
     bo = cfg_v3["backtest_oos"]
     proto = bo["protocolo_sigma_g"]
+    if res.referencias:                                   # con cierre se calibra la versión 2 de la conjunta, que está en sombra; sin él, la que se muestra
+        cfg_v3 = dv2.en_activo(cfg_v3)
     cestas = list(res.cestas)
     if not cestas:
         raise ValueError("sin cestas resueltas en el rango: no hay nada que calibrar (¿histórico cargado? ¿cuotas de la casa elegida? "
@@ -190,6 +208,20 @@ def ejecutar_con_cestas(res: ResultadoCestas, cfg_v3: dict, *, desde: datetime, 
     t_dia = [m.t_dia for m in res.meta]
     cfg0 = _cfg_con_sigma(cfg_v3, cfg_v3["calibracion_tickets"].get("sigma_g", 0.0), n_draws)
     folds_idx = partir_en_folds(t_dia, int(bo["n_folds"]), int(bo["embargo_dias"]))
+    refs = list(res.referencias)
+
+    def _refs_train(f: dict) -> list:
+        """Las referencias que ya se conocían al ajustar ese fold: el mismo corte con embargo que las cestas."""
+        return [r for r in refs if r.t_dia <= f["test_desde"] - timedelta(days=int(bo["embargo_dias"]))]
+
+    def _elegir_c(cestas_tr: list, refs_tr: list, cfg: dict) -> float:
+        if not refs:
+            return float(ct.ajustar(cestas_tr, cfg, semilla).c_global)
+        return ct.ajustar_ancho([r.pierna for r in refs_tr], [r.p_ref for r in refs_tr], cfg, semilla).c
+
+    def _alcanza(cestas_tr: list, refs_tr: list) -> bool:
+        minimo = int(bo["min_cestas_entrenamiento"])
+        return len(cestas_tr) >= minimo and (not refs or len(refs_tr) >= minimo)
     entre = [i for i, c in enumerate(cestas) if _entre_ligas(c)]
     dias_cob = (max(t_dia) - min(t_dia)).days if t_dia else 0
     dataset = {"cestas_resueltas": len(cestas), "cestas_excluidas": len(res.excluidas),
@@ -219,12 +251,12 @@ def ejecutar_con_cestas(res: ResultadoCestas, cfg_v3: dict, *, desde: datetime, 
             for f in folds_idx:
                 tr = [cestas[i] for i in f["idx_train"]]
                 te = [cestas[i] for i in f["idx_test"] if i in ent]
-                if len(tr) < int(bo["min_cestas_entrenamiento"]) or not te:
+                if not _alcanza(tr, _refs_train(f)) or not te:
                     perd.append(np.array([]))
                     continue
                 cfg_g = _cfg_con_sigma(cfg_v3, g, n_draws)
                 progreso(f"σ_g={g} fold {f['k']}: ajustando c con {len(tr)} cestas")
-                c_k = ct.ajustar(tr, cfg_g, semilla).c_global
+                c_k = _elegir_c(tr, _refs_train(f), cfg_g)
                 perd.append(_logloss_por_cesta(ct._resultados(te, c_k, cfg_g, semilla), te))
             if g == 0.0:
                 base_losses = perd
@@ -245,11 +277,15 @@ def ejecutar_con_cestas(res: ResultadoCestas, cfg_v3: dict, *, desde: datetime, 
         rf = ResultadoFold(f["k"], f["test_desde"].isoformat(), f["test_hasta"].isoformat(), len(tr), len(te))
         if len(tr) < int(bo["min_cestas_entrenamiento"]):
             rf.omitido = f"entrenamiento insuficiente ({len(tr)} < {bo['min_cestas_entrenamiento']})"
+        elif not _alcanza(tr, _refs_train(f)):
+            rf.omitido = f"cierre insuficiente en el entrenamiento ({len(_refs_train(f))} referencias < {bo['min_cestas_entrenamiento']})"
         elif not te:
             rf.omitido = "sin cestas de test"
         else:
             progreso(f"fold {f['k']}: ajustando c con {len(tr)} cestas, probando en {len(te)}")
-            rf.c_train = float(ct.ajustar(tr, cfg_s, semilla).c_global)
+            rf.c_train = _elegir_c(tr, _refs_train(f), cfg_s)
+            if refs_te := [r for r in refs if f["test_desde"] <= r.t_dia <= f["test_hasta"]]:
+                rf.ancho_test = asdict(ct.medir_ancho([r.pierna for r in refs_te], [r.p_ref for r in refs_te], rf.c_train, cfg_s, semilla))
             g = ct.gate_cobertura_tickets(te, rf.c_train, cfg_s, semilla)
             rf.bins_poblados, rf.c_borde = int(g.bins), c_en_borde(rf.c_train)
             rf.gate_modo, rf.gate_aprobado, motivo_min = aplicar_minimos_del_gate(g.modo, bool(g.aprobado), int(g.bins), int(bo["min_buckets_poblados"]), rf.c_borde)
@@ -287,6 +323,11 @@ def ejecutar_con_cestas(res: ResultadoCestas, cfg_v3: dict, *, desde: datetime, 
     veredicto = decidir_veredicto(prueba_a["modo"], prueba_b["modo"])
     gates_ok = veredicto == "superados"
     motivo = f"A (calibración de p_media): {prueba_a['modo']} — {prueba_a['motivo']} | B (sobredispersión día×liga): {prueba_b['modo']} — {prueba_b['motivo']}"
+    prueba_c = evaluar_cobertura_cierre([f.ancho_test for f in evaluados if f.ancho_test], bo["cobertura_cierre"]) if refs else None
+    if prueba_c:
+        motivo += f" | C (ancho contra el cierre): {prueba_c['modo']} — {prueba_c['motivo']}"
+        if prueba_c["modo"] != "ok":
+            gates_ok, veredicto = False, "no_superados" if prueba_c["modo"] == "fuera_de_rango" or veredicto == "no_superados" else "no_evaluable"
     base_pm, base_pc = (list(filtro["p_media"]), list(filtro["p_cons"])) if filtro else (agg["p_media"], agg["p_cons"])     # la advertencia se refiere a las cestas relevantes
     pm_tot = float(np.mean(base_pm)) if len(base_pm) else None
     cota = {"n_cestas": len(base_pm), "n_cestas_totales": len(agg["p_media"]), "p_media_media": pm_tot,
@@ -294,28 +335,31 @@ def ejecutar_con_cestas(res: ResultadoCestas, cfg_v3: dict, *, desde: datetime, 
             "razon": (float(np.mean(base_pc)) / pm_tot) if pm_tot else None,
             "validada": False}                              # la cota NO está validada por A ni por B (B solo descarta incertidumbre COMPARTIDA no modelada)
 
-    # 3) versión final: c sobre TODAS las cestas (la que se desplegaría) — su validez OOS es la de los folds de arriba
-    final = ct.ajustar(cestas, cfg_s, semilla) if cestas else None
-    if final is not None and c_en_borde(final.c_global):                     # un c sin identificar no se despliega aunque los folds pasen
+    # 3) versión final: c sobre TODAS las cestas o todo el cierre (la que se desplegaría) — su validez OOS es la de los folds de arriba
+    if refs:                                                                 # un solo c para todo: ningún segmento queda «calibrado»
+        ancho = ct.ajustar_ancho([r.pierna for r in refs], [r.p_ref for r in refs], cfg_s, semilla)
+        final = ct.ResultadoAjuste(ancho.c, ct.coste(cestas, ancho.c, cfg_s, semilla), [], sorted(list(s) for s in ct.segmentos_cestas(cestas)))
+    else:
+        ancho, final = None, ct.ajustar(cestas, cfg_s, semilla)
+    if c_en_borde(final.c_global):                                           # un c sin identificar no se despliega aunque los folds pasen
         gates_ok, veredicto = False, ("no_evaluable" if veredicto != "no_superados" else veredicto)
         motivo += f" | c final = {final.c_global:.4f} en el borde del intervalo de búsqueda [{C_MIN}, {C_MAX}]: ajuste no identificado"
     cal = decidir_calibrado_con(gates_ok, datos_reales)
     cfg_ct = cfg_s["calibracion_tickets"]
     version = ct.VersionCalibradorTickets(
-        datos_hasta=hasta, config_hash=hash_config({"calibracion_tickets": cfg_ct, "backtest_oos": bo,
-                                                    "rangos_cuota": cfg_v3["calibracion_mercado"]["rangos_cuota"]}),
-        n_draws=int(cfg_ct["n_draws"]), semilla=int(semilla), metodo="global_walkforward_oos",
-        segmentos_calibrados=final.segmentos_calibrados if final else [], segmentos_fallback=final.segmentos_fallback if final else [],
-        c_global=float(final.c_global) if final else float("nan"), sigma_liga=cfg_ct.get("sigma_liga", 0.0), sigma_g=float(sigma_g),
+        datos_hasta=hasta, config_hash=hash_config({"calibracion_tickets": cfg_ct, "backtest_oos": bo, "rangos_cuota": cfg_v3["calibracion_mercado"]["rangos_cuota"],
+                                                    **({"tau": {k: cfg_v3["dependencia"][k] for k in ("tau_max", "s_base", "peso_min")}} if refs else {})}),
+        n_draws=int(cfg_ct["n_draws"]), semilla=int(semilla), metodo=ct.METODO_ANCHO if refs else ct.METODO_LOGLOSS,
+        segmentos_calibrados=final.segmentos_calibrados, segmentos_fallback=final.segmentos_fallback, c_global=float(final.c_global), sigma_liga=cfg_ct.get("sigma_liga", 0.0), sigma_g=float(sigma_g),
         calibrado_con=cal)
     out = ResultadoBacktest(version, gates_ok, veredicto, cal, motivo, folds, float(sigma_g), proto_res, dataset,
-                            {"c_global": version.c_global, "coste": final.coste if final else None,
+                            {"c_global": version.c_global, "coste": final.coste, "ancho": asdict(ancho) if ancho else None,
                              "n_segmentos_calibrados": len(version.segmentos_calibrados),
                              "n_segmentos_fallback": len(version.segmentos_fallback),
                              "sigma_liga": "NO ajustado (extensión de calibracion_tickets pendiente): valor de la config"},
                             prueba_a, prueba_b, cota)
     out.resultado_json = {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "datos_reales_declarado": bool(datos_reales),
-                          "motivo": motivo, "veredicto": veredicto, "prueba_a": prueba_a, "prueba_b": prueba_b, "cota": cota,
+                          "motivo": motivo, "veredicto": veredicto, "prueba_a": prueba_a, "prueba_b": prueba_b, "prueba_c": prueba_c, "cota": cota,
                           "folds": [asdict(f) for f in folds], "protocolo_sigma_g": proto_res,
                           "dataset": dataset, "ajuste_final": out.ajuste_final, "backtest_oos": bo}
     return out
@@ -418,6 +462,11 @@ def reporte_md(r: ResultadoBacktest, *, version_id: int | None, generado: dateti
         else:
             L.append(f"| {f.k} | {f.test_desde[:10]} → {f.test_hasta[:10]} | {f.n_train} | {f.n_test} | {f.c_train:.4f}{' ⚠borde' if f.c_borde else ''} | "
                      f"**{f.gate_modo}** | {f.bins_poblados} | {f.gate_cobertura:.2f} | {f.logloss_test:.4f} | {f.gate_detalle} |")
+    if r.ajuste_final["ancho"]:
+        L += ["", "## Ancho de los intervalos contra el cierre sin margen (prueba C: el test de cada fold)", "",
+              "La versión queda **en sombra**: la app no la usa mientras `dependencia.modo_ancho` diga `sombra` (docs/operacion.md §19).", "",
+              "| fold | c | piernas | cierre ≥ cuantil q | dentro del central | dentro del 95 % |", "|---|---|---|---|---|---|",
+              *(f"| {f.k} | {x['c']:.4f} | {x['n']} | {x['cobertura_q']:.3f} | {x['cobertura_central']:.3f} | {x['cobertura_ic95']:.3f} |" for f in r.folds if (x := f.ancho_test))]
     L += ["", "## Tabla de confiabilidad por bucket (DIAGNÓSTICO: no decide ningún gate)", "",
           "Mismos buckets de `p_conservadora` que el gate. `obs − P media` ≈ 0 ⇒ la probabilidad central está calibrada; `P media − p_cons` es la holgura de la cota. "
           "El gate compara `obs` con `p_cons` media por bucket. `*` = bucket con menos de `gate_n_min_bin` cestas (no cuenta en el gate).", ""]

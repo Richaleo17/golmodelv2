@@ -7,14 +7,17 @@ Decisiones de orden (v3_incertidumbre_diseno.md, 15-16):
   * Este módulo POSEE la interfaz `FactorSampler` y su impl por defecto; NO importa
     `dependencia.py` (que, cuando llegue, consume un FactorSampler inyectado).
   * `s_i` (desv. de estimación de la fuerza del equipo) = Hessiano si se provee, si no la
-    proxy `1/√peso_efectivo`. El modelo base no expone Hessiano hoy → proxy por defecto,
-    Hessiano como interfaz reservada (`s_hessiano=None`).
+    proxy `1/√peso_efectivo`. El modelo base no expone Hessiano hoy → proxy por defecto, Hessiano
+    como interfaz reservada (`s_hessiano=None`).
+  * Con `cfg` (la versión 2, en sombra), `s_i = √(a² + 1/peso_efectivo)` y τ tiene tope; `a`
+    (`dependencia.s_base`) es la parte que no baja con más partidos.
 
 τ_i = c_seg · s_i. c_seg se calibra por segmento con pooling seg→liga→global y fallback
 global con nulo explícito (nunca τ local inventado). El gate de cobertura es BILATERAL.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Protocol
@@ -22,7 +25,8 @@ from typing import Protocol
 import numpy as np
 
 
-VERSION = "incertidumbre-v1"   # identificador de versión del algoritmo (auditoría de tickets)
+VERSION = "incertidumbre-v1"            # identificador de versión del algoritmo (auditoría de tickets): τ = c/√peso
+VERSION_CON_TOPE = "incertidumbre-v2"   # τ con parte fija y tope; la usa `motor/dependencia_v2.py`
 
 
 # --------------------------------------------------------------------- factores compartidos
@@ -55,17 +59,23 @@ class FactorSamplerJerarquico:
 
 # --------------------------------------------------------------------- τ idiosincrático
 
-def desviacion_estimacion(peso_efectivo: float, s_hessiano: float | None = None) -> float:
-    """s_i. Fuente principal: Hessiano (si se provee). Proxy por defecto: 1/√peso_efectivo.
+def desviacion_estimacion(peso_efectivo: float, s_hessiano: float | None = None, *, base: float = 0.0) -> float:
+    """s_i. Fuente principal: Hessiano (si se provee). Proxy por defecto: √(base² + 1/peso_efectivo).
     [Diseño] el error estándar escala como 1/√(tamaño efectivo); peso_efectivo es el nº
-    efectivo de partidos (ponderado por recencia), campo real `parametros_equipo.peso_efectivo`."""
+    efectivo de partidos (ponderado por recencia), campo real `parametros_equipo.peso_efectivo`.
+    La escala de 1/peso no lleva coeficiente propio: ya la pone c en τ = c·s."""
     if s_hessiano is not None:
         return float(s_hessiano)
-    return float(1.0 / np.sqrt(max(float(peso_efectivo), 1e-9)))
+    s = float(1.0 / np.sqrt(max(float(peso_efectivo), 1e-9)))
+    return math.hypot(float(base), s) if base else s
 
 
-def tau_idiosincratico(c_seg: float, peso_efectivo: float, s_hessiano: float | None = None) -> float:
-    return float(c_seg) * desviacion_estimacion(peso_efectivo, s_hessiano)
+def tau_idiosincratico(c_seg: float, peso_efectivo: float, cfg: dict | None = None, s_hessiano: float | None = None) -> float:
+    """τ = c·s con la parte fija `dependencia.s_base` y el tope `dependencia.tau_max` de `cfg`. Sin esa sección, la proxy sola y sin tope."""
+    d = (cfg or {}).get("dependencia")
+    if d is None:
+        return float(c_seg) * desviacion_estimacion(peso_efectivo, s_hessiano)
+    return min(float(c_seg) * desviacion_estimacion(peso_efectivo, s_hessiano, base=float(d["s_base"])), float(d["tau_max"]))
 
 
 # --------------------------------------------------------------------- c_seg: pooling + fallback

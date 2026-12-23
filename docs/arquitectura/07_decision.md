@@ -150,6 +150,8 @@ parte» u «(objetivo)». Lo marcado «precisión» aclara la promesa original.
 2. **Inmutabilidad.** Predicciones, picks y cuotas registrados no se modifican (R9; ahí está la única excepción).
 3. **SGP.** En los mercados de goles se calcula sumando celdas de la matriz de marcadores, nunca multiplicando
    probabilidades. Con córners o jugadores tampoco se multiplica: la conjunta sale de `motor/dependencia_mercados.py`.
+   Entre partidos la calcula `motor/dependencia.py`. En modo sombra corre `motor/dependencia_v2.py`: la incertidumbre de cada
+   pierna ensancha la conjunta sin mover su media, y lo que la separa del producto es solo lo que las piernas comparten.
 4. **Margen.** Se quita antes de comparar. Sin Pinnacle, `p_mercado` es la mediana sin margen de 3 o más casas y el umbral
    de los picks sube 0.02. Con menos de 3 casas no hay `p_mercado` y no se apuesta.
    Con consenso, α se trata siempre como no calibrado, y el panel sube el umbral selección por selección.

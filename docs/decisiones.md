@@ -905,3 +905,22 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Datos ya guardados:** un partido que ya está repetido en una copa se queda así, porque sus cuotas y predicciones no se mueven. Un alias que hoy
   apunta al club de otro país se queda para esa otra liga; la liga afectada recibe el suyo en la corrida siguiente, o lo pide en «Nombres por
   revisar».
+
+### 2026-12-22 (l) · La incertidumbre de los tickets ensancha, no mueve la probabilidad (en sombra)
+
+* **Problema:** la probabilidad media de una pierna cambiaba solo por agregarle incertidumbre a sus λ: subía si era poco probable y bajaba si era
+  muy probable. En la conjunta esa diferencia se multiplicaba y salía rotulada como dependencia, aunque no hubiera ningún factor compartido.
+* **Nada de lo que se ve cambia al desplegar.** Tickets, stakes, orden, boletos y soñadoras salen del cálculo de siempre (`motor/dependencia.py`). La
+  versión nueva (`motor/dependencia_v2.py`) se calcula al lado y se guarda en `payload.sombra_ancho` de cada decisión de tickets; boletos y soñadoras,
+  que no se guardan, dejan una línea en el log. Cómo se compara y se activa: `operacion.md` §19.
+* **Construcción:** la p queda en la mediana de los sorteos y el ancho crece con cada τ. Así, con menos historial la cota conservadora baja o queda
+  igual, y nunca pasa de la p. Centrar los sorteos en su media no lo cumple: con p alta y mucho ancho, el cuantil 0.25 sube. La media sale aparte: sin
+  factores compartidos (σ = 0, como hoy) es el producto exacto de las piernas. Con τ = 0 todo da lo de hoy.
+* **Qué cambiará al activarla:** la conjunta deja de moverse por la incertidumbre, `lift` se separa en incertidumbre y dependencia (en pantalla, solo la
+  segunda), una candidata con menos historial que `dependencia.peso_min` se omite, y el ajuste por log-loss deja de fijar `c`.
+* **Efecto en el dinero:** con la configuración del repo y un calibrador `oos_real`, el modo Beta deja el ticket `SIN_TOPE`, promovible y con stake; solo
+  un aviso del auditor lo baja a «con reservas». Por eso la cota no se cambia sin comparar antes. Los picks y las simples no usan este cálculo.
+* **El ancho (`c`)** nuevo se elige por cobertura contra el cierre sin margen, no con el log-loss de la media, que no lo puede ver, y esa cobertura
+  decide si la versión sirve. Se guarda como fila nueva con `calibrado_con = no_calibrado` y su resultado en `resultado_json.en_sombra`: el código
+  anterior no la carga si se regresa a él, y la copia a Render solo la lleva con `--sombra`.
+* **Datos ya guardados:** no se tocan. Cada decisión conserva la versión con la que se calculó.

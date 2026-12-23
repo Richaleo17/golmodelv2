@@ -370,3 +370,31 @@ Lleva la estructura completa, pero `usuarios_app` y `accesos_app` van vacías, i
 | Fecha | Respaldo | Tamaño | Tardó | Resultado |
 |---|---|---|---|---|
 | | | | | |
+
+## 19. Ancho de los tickets en sombra: comparar y activar
+La app calcula cada ticket dos veces: con el método de siempre, que es el que ves, y con el nuevo (`motor/dependencia_v2.py`), que solo se guarda. Lo decide `dependencia.modo_ancho` en `config/v3_umbrales.yaml`: `sombra` o `activo`.
+
+**1. Calcular el ancho nuevo** (en tu Mac, con cierres históricos en la base): `docker compose run --rm api python scripts/backtest_oos.py --desde 2022-08-01 --hasta 2025-06-30 --casa pinnacle --datos-reales`. El reporte trae la prueba C (cobertura contra el cierre). Si las tres pruebas pasan, la versión queda guardada en sombra. Para llevarla a Render: `bash scripts/copiar_calibracion_a_render.sh --sombra`. Mientras no haya una, la comparación usa la calibración vigente y solo mide el cambio de método. Una corrida con cierres ya no renueva la calibración vigente: esa solo sale de un período sin cierres en la base.
+
+**2. Comparar una semana.** Un renglón por día, con la última decisión: piernas que pasan los filtros, tamaño, cota, stake y dictamen de cada método.
+```sql
+SELECT DISTINCT ON (payload->>'dia') payload->>'dia' AS dia,
+       payload->'auditoria'->>'n_piernas_elegibles' AS piernas_hoy, s->>'n_piernas_elegibles' AS piernas_nuevo,
+       payload->'ticket'->>'n' AS n_hoy, s->'ticket'->>'n' AS n_nuevo,
+       round((payload->'ticket'->>'p_conservadora')::numeric, 4) AS cota_hoy, round((s->'ticket'->>'p_conservadora')::numeric, 4) AS cota_nuevo,
+       payload->'ticket'->>'stake_u' AS stake_hoy, s->'ticket'->>'stake_u' AS stake_nuevo,
+       s->>'estado' AS dictamen_nuevo, s->>'c_global' AS c_nuevo, s->>'error' AS error
+FROM golmodel.auditoria_decisiones, LATERAL (SELECT payload->'sombra_ancho' AS s) x
+WHERE componente = 'tickets' AND payload ? 'sombra_ancho'
+ORDER BY payload->>'dia', id DESC;
+```
+Y por probabilidad de la pierna, cuánto cambia la cota:
+```sql
+SELECT round((p->>'p')::numeric, 1) AS p, count(*) AS piernas, round(avg((p->>'p_conservadora')::numeric - (p->>'p_conservadora_hoy')::numeric), 4) AS cambio
+FROM golmodel.auditoria_decisiones, LATERAL jsonb_array_elements(payload->'sombra_ancho'->'piernas') p
+WHERE componente = 'tickets' AND p->>'p_conservadora' IS NOT NULL AND p->>'p_conservadora_hoy' IS NOT NULL
+GROUP BY 1 ORDER BY 1;
+```
+Los boletos y las soñadoras no se guardan: busca `sombra_ancho` en el log del servicio.
+
+**3. Activar.** Solo si la versión en sombra pasó sus tres pruebas, hubo una semana de renglones sin `error` y estás de acuerdo con los días en que el ticket cambia. Se cambia `modo_ancho: activo` por pull request. Desde ese despliegue: manda la versión en sombra más reciente, un partido con menos historial que `peso_min` se omite, y la conjunta de un boleto sin factores compartidos es igual a «si fueran independientes». Para regresar, `modo_ancho: sombra`: vuelve el calibrador anterior y no hay que borrar nada.

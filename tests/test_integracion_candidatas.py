@@ -16,6 +16,7 @@ from golmodel import db
 from golmodel.integracion.candidatas import MOTIVOS, _matriz_decision, construir_candidatas
 from golmodel.modelos.calibracion_mercado import SENTINEL_SIN_CALIBRADOR, Calibrador, segmento_de
 from golmodel.modelos.mercados import APTAS_PARLAY
+from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor.tickets import Candidata
 from golmodel.servicios.prediccion import cuotas_ejecucion
 # fixtures del mundo real (se reutilizan tal cual: mismo pipeline V2, no un mock)
@@ -161,6 +162,23 @@ def test_sin_peso_efectivo_omite_solo_ese_partido_con_motivo(conn, cfg, v3, lado
     assert [o.partido_id for o in r.omisiones if o.motivo == "sin_peso_efectivo"] == [pid]
     assert pid not in {c.partido_id for c in r.candidatas}
     assert {c for c in r.candidatas} == {c for c in base.candidatas if c.partido_id != pid}   # el resto, intacto
+
+
+@pytest.mark.parametrize("de_mas, entra", [(-0.01, False), (0.0, True)])
+def test_con_menos_peso_que_el_minimo_se_omite_con_el_mismo_motivo(conn, cfg, v3, de_mas, entra):
+    """Con el ancho nuevo activo, un historial casi nulo no se simula: el partido se omite. Justo en el mínimo sí entra. En sombra entra siempre, como hoy."""
+    base, activo = _run(conn, cfg, v3), dv2.en_activo(v3)
+    pid = base.candidatas[0].partido_id
+    ids = conn.execute("SELECT pa.local_id AS eq, version_id FROM partidos pa JOIN predicciones pr ON pr.partido_id = pa.id "
+                       "WHERE pa.id = %s ORDER BY pr.creada_en DESC, pr.id DESC LIMIT 1", (pid,)).fetchone()
+    v = _version_sin_equipo(conn, ids["version_id"], ids["eq"])
+    conn.execute("INSERT INTO parametros_equipo (version_id, equipo_id, liga_id, ataque, defensa, peso_efectivo, usa_prior_ascendido) "
+                 "SELECT %s, equipo_id, liga_id, ataque, defensa, %s, usa_prior_ascendido FROM parametros_equipo WHERE version_id = %s AND equipo_id = %s",
+                 (v, v3["dependencia"]["peso_min"] + de_mas, ids["version_id"], ids["eq"]))
+    _copiar_prediccion(conn, pid, AHORA, version=v)
+    r = _run(conn, cfg, activo)
+    assert ([o.partido_id for o in r.omisiones if o.motivo == "sin_peso_efectivo"], pid in {c.partido_id for c in r.candidatas}) == ([] if entra else [pid], entra)
+    assert pid in {c.partido_id for c in _run(conn, cfg, v3).candidatas}
 
 
 def test_sin_cuotas_de_ejecucion_vigentes_omite_con_motivo(conn, cfg, v3):

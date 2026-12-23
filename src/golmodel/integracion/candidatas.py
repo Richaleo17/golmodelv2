@@ -32,6 +32,7 @@ import pandas as pd
 from golmodel import repositorio as repo
 from golmodel.modelos.calibracion_mercado import aplicar_por_segmento, segmento_de
 from golmodel.modelos.mercados import APTAS_PARLAY, probabilidad
+from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor.tickets import Candidata
 from golmodel.servicios.prediccion import cuotas_ejecucion, vigente
 
@@ -124,7 +125,7 @@ def construir_candidatas(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3:
             continue
         pesos = _pesos(conn, pred["version_id"], [partido["local_id"], partido["visitante_id"]])
         pl, pv = pesos.get(partido["local_id"]), pesos.get(partido["visitante_id"])
-        if pl is None or pv is None or not (pl > 0 and pv > 0):
+        if pl is None or pv is None or not (pl > 0 and pv > 0) or (dv2.activa(cfg_v3) and min(pl, pv) < cfg_v3["dependencia"]["peso_min"]):
             omisiones.append(Omision(pid, liga, "sin_peso_efectivo",
                                      f"local={pl} visitante={pv} version_id={pred['version_id']}"))
             continue

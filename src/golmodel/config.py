@@ -228,7 +228,8 @@ ESQUEMA_V3: dict[str, Any] = {
     "tickets": {"tamano_alta_min": CUENTA, "tamano_alta_max": CUENTA, "tamano_reducido_min": _num(2, entero=True), "top_n_piernas": CUENTA,
                 "max_cestas_evaluadas": CUENTA, "p_min_pierna": PROB, "crs_max_pierna": _num(0, 100), "max_edad_horas": POSITIVO,
                 "ev_cons_pierna_min": CAMBIO, "cache_max_entradas": CUENTA0},
-    "dependencia": {"n_draws": CUENTA, "percentil_conservador": _num(0, 0.5), "ic": Lista(PROB, 2)},
+    "dependencia": {"n_draws": CUENTA, "percentil_conservador": _num(0, 0.5), "ic": Lista(PROB, 2), "tau_max": _num(sobre=0, maximo=3), "peso_min": NO_NEG,
+                    "s_base": _num(0, 1), "modo_ancho": MODO},
     "calibracion_tickets": {
         "q": PROB, "delta_cobertura": PROB, "gate_bins": CUENTA, "gate_n_min_bin": CUENTA, "n_min_cestas_segmento": CUENTA,
         "n_draws": CUENTA, "sigma_g": NO_NEG, "sigma_liga": (NO_NEG, Mapa(NO_NEG)),
@@ -243,7 +244,7 @@ ESQUEMA_V3: dict[str, Any] = {
                               "cuota_max_permitida": CUOTA, "stake_pct_banca": UNIDAD, "rango_por_defecto": Lista(CUOTA, 2)},
     "backtest_oos?": {
         "n_folds": CUENTA, "embargo_dias": CUENTA0, "min_cestas_entrenamiento": CUENTA, "casa": CASA,
-        "min_buckets_poblados": CUENTA,
+        "min_buckets_poblados": CUENTA, "cobertura_cierre": {"q_min": PROB, "q_max": PROB, "ic95_min": PROB, "ic95_max": PROB},
         "prueba_calibracion_media": {"p_media_minima": PROB, "n_grupos": CUENTA, "min_cestas_por_grupo": CUENTA, "min_eventos_esperados_por_grupo": NO_NEG,
                                      "nivel_intervalo": PROB, "min_grupos_dentro": CUENTA0, "control_negativo_factores": Lista(POSITIVO, 0),
                                      "z_grosero": POSITIVO},
