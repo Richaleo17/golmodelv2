@@ -128,7 +128,7 @@ def _enviar_anthropic(payload: dict, llave: str) -> dict:
     try:
         r = httpx.post(URL_ANTHROPIC, headers={"x-api-key": llave, "anthropic-version": "2023-06-01", "content-type": "application/json"}, json=payload, timeout=150)
     except httpx.HTTPError as e:
-        raise ErrorBoleto(f"No se pudo conectar con Anthropic ({type(e).__name__}).", 502) from e
+        raise ErrorBoleto(f"No se pudo conectar con Anthropic ({type(e).__name__}).", 502) from None
     if r.status_code == 401:
         raise ErrorBoleto("Anthropic rechazó la llave (ANTHROPIC_API_KEY inválida o sin saldo).", 502)
     if r.status_code == 429:

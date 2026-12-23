@@ -141,19 +141,22 @@ Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
 | `Presupuesto` | `ingesta/proveedores/presupuesto.py` | caché: la cuenta que vale es la de la base (R17) |
 | `_REGISTRADORES` | `repositorio.py` | conexión y cola de espera de las llamadas sin anotar; ver abajo |
 
-**La cola de llamadas sin anotar** (`repositorio.py::RegistradorApi`). Cada llamada a un proveedor se escribe en `llamadas_api`
+**La cola de llamadas sin anotar** (`repositorio.py::RegistradorApi`) es una excepción a esta regla: ni es caché ni es freno,
+porque lo que se pierda no se puede recalcular. Se acepta solo mientras la base no está. Cada llamada a un proveedor se escribe en `llamadas_api`
 en el momento. Si la base no está, espera en memoria, y solo por eso:
 - **Quién la vacía:** la siguiente llamada, la vuelta de cada minuto del hilo automático o del proceso de cierre, y el
   proceso al terminar bien, también cuando Render apaga el contenedor. Tras un intento fallido se esperan 15 s; mientras tanto las llamadas solo se forman.
 - **Nadie espera a otro:** la conexión es de un hilo a la vez y los demás dejan su fila y siguen. El que escribe tiene un
-  plazo de 3 s en cada paso (conectar, escribir).
+  plazo de 3 s en cada paso (conectar, escribir), también si la base acepta la conexión y no contesta.
 - **Una sola vez:** el id se aparta antes de escribir y se repite con el mismo, así que un corte a la mitad no duplica la
-  fila. La hora y la corrida son las de la llamada, no las de cuando volvió la base.
+  fila. Si ese id ya es de otra llamada, se aparta otro. La hora y la corrida son las de la llamada, no las de cuando volvió la
+  base.
 - **El gasto:** `consumo_actual` suma la cola a lo que dice la base; de ahí lo toman el presupuesto y `/estado`, que avisa
   cuántas esperan.
 - **El tope** es de 500. Al llenarse, se juntan en una fila por proveedor y día UTC: se pierde el detalle, no el costo.
 - **Si el proceso muere con filas en la cola, se pierden** de la base. Las que tenían costo quedan en el registro del
-  servidor. El de cierre escribe ahí las que no alcanzó a guardar al apagarse.
+  servidor: al fallar un intento se anotan todas las que esperan, una vez cada una. El de cierre escribe ahí las que no
+  alcanzó a guardar al apagarse.
 - Una fila que la base rechaza (por ejemplo, un proveedor sin alta) no detiene a las demás: queda en el registro del
   servidor y `/estado` lo avisa.
 

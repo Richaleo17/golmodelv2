@@ -18,12 +18,14 @@ tests/test_captura.py
 tests/test_casas.py
 tests/test_config.py
 tests/test_config_v3.py
+tests/test_conexion.py
 tests/test_dependencia.py
 tests/test_dependencia_v2.py
 tests/test_deportes_contrato.py
 tests/test_elo_clubes.py
 tests/test_fase4.py
 tests/test_football_data_casas.py
+tests/test_http_plazo.py
 tests/test_http_secretos.py
 tests/test_incertidumbre.py
 tests/test_liquidar_flujo.py

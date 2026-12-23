@@ -211,6 +211,7 @@ ESQUEMA: dict[str, Any] = {
                      "fotmob": {"activo": SINO, "horizonte_h": POSITIVO, "refresco_min": NO_NEG, "refresco_cerca_min": NO_NEG}},
     "nba": {"activo": SINO, "dias": CUENTA, "max_jugadores": CUENTA0},
     "api": {"max_cuerpo_kb": {"general": CUENTA, "boleto": CUENTA}},
+    "db": {"limites": {"sentencia_s": POSITIVO, "candado_s": POSITIVO}},
 }
 
 ESQUEMA_V3: dict[str, Any] = {

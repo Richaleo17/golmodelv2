@@ -115,7 +115,7 @@ registro de rutas.
 
 **Lo común de las dos apps vive en `limites.py`**, en la capa base, para que `api` y `diag` lo usen sin importarse: el tope
 de tamaño del cuerpo, las respuestas de error y `Ruta`, la clase de todas las rutas, que valida los textos y enteros
-recibidos. `registrar_todas` pone esa clase en el router de la app; `tests/test_api_limites.py` falla si una ruta no la usa.
+recibidos y hace que la conexión confirme antes de responder ([R16](03_datos.md)). `registrar_todas` pone esa clase en el router de la app; `tests/test_api_limites.py` falla si una ruta no la usa.
 `api/lector.py` arma, con funciones puras, la vista del estado para el rol lector.
 
 ## R0 · Nada sin capa

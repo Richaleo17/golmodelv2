@@ -942,3 +942,16 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Al apagarse el contenedor**, el guion avisa a los dos procesos y los espera. El de cierre termina el partido que va a la mitad. Los dos vacían su
   cola de llamadas sin anotar; lo que el de cierre no pueda guardar queda en el registro del servidor.
 * **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 (n) · Límites de espera, y responder después de confirmar
+
+* **Motivo:** una consulta atorada o un dato ocupado dejaban a la persona esperando sin fin, y una llamada a un proveedor podía durar lo que él
+  quisiera.
+* **En la app:** una consulta dura a lo más 120 s y espera a lo más 10 s un dato que otro está cambiando (`db.limites` en `config/config.yaml`).
+  Al pasarse responde 503 con el motivo y qué hacer. Son márgenes amplios a propósito: se ajustan con lo que se vea en producción.
+* **Los trabajos no llevan ese límite.** El reajuste calibra varios minutos dentro de una transacción; cortarlo lo rompería.
+* **La respuesta sale con el cambio ya guardado.** Si guardar falla, la persona ve el error.
+* **Cuotas:** el id que el proveedor da a cada partido se fija al terminar de consultar. Si el partido está ocupado, se fija en la siguiente corrida;
+  sus cuotas se guardan igual.
+* **Proveedores:** cada llamada tiene un plazo total, con sus intentos y esperas. Sin pedir otro son cuatro veces el límite de cada lectura
+  (80 s con el de 20 s): caben todos los intentos de antes.

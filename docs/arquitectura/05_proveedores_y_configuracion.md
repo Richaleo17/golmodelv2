@@ -30,6 +30,9 @@ flowchart LR
 ### R4 · Una sola puerta a internet
 En `src/golmodel/`, la única librería de red es `httpx` y solo la importa `ingesta/proveedores/http.py`. Todo lo demás
 usa `ClienteHTTP`. Así toda llamada tiene tiempo límite, reintentos y fila en `llamadas_api`.
+`timeout_s` es de cada lectura. `plazo_total_s` es de la llamada completa, con sus intentos, esperas y redirecciones: se
+revisa en cada bloque del cuerpo, y al pasarse es un `ErrorTransitorio` (los encabezados solo tienen el límite de cada
+lectura). Sin pedirlo son cuatro veces `timeout_s`, donde caben los tres intentos. Una etapa no se interrumpe desde fuera: su duración es la suma de sus llamadas.
 **Se cumple hoy: en parte** (3 excepciones conocidas).
 
 ### R28 · La puerta no entrega secretos

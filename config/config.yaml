@@ -566,3 +566,10 @@ api:
   max_cuerpo_kb:
     general: 64
     boleto: 8192
+
+# Cuánto espera a la base una petición de la app; al pasarse responde 503. Los trabajos de fondo, las migraciones y el
+# reajuste del modelo no llevan `sentencia_s`: tardan minutos por su naturaleza.
+db:
+  limites:
+    sentencia_s: 120      # lo más que dura una consulta
+    candado_s: 10         # lo más que se espera un dato que otro proceso está cambiando. También al fijar el id de un partido en la etapa de cuotas

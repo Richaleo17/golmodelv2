@@ -76,6 +76,8 @@ CABECERAS_WEB = {
 
 app.add_exception_handler(RequestValidationError, limites.error_validacion)
 app.add_exception_handler(Exception, limites.error_interno)
+for _corte in db.CORTES:
+    app.add_exception_handler(_corte, limites.error_de_espera)
 _KB = config()["api"]["max_cuerpo_kb"]
 app.add_middleware(limites.LimiteCuerpo, general_kb=_KB["general"], por_ruta_kb={"/boleto/leer": _KB["boleto"]})   # antes de `proteger`: queda por dentro
 
@@ -169,11 +171,13 @@ def post_login(l: Login, request: Request):
         uid = nombre = emitido = None
         if rol is None and l.clave.strip():                   # ¿es el código personal de alguien?
             try:
-                conn = db.conectar(_dsn())
+                conn = _conectar(_dsn())
                 try:
                     persona = usuarios.entrar(conn, l.clave)
                 finally:
                     conn.close()
+            except db.CORTES:                                  # no se alcanzó a revisar: no es un código incorrecto
+                raise
             except Exception:                                  # noqa: BLE001
                 logging.getLogger(__name__).warning("acceso: no se pudo revisar el código", exc_info=True)
                 persona = None
@@ -226,9 +230,16 @@ def servicio() -> Servicio:
     return _servicio
 
 
+def _conectar(dsn: str | None) -> psycopg.Connection:
+    """La conexión de una petición, con los límites de `db.limites`."""
+    tope = config()["db"]["limites"]
+    return db.conectar(dsn, sentencia_s=tope["sentencia_s"], candado_s=tope["candado_s"])
+
+
 def conexion(s: Servicio = Depends(servicio)) -> Iterator[psycopg.Connection]:
+    """Una por petición. Confirma con la respuesta ya armada y antes de enviarla (`limites.Ruta`); si algo falla, no queda nada."""
     try:
-        conn = db.conectar(s.dsn)
+        conn = _conectar(s.dsn)
     except psycopg.OperationalError as e:
         texto = str(e)
         pista = ("La contraseña de la base de datos no coincide: POSTGRES_PASSWORD en .env debe ser la misma "
@@ -342,7 +353,6 @@ def post_dashboard_cierre(request: Request, s: Servicio = Depends(servicio), con
     from golmodel.servicios import calibracion_kpi
     lab = calibracion_kpi.correr(conn, s.cfg)
     _anotar(request, conn, "cierre_dashboard", "dashboard", None, {"desde": str(desde), "hasta": str(hoy), "registrados": n})
-    conn.commit()
     return {"registrados": n, "desde": str(desde), "hasta": str(hoy), "laboratorio": lab}
 
 
