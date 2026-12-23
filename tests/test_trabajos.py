@@ -276,7 +276,7 @@ def otro_proceso(dsn: str, forma: str = "correr"):
 
 def test_dos_procesos_no_corren_lo_mismo_a_la_vez(s, con, cli, monkeypatch):
     aqui = []
-    monkeypatch.setattr(nfl, "actualizar", lambda *a: aqui.append(1) or {})
+    monkeypatch.setattr(nfl, "actualizar", lambda *a, **k: aqui.append(1) or {})
     with otro_proceso(s.dsn) as p:
         assert trabajos.correr(s, "nfl", lambda conn: aqui.append(1)) is None
         assert cli.post("/nfl/actualizar").status_code == 409 and aqui == []
@@ -291,7 +291,7 @@ def test_dos_procesos_no_corren_lo_mismo_a_la_vez(s, con, cli, monkeypatch):
 
 @pytest.mark.parametrize("quien", ["boton", "automatico", "pantalla", "estado"])
 def test_si_el_proceso_muere_su_fila_no_se_queda_en_curso(s, con, cli, monkeypatch, quien):
-    monkeypatch.setattr(nfl, "actualizar", lambda *a: {"juegos": 2})
+    monkeypatch.setattr(nfl, "actualizar", lambda *a, **k: {"juegos": 2})
     with otro_proceso(s.dsn) as p:
         p.kill()
         p.wait()
@@ -497,7 +497,7 @@ def paso(s, monkeypatch):
 
     def deporte(nombre):
         def actualizar(conn, fuente, cfg, ahora, **kw):
-            hizo.append((nombre, bool(getattr(fuente, "odds_key", None)), kw))
+            hizo.append((nombre, bool(getattr(fuente, "odds_key", None)), {k: "confirma" if v == conn.commit else v for k, v in kw.items()}))
             if nombre in fallan:
                 raise RuntimeError("sin red")
             return {}
@@ -518,9 +518,10 @@ def paso(s, monkeypatch):
     return correr
 
 
+ETAPAS = {"al_terminar_etapa": "confirma"}                    # NFL y tenis se guardan por etapas; NBA, entera
 SECUENCIA = {
-    "actualizar_todo": [("nfl", True, {}), ("tenis", True, {}), ("parlays", False, {"por": "actualizar_todo"}), ("nba", False, {})],
-    "solo_cuotas": [("nba", False, {}), ("tenis", False, {"momios": False})],
+    "actualizar_todo": [("nfl", True, ETAPAS), ("tenis", True, ETAPAS), ("parlays", False, {"por": "actualizar_todo"}), ("nba", False, {})],
+    "solo_cuotas": [("nba", False, {}), ("tenis", False, {"momios": False, **ETAPAS})],
     "previa_partido": [("parlays", False, {"por": "previa_partido"})],
     "solo_alineaciones": [],
 }

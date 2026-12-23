@@ -480,6 +480,9 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
     zona = ZoneInfo(cfg["zona_horaria"])
     cs = cfg["sugerencias"]
     filas = _cargar(conn, d)
+    for f in filas:
+        if f["estado"] == "programado" and repo.ya_empezo(f["inicio"], ahora):
+            f["estado"] = "en_juego"                             # la fuente aún no lo dice; así no se recomienda ni entra a los parlays
     ids_pred = [f["prediccion_id"] for f in filas if f["prediccion_id"]]
     sels: dict[int, dict[str, dict]] = {}
     for r in conn.execute("""SELECT prediccion_id, seleccion, p_modelo, p_mercado, p_adj, alpha, alpha_calibrado,
@@ -525,7 +528,7 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
                 for r in cuotas[cuotas["casa"] == casa].itertuples():
                     if r.cuota > 1.0 and vigente(r.capturada_en, f["inicio"], ahora, cfg):       # una cuota no válida (NaN) no se muestra
                         ejec[r.seleccion] = {"cuota": float(r.cuota),
-                                             "casa_nombre": cfg["mercado"].get("casa_manual_nombre", "Tu casa")
+                                             "casa_nombre": cfg["mercado"]["casa_manual_nombre"]
                                              if casa == "manual" else casa.capitalize()}
         info = analizar_partido(f, sels.get(f["prediccion_id"], {}), pesos_v.get(f["version_id"], {}), forma, ejec, cfg, zona,
                                 perfil=perfil)

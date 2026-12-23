@@ -69,7 +69,7 @@ def guardar(conn, liga: dict, filas: pd.DataFrame) -> dict:
 def autocargar(conn, http, cfg: dict, liga: dict, hoy: date, ahora: datetime) -> dict | None:
     """Una vez al día por liga con córners: completa el histórico si hay poco; si no, refresca la temporada en curso."""
     codigo = liga["codigo"]
-    if http is None or codigo not in cfg.get("corners", {}).get("ligas", []) or CODIGOS.get(codigo, ("", ""))[1] != "principal":
+    if http is None or codigo not in cfg["corners"]["ligas"] or CODIGOS.get(codigo, ("", ""))[1] != "principal":
         return None
     if _INTENTOS.get(codigo) == hoy:
         return None

@@ -41,15 +41,17 @@ def _texto(tmp_path, patron: str, nuevo: str, ruta=RUTA_DEFECTO):
 
 # ------------------------------------------------------------------ lo que hay hoy
 def test_la_configuracion_del_repo_carga_igual_que_el_archivo():
-    """Validar no cambia ningún valor ni la huella que guarda cada versión del modelo."""
-    assert cargar() == BASE and cargar_v3() == V3
-    assert hash_config(cargar()) == hash_config(BASE) and hash_config(cargar_v3()) == hash_config(V3)
+    """Validar no cambia ningún valor ni la huella que guarda cada versión del modelo. A V3 solo se le agrega la unidad, que se escribe en config.yaml."""
+    v3 = copy.deepcopy(V3)
+    v3["bankroll"]["unidad_pct_banca"] = BASE["bankroll"]["unidad_pct_banca"]
+    assert cargar() == BASE and cargar_v3() == v3
+    assert hash_config(cargar()) == hash_config(BASE) and hash_config(cargar_v3()) == hash_config(v3)
 
 
 # ------------------------------------------------------------------ promesas de dinero
 @pytest.mark.parametrize("clave, tope, pasado", [
-    ("bankroll.kelly_fraccion_simple", 0.25, 0.26), ("bankroll.kelly_fraccion_parlay", 0.10, 0.11),
-    ("bankroll.stake_max_simple_u", 2.0, 2.1), ("bankroll.stake_max_parlay_u", 0.5, 0.6), ("bankroll.exposicion_diaria_max_u", 5.0, 5.1),
+    ("bankroll.kelly_fraccion_simple", 0.25, 0.26), ("bankroll.stake_max_simple_u", 2.0, 2.1), ("bankroll.exposicion_diaria_max_u", 5.0, 5.1),
+    ("bankroll.unidad_pct_banca", 0.05, 0.051),
     ("mercado.min_casas_consenso", 3, 2), ("mercado.umbral_extra_referencia_sustituta", 0.02, 0.01),
     ("fuentes.api_football.reserva_diaria", 30, 31), ("fuentes.odds_api.reserva_cierres", 6000, 6001)])
 def test_promesas_de_dinero_tienen_techo(tmp_path, clave, tope, pasado):
@@ -59,26 +61,62 @@ def test_promesas_de_dinero_tienen_techo(tmp_path, clave, tope, pasado):
 
 
 @pytest.mark.parametrize("clave, tope, pasado", [
-    ("bankroll.kelly_fraccion_simple", 0.25, 0.26), ("bankroll.kelly_fraccion_parlay", 0.10, 0.11), ("bankroll.stake_max_parlay_u", 0.5, 0.6),
-    ("modo_operativo_beta.kelly_fraccion_parlay", 0.10, 0.11), ("sonadoras.stake_max_u", 0.5, 0.6),
-    ("cerebro2.consenso_mercado.n_min", 3, 2)])
+    ("bankroll.kelly_fraccion_parlay", 0.10, 0.11), ("bankroll.stake_max_parlay_u", 0.5, 0.6),
+    ("modo_operativo_beta.kelly_fraccion_parlay", 0.10, 0.11), ("sonadoras.stake_max_u", 0.5, 0.6), ("sonadoras.stake_pct_banca", 0.05, 0.051),
+    ("sonadoras_analiticas.stake_pct_banca", 0.05, 0.051), ("cerebro2.consenso_mercado.n_min", 3, 2),
+    ("dependencia.percentil_conservador", 0.5, 0.51)])
 def test_promesas_de_dinero_tienen_techo_en_los_umbrales_v3(tmp_path, clave, tope, pasado):
     cargar_v3(_con(V3, tmp_path, (clave, tope)))
     with pytest.raises(ValueError, match=rf"config/v3_umbrales\.yaml(?s:.*){re.escape(clave)}"):
         cargar_v3(_con(V3, tmp_path, (clave, pasado)))
 
 
+@pytest.mark.parametrize("cargador, base, clave, valor", [
+    (cargar, BASE, "bankroll.kelly_fraccion_parlay", 0.10), (cargar, BASE, "bankroll.stake_max_parlay_u", 0.5),
+    (cargar_v3, V3, "bankroll.kelly_fraccion_simple", 0.25), (cargar_v3, V3, "bankroll.unidad_pct_banca", 0.01)])
+def test_una_regla_de_la_banca_en_el_otro_archivo_no_carga(tmp_path, cargador, base, clave, valor):
+    """Cada regla de la banca se escribe en un solo archivo: la copia en el otro es un error, aunque diga lo mismo."""
+    with pytest.raises(ValueError, match=rf"{re.escape(clave)}: clave desconocida"):
+        cargador(_con(base, tmp_path, (clave, valor)))
+
+
 @pytest.mark.parametrize("clave, valor", [
     ("bankroll.kelly_fraccion_simple", 0), ("bankroll.kelly_fraccion_simple", -0.25), ("bankroll.kelly_fraccion_simple", True),
     ("bankroll.stake_max_simple_u", float("nan")), ("bankroll.unidad_pct_banca", 0), ("bankroll.unidad_pct_banca", 1),
-    ("bankroll.banca_inicial", float("inf")), ("mercado.metodo_devig", "multiplicativo"), ("mercado.alpha_por_defecto", 1.5),
+    ("crs.ajuste_favorito.modo", "encendido"), ("crs.ajuste_favorito.modo", True),
+    ("dashboard.desde", "2026-13-01"), ("dashboard.desde", "6-nov-2026"), ("crs.pesos.fatiga", 21), ("crs.pesos.fatiga", 19),
+    ("bankroll.exposicion_diaria_max_u", float("inf")), ("mercado.metodo_devig", "multiplicativo"), ("mercado.alpha_por_defecto", 1.5),
     ("mercado.min_casas_consenso", 3.5), ("mercado.casa_ejecucion", " "), ("crs.veto.umbral", 700), ("crs.alerta.media", 80),
     ("cierre.minutos_antes", -30), ("ligas_activas", "EPL"), ("ligas_activas", []), ("ligas_excluidas", ["EPL"]),
     ("zona_horaria", "America/Mexico"), ("zona_horaria", ""), ("auto.todo_hora", 430), ("auto.todo_hora", "25:00"), ("auto.activo", "si"),
     ("bankroll", None), ("bankroll", [1]), ("parlays_usuario.p_min", 0.95), ("modelo.rho_limites", [0.2, -0.2]), ("valor.umbral_edge", 0.9)])
 def test_un_tipo_o_un_rango_imposible_no_carga(tmp_path, clave, valor):
-    with pytest.raises(ValueError, match=re.escape(clave)):
+    with pytest.raises(ValueError, match=re.escape("crs.pesos" if clave.startswith("crs.pesos") else clave)):
         cargar(_con(BASE, tmp_path, (clave, valor)))
+
+
+@pytest.mark.parametrize("clave, valor, nombrada", [
+    ("tickets.tamano_alta_min", 9, "tickets.tamano_alta_min"), ("tickets.tamano_alta_max", 4, "tickets.tamano_alta_min"),
+    ("tickets.tamano_reducido_min", 6, "tickets.tamano_alta_min"), ("tickets.tamano_reducido_min", 1, "tickets.tamano_reducido_min"),
+    ("umbrales_provisionales.d_mm_edge_max_pp", 0.21, "umbrales_provisionales.d_mm_edge_max_pp"),
+    ("umbrales_provisionales.d_mm_rechazo_pp", 0.09, "umbrales_provisionales.d_mm_edge_max_pp"),
+    ("cerebro2.umbrales.frescura_aviso_horas", 25, "cerebro2.umbrales.frescura_aviso_horas"),
+    ("cerebro2.umbrales.frescura_abstencion_horas", 5, "cerebro2.umbrales.frescura_aviso_horas"),
+    ("dependencia.ic", [0.975, 0.025], "dependencia.ic"), ("dependencia.ic", [0.5, 0.5], "dependencia.ic"),
+    ("dependencia.ic", [0.025, 0.5, 0.975], "dependencia.ic"), ("dependencia.ic", [0.025], "dependencia.ic"),
+    ("dependencia.percentil_conservador", -0.1, "dependencia.percentil_conservador"),
+    ("sonadoras.stake_pct_banca", 0, "sonadoras.stake_pct_banca"), ("sonadoras_analiticas.stake_pct_banca", 0, "sonadoras_analiticas.stake_pct_banca")])
+def test_un_rango_o_un_orden_imposible_no_carga_en_los_umbrales_v3(tmp_path, clave, valor, nombrada):
+    with pytest.raises(ValueError, match=rf"config/v3_umbrales\.yaml(?s:.*)\n- {re.escape(nombrada)}: "):
+        cargar_v3(_con(V3, tmp_path, (clave, valor)))
+
+
+def test_los_limites_que_se_tocan_si_cargan(tmp_path):
+    """Los órdenes admiten la igualdad; solo el intervalo de `dependencia.ic` no puede ser un punto."""
+    cargar_v3(_con(V3, tmp_path, ("tickets.tamano_alta_min", 8), ("tickets.tamano_reducido_min", 8), ("umbrales_provisionales.d_mm_edge_max_pp", 0.20),
+                   ("cerebro2.umbrales.frescura_aviso_horas", 24)))
+    cargar(_con(BASE, tmp_path, ("crs.pesos.fatiga", 15), ("crs.pesos.motivacion", 25), ("crs.ajuste_favorito.modo", "activo"),
+                ("dashboard.desde", "2026-12-01")))
 
 
 # ------------------------------------------------------------------ claves
@@ -101,15 +139,19 @@ def test_si_falta_una_clave_que_se_usa_no_carga(tmp_path, clave):
         cargar(_con(BASE, tmp_path, (clave, FALTA)))
 
 
-@pytest.mark.parametrize("clave", ["bankroll.banca_inicial", "operacion.criterio_go", "fuentes.odds_api.plan", "parlays.p_min_parlay"])
-def test_una_clave_que_nadie_lee_puede_faltar(tmp_path, clave):
-    cargar(_con(BASE, tmp_path, (clave, FALTA)))
+@pytest.mark.parametrize("clave, valor", [("bankroll.banca_inicial", 10000), ("operacion.criterio_go", "x"), ("fuentes.odds_api.plan", "free"),
+                                          ("parlays", {"p_min_parlay": 0.15}), ("normalizacion", {"similitud_min": 0.90, "margen_min": 0.08})])
+def test_una_clave_que_nadie_lee_ya_no_se_admite(tmp_path, clave, valor):
+    """Se borraron porque cambiarlas no hacía nada. Si alguien las vuelve a escribir, el archivo no carga."""
+    with pytest.raises(ValueError, match=rf"{re.escape(clave)}: clave desconocida"):
+        cargar(_con(BASE, tmp_path, (clave, valor)))
 
 
-def test_las_claves_que_el_codigo_lee_y_el_archivo_no_trae_se_aceptan(tmp_path):
+def test_los_valores_que_antes_solo_estaban_en_el_codigo_se_cambian_en_el_archivo(tmp_path):
     boletos = [{"titulo": "Boleto", "p_min": 0.7, "p_max": 0.9}]
     assert cargar(_con(BASE, tmp_path, ("parlays_usuario.boletos", boletos)))["parlays_usuario"]["boletos"] == boletos
-    cargar_v3(_con(V3, tmp_path, ("incertidumbre", {"n0": 150}), ("calibracion_tickets.sigma_liga", {"EPL": 0.1})))
+    v3 = cargar_v3(_con(V3, tmp_path, ("incertidumbre.n0", 100), ("calibracion_tickets.sigma_liga", {"EPL": 0.1})))
+    assert v3["incertidumbre"]["n0"] == 100 and v3["calibracion_tickets"]["sigma_liga"] == {"EPL": 0.1}
 
 
 def test_todas_las_fallas_salen_juntas(tmp_path):
@@ -171,7 +213,7 @@ def test_las_variables_de_entorno_no_entran_a_la_validacion(monkeypatch):
 
 
 def test_el_esquema_no_admite_claves_que_el_archivo_ya_no_trae():
-    """Quien borra una clave del YAML la borra también del esquema. Fuera de esto solo quedan las que el código lee y el archivo no trae."""
+    """Quien borra una clave del YAML la borra también del esquema."""
     def sobran(esquema, valor, ruta=""):
         if isinstance(esquema, dict):
             for clave, regla in esquema.items():
@@ -180,5 +222,4 @@ def test_el_esquema_no_admite_claves_que_el_archivo_ya_no_trae():
                     yield ruta + nombre
                 else:
                     yield from sobran(regla, valor[nombre], f"{ruta}{nombre}.")
-    assert set(sobran(config.ESQUEMA, BASE)) == {"parlays_usuario.boletos", "parlays_usuario.boleto_piernas"}
-    assert set(sobran(config.ESQUEMA_V3, V3)) == {"incertidumbre", "calibracion_tickets.sigma_g", "calibracion_tickets.sigma_liga"}
+    assert not set(sobran(config.ESQUEMA, BASE)) and not set(sobran(config.ESQUEMA_V3, V3))

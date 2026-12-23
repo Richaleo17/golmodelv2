@@ -65,7 +65,7 @@
   + `golmodel.migraciones.aplicar(conn)`.
 - `db/schema.sql` no se edita: un cambio de esquema es una migración nueva.
 - No inventes: antes de usar una tabla, una clave de configuración o un módulo, comprueba con `grep` que existe y que
-  alguien lo usa. En este repo hay tablas sin escritor, claves que nadie lee y módulos sin uso
-  (`docs/arquitectura/03_datos.md`, `05_proveedores_y_configuracion.md`, `02_capas_y_dependencias.md`).
+  alguien lo usa. En este repo hay tablas sin escritor y módulos sin uso
+  (`docs/arquitectura/03_datos.md`, `02_capas_y_dependencias.md`).
 - La app se usa para decidir apuestas con dinero real. Un error en probabilidades, EV, stake o liquidación cuesta dinero.
   Ante la duda, pregunta.

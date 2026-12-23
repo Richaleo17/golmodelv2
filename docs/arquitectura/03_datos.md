@@ -45,14 +45,14 @@ prueba (`DUENO`). Una tabla sin dueño no se acepta (R0).
 | Partidos | `partidos` | `repositorio.py` | — |
 | | `conflictos_datos` | `repositorio.py` | — |
 | | `ligas` | `repositorio.py` | — |
-| | `equipos`, `equipo_alias`, `equipo_temporada` | `repositorio.py` e `ingesta/normalizacion.py` | `api/main.py` (`equipos`) |
-| | `alias_pendientes` | `ingesta/normalizacion.py` | `api/main.py` |
+| | `equipos`, `equipo_alias`, `equipo_temporada` | `repositorio.py` e `ingesta/normalizacion.py` | — |
+| | `alias_pendientes` | `ingesta/normalizacion.py` | — |
 | | `estadisticas_partido` | `ingesta/estadisticas.py` | — |
 | | `calendario_equipos`, `calendario_cobertura`, `jugadores`, `jugador_produccion`, `contexto_lesiones` | `ingesta/pipeline.py` | — |
 | | `alineaciones`, `bajas_partido`, `plantilla_jugadores`, `equipos_espn`, `participaciones_espn` | `servicios/alineaciones.py` | `ingesta/pipeline.py` (`alineaciones`) |
 | | `selecciones` | nadie en Python: solo `db/schema.sql` | — |
 | Cuotas | `cuotas`, `casas_apuestas` | `repositorio.py` | — |
-| | `cuotas_sgp` | `repositorio.py` (objetivo) | `api/main.py` |
+| | `cuotas_sgp` | `repositorio.py` | — |
 | | `cierres_programados` | `servicios/prediccion.py` (programa) y `jobs/cierre.py` (marca). Objetivo: `servicios/cierre.py` en lugar de `jobs/cierre.py` | — |
 | Modelo | `versiones_modelo`, `parametros_liga`, `parametros_equipo` | `servicios/modelo.py` | — |
 | | `predicciones`, `predicciones_seleccion` | `servicios/prediccion.py` | — |
@@ -95,6 +95,11 @@ Notas:
   llama a `usuarios.py::anotar_accion` con la misma conexión y antes de confirmar: la fila y el cambio quedan juntos o no
   queda ninguno. Lleva quién (rol, IP y dispositivo), qué y el valor anterior; nunca códigos, contraseñas, tokens ni sus
   huellas. Una ruta nueva que cambie algo la llama o dice por qué no en `tests/test_usuarios.py`.
+- **Unión de nombres de equipo.** Un nombre se une solo por `config/alias_equipos.yaml` o por ser idéntico (sin acentos ni
+  siglas de club). Si es parecido o está contenido en otro, va a `alias_pendientes` y decide una persona. En una competición
+  femenil el sufijo se pone antes de buscar. Un equipo de una competición «solo mercado» es el mismo que el de una liga
+  solo si coinciden la rama y el país (`ingesta/competiciones.py::puede_jugar`); una competición que no está en
+  `PAISES_CLUBES` no se une con ninguna liga.
 - **Fusión de equipos.** `ingesta/normalizacion.py::fusionar_equipo` reasigna un equipo duplicado en una lista fija de
   tablas y borra el sobrante en `equipos`. Es la única excepción aceptada a «un dueño por tabla» y la prueba no la ve,
   porque el nombre de la tabla es una variable. Su lista no puede traer una tabla inmutable, y por eso no toca
@@ -110,7 +115,8 @@ Notas:
 |---|---|---|
 | Petición de la API | una por petición (`api/main.py::conexion`) | la entrada, al terminar bien |
 | Pipeline | una de trabajo y una dedicada al candado (`db.py::bloqueo`) | el orquestador, tras cada etapa; deshace la etapa que falla y sigue. En el recálculo, cada partido va en su propio punto de guardado |
-| Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NFL y tenis todavía confirman por etapas (excepción conocida) |
+| Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NBA y el registro de parlays quedan completos o no quedan. En NFL y tenis, que bajan datos durante minutos, `jobs/deportes.py` confirma además cada etapa (regla 1) |
+| Registro de accesos (`usuarios.py::Control`) | una por fila, que abre y cierra ahí mismo | su propio `with conn.transaction():` |
 | Proceso de cierre | una por ciclo | la entrada, al terminar el ciclo. Cada partido va en su propio punto de guardado: si uno falla, se deshace solo ese |
 | Registrador de llamadas | una por proceso, en `autocommit` | cada inserción sola |
 | Diagnóstico | una por petición | reservado (regla 4) |
@@ -119,9 +125,10 @@ Reglas:
 1. **Confirma o deshace quien abre.** Solo las entradas (`api/`, `jobs/`, `diag.py`), el orquestador
    (`ingesta/pipeline.py`), `db.py` y `migraciones.py` llaman `commit()` o `rollback()`. Las funciones de `servicios`,
    `integracion`, `cerebro2`, `repositorio` y los deportes reciben `conn`, escriben y **no** cierran la transacción de
-   quien las llamó; para aislar un paso usan `with conn.transaction():`. **Se cumple hoy: en parte.** Excepciones
-   conocidas: `motor_nfl/servicio.py`, `motor_tenis/servicio.py`, `usuarios.py`, `integracion/backtest_oos.py` y
-   `servicios/vistas.py`.
+   quien las llamó; para aislar un paso usan `with conn.transaction():`. Un `except` que sigue adelante después de un
+   error de la base envuelve así lo que intentó. Si un trabajo largo debe quedar guardado por etapas, el servicio recibe
+   `al_terminar_etapa` y lo llama con la etapa ya escrita y antes de la siguiente descarga; la entrada le pasa su
+   `conn.commit`. Solo una entrada lo pasa: eso la prueba no lo ve. **Se cumple hoy: sí.**
 2. **En `src/`, toda conexión nace en `db.py::conectar`**, que fija el esquema y la zona UTC. La única otra es la de
    `diag.py::conexion`, que fija lo mismo y lleva sus propias opciones de sesión. Fuera de `src/`, solo
    `scripts/demo_simulado.py` abre la suya, porque crea la base de la demostración.

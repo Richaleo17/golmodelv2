@@ -259,8 +259,8 @@ class Control:
         try:
             conn = self._conectar()
             try:
-                registrar(conn, quien, evento, uid, ruta, ip, dispositivo)
-                conn.commit()
+                with conn.transaction():                                         # la conexión es de aquí y está recién abierta: al salir queda guardado
+                    registrar(conn, quien, evento, uid, ruta, ip, dispositivo)
             finally:
                 conn.close()
         except Exception:                                                        # noqa: BLE001

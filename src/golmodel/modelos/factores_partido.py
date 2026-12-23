@@ -154,8 +154,8 @@ def calcular(local: str, visitante: str, sedes: dict[str, dict], cfg: dict, *, n
                 if not regla:
                     continue
                 k = float(cb.get("peso", {}).get(str(b.get("peso", "titular")).lower(), 1.0))
-                propio += float(regla.get("propio", 0.0)) * k
-                rival += float(regla.get("rival", 0.0)) * k
+                propio += float(regla["propio"]) * k
+                rival += float(regla["rival"]) * k
                 nombres.append(str(b.get("jugador", "?")))
             t = float(cb.get("tope", 0.15))
             propio, rival = max(propio, -t), min(rival, t)

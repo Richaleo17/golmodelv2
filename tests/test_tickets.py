@@ -17,9 +17,9 @@ from datetime import datetime, timedelta
 
 import numpy as np
 import pytest
-import yaml
 
 from golmodel.backtest.calibracion_tickets import VersionCalibradorTickets
+from golmodel.config import cargar_v3
 from golmodel.modelos import incertidumbre as inc
 from golmodel.modelos.calibracion_mercado import SeleccionCalibrada
 from golmodel.modelos.matriz import matriz_marcadores
@@ -34,7 +34,7 @@ DATOS_POOL = [(1, "EPL", 1.9, 1.4), (2, "EPL", 2.0, 1.3), (3, "SA", 1.8, 1.5),
 
 
 def _cfg(**secciones):
-    cfg = yaml.safe_load(RUTA_CFG.read_text(encoding="utf-8"))
+    cfg = cargar_v3(RUTA_CFG)
     cfg["dependencia"]["n_draws"] = 2000
     cfg["tickets"]["cache_max_entradas"] = 64
     for sec, vals in secciones.items():

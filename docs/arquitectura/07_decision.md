@@ -174,8 +174,8 @@ parte» u «(objetivo)». Lo marcado «precisión» aclara la promesa original.
     Hoy hay dos diferencias: en selecciones nacionales con modelo propio la p mezcla ese modelo con el α fijo de arriba
     (excepción de R32), y el aviso «rompe parlays» todavía puede salir por empate alto o por confianza baja.
 12. **Liga MX Femenil. En parte.** Todo equipo lleva el sufijo «Femenil» y nunca se une al club varonil. Se cumple con los
-    nombres que llegan de los proveedores. *(objetivo):* el sufijo se pone antes de emparejar también al capturar cuotas
-    por texto y en cualquier otra competición femenil.
+    nombres que llegan de los proveedores, en esta liga y en cualquier otra competición femenil. *(objetivo):* el sufijo se
+    pone antes de emparejar también al capturar cuotas por texto.
 13. **Dinero real** solo con 300 o más partidos independientes y la cota inferior del CLV medio mayor que 0.
     *Precisión (objetivo; [ADR 0017](adr/0017-regla-de-dinero-real.md)):* el CLV es **neto**, de la casa de ejecución
     y de un solo conjunto de reglas; los picks cuyo cierre se midió con el consenso de casas no cuentan para el veredicto y

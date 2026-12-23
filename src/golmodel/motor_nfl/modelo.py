@@ -153,7 +153,7 @@ def actualizar(est: EstadoNFL, j: Juego, cfg: dict, epa: dict | None = None) -> 
     r_l, r_v = est.elo.get(j.local, float(p["elo_inicial"])), est.elo.get(j.visitante, float(p["elo_inicial"]))
     hfa = 0.0 if j.neutral else hfa_elo(est, cfg)
     if not j.neutral and p.get("hfa_adaptativa"):
-        w = 1.0 / float(p.get("hfa_memoria_juegos", 800))
+        w = 1.0 / float(p["hfa_memoria_juegos"])
         previo = est.hfa_puntos_est if est.hfa_puntos_est is not None else float(p["hfa_elo"]) / float(p["elo_por_punto"])
         est.hfa_puntos_est = previo + w * ((real_m - (r_l - r_v) / float(p["elo_por_punto"])) - previo)
     e = prob_elo(r_l - r_v + hfa, cfg)

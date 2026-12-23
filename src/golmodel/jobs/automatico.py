@@ -86,13 +86,13 @@ def cadencia_cuotas(conn, a: dict, ahora: datetime) -> timedelta:
     """Cada cuánto toca la consulta general: `cuotas_cerca_min` si algún partido empieza en `horas_cerca` horas, si no `cuotas_cada_min`."""
     cerca = conn.execute("""SELECT 1 FROM partidos WHERE estado = 'programado' AND inicio > %s AND inicio < %s LIMIT 1""",
                          (ahora, ahora + timedelta(hours=float(a.get("horas_cerca", 3))))).fetchone()
-    return timedelta(minutes=float(a.get("cuotas_cerca_min" if cerca else "cuotas_cada_min", 120)))
+    return timedelta(minutes=float(a["cuotas_cerca_min" if cerca else "cuotas_cada_min"]))
 
 
 def decidir(conn, cfg: dict, ahora: datetime) -> str | None:
     """Qué actualización toca ahora (o None). Pura respecto a la BD: no lanza nada."""
     a = cfg.get("auto") or {}
-    if not a.get("activo", False):
+    if not a.get("activo"):
         return None
     if conn.execute("SELECT 1 FROM ejecuciones WHERE estado = 'en_curso' AND iniciada_en > %s AND tipo = ANY(%s) LIMIT 1",
                     (ahora - timedelta(hours=3), list(db.TIPOS_FUTBOL))).fetchone():

@@ -67,6 +67,8 @@ def _j(o):
 
 
 def vigente(capturada: datetime, inicio: datetime, ahora: datetime, cfg: dict) -> bool:
+    if repo.ya_empezo(inicio, ahora):
+        return False
     f = cfg["frescura"]
     limite = f["cuotas_max_min_cerca"] if (inicio - ahora) < timedelta(hours=f["horas_cerca_inicio"]) \
         else f["cuotas_max_min"]
@@ -655,7 +657,7 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
         partidos = repo.partidos_de_dias(conn, [dia])
         inicios = {p["id"]: p["inicio"] for p in partidos}
         for p in partidos:
-            if p["inicio"] <= ahora:
+            if repo.ya_empezo(p["inicio"], ahora, p["estado"]):
                 continue
             solo_mercado = p.get("solo_mercado")         # competición sin modelo propio: solo probabilidades del mercado
             try:
@@ -741,7 +743,7 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
                       ch, c.crs.total, c.crs.alerta))
                 resumen["picks_nuevos"] += 1
                 cierres.add(c.partido["id"])
-        if not cfg["cierre"].get("solo_partidos_con_picks", True):
+        if not cfg["cierre"]["solo_partidos_con_picks"]:
             cierres |= set(por_partido)                   # plan de pago: cuota de cierre de todos (CLV y α por liga)
         for pid in cierres:
             conn.execute("""INSERT INTO cierres_programados (partido_id, programado_para) VALUES (%s, %s)

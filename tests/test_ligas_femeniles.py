@@ -99,14 +99,11 @@ def test_una_regla_exige_todos_sus_grupos(cm):
     assert _claves([_d("soccer_uefa_women")], cm) == []                      # le falta 'champs' de la Women's Champions League
 
 
-def test_la_config_v3_y_la_config_general_declaran_las_mismas_ligas():
-    v3 = yaml.safe_load(RUTA_V3.read_text(encoding="utf-8"))["ligas_femeniles"]
-    nombres = [r["nombre"] for r in cargar()["competiciones_mercado"]["femeniles"]]
-    assert nombres == v3["nombres"] == ["UEFA Women's Champions League"]
-    assert v3["modo"] == "solo_mercado" and v3["techo_estado"] == "CON_RESERVAS" and v3["entran_al_backtest"] is False
-    mxf = {x["codigo"]: x for x in v3["con_modelo_propio"]}["MXF"]                 # enmienda 2026-11-11
-    assert mxf["nombre"] == "Liga MX Femenil" and mxf["techo_estado"] == "CON_RESERVAS" and mxf["entran_al_backtest"] is False
-    assert "MXF" in cargar()["ligas_activas"]
+def test_la_champions_femenil_es_solo_mercado_y_la_liga_mx_femenil_lleva_modelo():
+    """Se declara una sola vez, en config.yaml: `v3_umbrales.yaml` ya no lleva su propia lista (nadie la leía)."""
+    assert [r["nombre"] for r in cargar()["competiciones_mercado"]["femeniles"]] == ["UEFA Women's Champions League"]
+    assert "MXF" in cargar()["ligas_activas"]                                        # enmienda 2026-11-11
+    assert "ligas_femeniles" not in yaml.safe_load(RUTA_V3.read_text(encoding="utf-8"))
 
 
 # ------------------------------------------------------------------ con PostgreSQL real y el pipeline real

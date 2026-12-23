@@ -20,14 +20,13 @@ RUTA_DEFECTO = Path(__file__).resolve().parents[2] / "config" / "config.yaml"
 RUTA_V3 = Path(__file__).resolve().parents[2] / "config" / "v3_umbrales.yaml"
 RUTA_CASAS = Path(__file__).resolve().parents[2] / "config" / "casas.yaml"
 SECCIONES_V3 = ("modo_experimental", "cerebro2", "umbrales_provisionales", "tickets", "dependencia", "calibracion_tickets",
-                "calibracion_mercado")      # (ligas_femeniles/backtest_oos/sonadoras: documentadas y probadas, pero opcionales para cargar)
+                "calibracion_mercado", "incertidumbre")      # (backtest_oos y sonadoras: opcionales para cargar)
 
 
 # ════════════════════════════════════════════════════════
 # 1. El esquema: qué claves hay en cada archivo, de qué tipo y en qué rango.
-#    Un `dict` es una sección con sus claves cerradas: una clave que no esté aquí no carga. Con `?` al final la clave puede faltar: nadie la
-#    lee todavía, el código la lee y el archivo no la trae, o es una sección opcional de V3 (Beta, soñadoras, backtest). Las demás son
-#    obligatorias.
+#    Un `dict` es una sección con sus claves cerradas: una clave que no esté aquí no carga. Con `?` al final la clave puede faltar: es una
+#    sección opcional de V3 (Beta, soñadoras, backtest) o un dato que no todos traen. Las demás son obligatorias.
 #    Al agregar o borrar una clave en el YAML se agrega o se borra aquí.
 # ════════════════════════════════════════════════════════
 class Regla(NamedTuple):
@@ -107,11 +106,9 @@ ESQUEMA: dict[str, Any] = {
     "ligas_activas": Lista(TEXTO), "ligas_excluidas": Lista(TEXTO, 0), "ligas_excluidas_patrones": Lista(TEXTO, 0),
     "historico": {"temporadas": CUENTA},
     "fuentes": {
-        "api_football": {"plan?": TEXTO, "limite_diario": CUENTA, "reserva_diaria": CUENTA},
-        "odds_api": {"plan?": TEXTO, "creditos_mensuales": CUENTA, "reserva_cierres": CUENTA, "regiones": Lista(TEXTO), "mercados": Lista(TEXTO)},
-        "understat": {"min_segundos_entre_requests": NO_NEG},
-        "football_data?": {"usar_cierre_como_respaldo?": SINO},
-        "football_data_org?": {"plan?": TEXTO}, "thesportsdb?": {"plan?": TEXTO}},
+        "api_football": {"limite_diario": CUENTA, "reserva_diaria": CUENTA},
+        "odds_api": {"creditos_mensuales": CUENTA, "reserva_cierres": CUENTA, "regiones": Lista(TEXTO), "mercados": Lista(TEXTO)},
+        "understat": {"min_segundos_entre_requests": NO_NEG}},
     "cadenas": {c: Lista(TEXTO, 0) for c in ("fixtures", "resultados", "xg", "xg_jugadores", "lesiones", "alineaciones", "cuotas",
                                              "cuotas_cierre", "calendario")},
     "frescura": {"cuotas_max_min": POSITIVO, "cuotas_max_min_cerca": POSITIVO, "horas_cerca_inicio": NO_NEG, "modelo_max_dias": POSITIVO},
@@ -147,7 +144,7 @@ ESQUEMA: dict[str, Any] = {
         "ajuste_favorito": {"modo": MODO, "reduccion_lambda": PROB, "criterio_activacion?": TEXTO,
                             "criterio_propuesto?": {"crs_min": _num(0, 100), "n_min": CUENTA}},
         "jornadas": Mapa(_num(1, entero=True, nulo=True)),
-        "copas": {"vigente_hasta": FECHA, "europeas?": Lista(_COPA), "ligas": Mapa(Lista(_COPA, 0))},
+        "copas": {"vigente_hasta": FECHA, "ligas": Mapa(Lista(_COPA, 0))},
         "objetivos": Mapa(Lista({"tipo": _uno_de("titulo", "clasificacion", "playoff", "descenso"), "ultima_posicion": CUENTA}, 0))},
     "sugerencias": {"p_segura": PROB, "p_equilibrada": PROB, "confianza_min_segura": _num(0, 10), "cuota_justa_minima": _num(1), "valor_p_min": PROB,
                     "valor_ev_sospechoso": NO_NEG, "max_por_partido": CUENTA, "max_mejores": CUENTA,
@@ -163,7 +160,7 @@ ESQUEMA: dict[str, Any] = {
               "tasa_al_arco": PROB, "factor_rival_limites": Lista(POSITIVO, 2), "max_jugadores_por_equipo": CUENTA, "tiros_minimos": Lista(CUENTA)},
     "mercados_extendidos": {"sorteos_parametros": CUENTA, "sorteos_partido": CUENTA, "spearman_goles_corners": CAMBIO, "rho_tiros_goles": CAMBIO},
     "nfl": {
-        "activo": SINO, "temporadas_historico": CUENTA, "peso_modelo": PROB, "dias?": CUENTA, "umbral_edge": _num(sobre=0, maximo=1),
+        "activo": SINO, "temporadas_historico": CUENTA, "peso_modelo": PROB, "umbral_edge": _num(sobre=0, maximo=1),
         "casas_preferidas": Lista(CASA), "aviso": TEXTO,
         "cuotas": {"sport_key": TEXTO, "regiones": Lista(TEXTO), "mercados": Lista(TEXTO)},
         "epa": {"activo": SINO, "temporadas": CUENTA0},
@@ -183,16 +180,11 @@ ESQUEMA: dict[str, Any] = {
         "modelo": {"elo_inicial": POSITIVO, "k0": POSITIVO, "k_offset": NO_NEG, "k_shape": NO_NEG, "w_superficie": {"atp": PROB, "wta": PROB},
                    "escala": POSITIVO, "ajuste_cinco_sets": SINO}},
     "valor": {"umbral_edge": _num(sobre=0, maximo=0.12)},                      # más de 12 % es un error de captura: ningún piso ha sido mayor
-    "parlays": {"bloques_min": _num(3, 5, entero=True), "bloques_max": _num(3, 5, entero=True), "p_min_bloque?": PROB, "cuota_min_bloque": CUOTA,
-                "cuota_max_bloque": CUOTA, "p_min_parlay?": PROB, "max_selecciones_sgp?": CUENTA, "redundancia_ratio": PROB, "top_n_partidos?": CUENTA,
-                "alternativas?": CUENTA0},
-    "bankroll": {"unidad_pct_banca": UNIDAD, "kelly_fraccion_simple": KELLY_SIMPLE, "kelly_fraccion_parlay?": KELLY_PARLAY,
-                 "stake_max_simple_u": STAKE_SIMPLE, "stake_max_parlay_u?": STAKE_PARLAY, "exposicion_diaria_max_u": EXPOSICION,
-                 "max_simples_con_stake_por_partido": CUENTA, "banca_inicial?": POSITIVO},
+    "bankroll": {"unidad_pct_banca": UNIDAD, "kelly_fraccion_simple": KELLY_SIMPLE, "stake_max_simple_u": STAKE_SIMPLE,
+                 "exposicion_diaria_max_u": EXPOSICION, "max_simples_con_stake_por_partido": CUENTA},
     "liquidacion": {"dias_espera_cierre_csv": CUENTA0},
     "recalculo": {"dias": Lista(CUENTA0)},
-    "normalizacion": {"similitud_min": PROB, "margen_min": PROB},
-    "operacion": {"picks_min_paper": CUENTA, "criterio_go?": TEXTO},
+    "operacion": {"picks_min_paper": CUENTA},
     "acceso": {"proxies_confiables": _num(0, 10, entero=True, nulo=True)},
     "usuarios": {"codigo_dias": _num(1, 365, entero=True)},
     "selecciones_modelo": {"activo": SINO, "url_historico": TEXTO, "anos_historial": CUENTA, "decaimiento_xi": NO_NEG, "tope_goles": CUENTA,
@@ -210,7 +202,7 @@ ESQUEMA: dict[str, Any] = {
         "dias": CUENTA, "que_meter": Lista(CUENTA), "sonadoras": Lista(CUENTA), "p_min": PROB, "p_max": PROB, "jugadas": Lista(TEXTO),
         "cerebro2": {"activo": SINO, "aviso_pp": PROB, "veto_pp": PROB, "frescura_aviso_h": POSITIVO}, "confianza_min": _num(0, 10),
         "incluir_nfl": SINO, "incluir_tenis": SINO, "incluir_nba": SINO,
-        "boletos?": Lista({"titulo": TEXTO, "p_min": PROB, "p_max": PROB}), "boleto_piernas?": CUENTA},
+        "boletos": Lista({"titulo": TEXTO, "p_min": PROB, "p_max": PROB}), "boleto_piernas": CUENTA},
     "dashboard": {"dias": CUENTA, "desde": FECHA, "linea_base": Mapa(PROB)},
     "calibracion_kpi": {"modo": MODO, "min_n": CUENTA, "frac_prueba": _num(sobre=0, maximo=0.9), "l2": NO_NEG, "mejora_min": NO_NEG, "z": NO_NEG},
     "calendario_espn": {"activo": SINO, "dias_atras": CUENTA0, "dias_atras_solo_mercado": _num(0, 30, entero=True), "dias_adelante": CUENTA0,
@@ -225,40 +217,32 @@ ESQUEMA_V3: dict[str, Any] = {
     "modo_experimental": SINO,
     "modo_operativo_beta?": {"activo": SINO, "kelly_fraccion_parlay": KELLY_PARLAY, "sello": TEXTO, "banner": TEXTO},
     "cerebro2": {
-        "consenso_mercado": {"casas_elegibles": Lista(CASA), "metodo_devig": _uno_de("power", "shin"), "agregacion?": TEXTO,
-                             "renormalizar_grupo?": SINO, "n_min": MIN_CASAS},
+        "consenso_mercado": {"casas_elegibles": Lista(CASA), "metodo_devig": _uno_de("power", "shin"), "n_min": MIN_CASAS},
         "umbrales": {"ev_cons_aviso_margen": NO_NEG, "crs_aviso_desde": _num(0, 100), "ic_aviso_frac": PROB, "frescura_aviso_horas": POSITIVO,
                      "frescura_abstencion_horas": POSITIVO, "timeout_s": POSITIVO},
         "metacalibracion": {"n_min": CUENTA, "estados_aprobados": Lista(TEXTO), "bootstrap_ic": PROB, "bootstrap_n": CUENTA,
                             "bootstrap_semilla": CUENTA0, "wilson_z": POSITIVO}},
-    "devig_c1?": {"casa_referencia?": TEXTO, "metodo?": TEXTO},
-    "umbrales_provisionales": {"q_conservador?": PROB, "sigma_g?": NO_NEG, "k_piernas_por_liga": CUENTA, "lift_max": _num(1), "ic_max_rel": POSITIVO,
-                               "umbral_ev_cons_ticket": PROB, "d_mm_edge_max_pp": PROB, "d_mm_rechazo_pp": PROB, "js_degradar_bits": PROB,
-                               "tasa_rechazos_correctos_min?": PROB, "viabilidad_min_tickets?": CUENTA0, "viabilidad_por_dias?": CUENTA},
-    "bankroll": {"kelly_fraccion_simple": KELLY_SIMPLE, "kelly_fraccion_parlay": KELLY_PARLAY, "unidad_pct_banca": UNIDAD,
-                 "stake_max_parlay_u": STAKE_PARLAY},
+    "umbrales_provisionales": {"k_piernas_por_liga": CUENTA, "lift_max": _num(1), "ic_max_rel": POSITIVO,
+                               "umbral_ev_cons_ticket": PROB, "d_mm_edge_max_pp": PROB, "d_mm_rechazo_pp": PROB, "js_degradar_bits": PROB},
+    "bankroll": {"kelly_fraccion_parlay": KELLY_PARLAY, "stake_max_parlay_u": STAKE_PARLAY},      # la unidad la agrega `cargar_v3`
     "tickets": {"tamano_alta_min": CUENTA, "tamano_alta_max": CUENTA, "tamano_reducido_min": _num(2, entero=True), "top_n_piernas": CUENTA,
                 "max_cestas_evaluadas": CUENTA, "p_min_pierna": PROB, "crs_max_pierna": _num(0, 100), "max_edad_horas": POSITIVO,
                 "ev_cons_pierna_min": CAMBIO, "cache_max_entradas": CUENTA0},
-    "dependencia": {"n_draws": CUENTA, "percentil_conservador": PROB, "ic": Lista(PROB, 2)},
+    "dependencia": {"n_draws": CUENTA, "percentil_conservador": _num(0, 0.5), "ic": Lista(PROB, 2)},
     "calibracion_tickets": {
-        "q": PROB, "delta_cobertura": PROB, "gate_bins": CUENTA, "gate_n_min_bin": CUENTA, "n_min_cestas_segmento": CUENTA, "n0?": NO_NEG,
-        "n_draws": CUENTA, "presupuesto_min_por_temporada_liga?": NO_NEG, "calibrado_con?": _uno_de("no_calibrado", "sinteticos", "oos_real"),
-        "sigma_g?": NO_NEG, "sigma_liga?": (NO_NEG, Mapa(NO_NEG)),
+        "q": PROB, "delta_cobertura": PROB, "gate_bins": CUENTA, "gate_n_min_bin": CUENTA, "n_min_cestas_segmento": CUENTA,
+        "n_draws": CUENTA, "sigma_g": NO_NEG, "sigma_liga": (NO_NEG, Mapa(NO_NEG)),
         "cestas_historicas": {"paso_dias": CUENTA, "n_cestas_por_dia": CUENTA, "estratos_ancho": _num(sobre=0, maximo=1), "sobremuestreo": CUENTA,
                               "mezcla_alta_p": PROB, "exponente_alta_p": NO_NEG},
         "version_provisional": {"c_global": POSITIVO, "sigma_liga": (NO_NEG, Mapa(NO_NEG)), "sigma_g": NO_NEG}},
-    "incertidumbre?": {"n0?": NO_NEG, "n_min_segmento?": CUENTA, "q?": PROB, "delta_cobertura?": PROB, "gate_bins?": CUENTA, "gate_n_min_bin?": CUENTA},
+    "incertidumbre": {"n0": NO_NEG, "n_min_segmento": CUENTA, "q": PROB, "delta_cobertura": PROB, "gate_bins": CUENTA, "gate_n_min_bin": CUENTA},
     "sonadoras?": {"p_min_pierna": PROB, "crs_max": _num(0, 100), "n_min": CUENTA, "n_max": CUENTA, "cuota_objetivo": CUOTA,
                    "stake_pct_banca": UNIDAD, "stake_max_u": STAKE_PARLAY},
-    "ligas_femeniles?": {"nombres?": Lista(TEXTO, 0), "modo?": TEXTO, "techo_estado?": TEXTO, "entran_al_backtest?": SINO,
-                         "con_modelo_propio?": Lista({"nombre": TEXTO, "codigo": TEXTO, "desde": FECHA, "techo_estado": TEXTO,
-                                                      "entran_al_backtest": SINO, "motivo": TEXTO}, 0)},
     "sonadoras_analiticas?": {"p_min_pierna": PROB, "cuota_min_pierna": CUOTA, "n_max_piernas": CUENTA, "max_por_partido": CUENTA, "ancho_haz": CUENTA,
                               "max_evaluadas": CUENTA, "sorteos_cribado": Lista(CUENTA, 2), "alternativas": CUENTA0, "umbral_ev_valor": CAMBIO,
                               "cuota_max_permitida": CUOTA, "stake_pct_banca": UNIDAD, "rango_por_defecto": Lista(CUOTA, 2)},
     "backtest_oos?": {
-        "n_folds": CUENTA, "embargo_dias": CUENTA0, "min_cestas_entrenamiento": CUENTA, "folds_min_validos?": CUENTA, "casa": CASA,
+        "n_folds": CUENTA, "embargo_dias": CUENTA0, "min_cestas_entrenamiento": CUENTA, "casa": CASA,
         "min_buckets_poblados": CUENTA,
         "prueba_calibracion_media": {"p_media_minima": PROB, "n_grupos": CUENTA, "min_cestas_por_grupo": CUENTA, "min_eventos_esperados_por_grupo": NO_NEG,
                                      "nivel_intervalo": PROB, "min_grupos_dentro": CUENTA0, "control_negativo_factores": Lista(POSITIVO, 0),
@@ -267,8 +251,6 @@ ESQUEMA_V3: dict[str, Any] = {
                                    "r_latente_objetivo": PROB, "potencia_min": PROB, "n_simulaciones_potencia": CUENTA},
         "protocolo_sigma_g": {"grid": Lista(NO_NEG, 0), "min_cestas_entre_ligas": CUENTA0, "min_dias_cobertura": CUENTA0, "reduccion_logloss_min": NO_NEG,
                               "ic_nivel": PROB, "bootstrap_n": CUENTA, "folds_estables_min": CUENTA0}},
-    "validacion?": {"cobertura_min_buckets?": CUENTA, "cobertura_min_neff_bucket?": CUENTA, "cobertura_min_neff_total?": CUENTA,
-                    "tickets_min_validacion?": CUENTA, "discriminacion_min_por_lado?": CUENTA, "bootstrap_ic?": PROB, "wilson_ic?": PROB},
     "calibracion_mercado": {"n_min_platt": CUENTA, "n_min_isotonica": CUENTA, "margen_logloss": NO_NEG, "n0": NO_NEG, "rangos_cuota": Lista(CUOTA),
                             "gate_bins": CUENTA, "gate_n_min_bin": CUENTA, "gate_z": POSITIVO, "gate_fraccion_bins_ok": PROB, "gate_k_ece": POSITIVO},
 }
@@ -360,13 +342,11 @@ def cargar(ruta: Path | str = RUTA_DEFECTO) -> dict[str, Any]:
     """Carga config/config.yaml y lo revisa contra ESQUEMA. ValueError, con todas las fallas juntas, si algo no cuadra."""
     archivo = "config/config.yaml"
     cfg = _cargar(ruta, archivo, ESQUEMA)
-    p, c, pu = (cfg[k] for k in ("parlays", "crs", "parlays_usuario"))
+    c, pu = cfg["crs"], cfg["parlays_usuario"]
     af, oa = cfg["fuentes"]["api_football"], cfg["fuentes"]["odds_api"]
     cruzadas = sorted(set(cfg["ligas_activas"]) & set(cfg["ligas_excluidas"]))
     rho = cfg["modelo"]["rho_limites"]
     _exigir(archivo, [falla for falla, mal in (
-        ("parlays.bloques_min: no puede pasar de parlays.bloques_max.", p["bloques_min"] > p["bloques_max"]),
-        ("parlays.cuota_min_bloque: debe ser menor que parlays.cuota_max_bloque.", p["cuota_min_bloque"] >= p["cuota_max_bloque"]),
         ("crs.pesos: los 5 parámetros deben sumar 100.", sum(c["pesos"].values()) != 100),
         ("crs.alerta.media: se requiere alerta.media <= alerta.alta <= veto.umbral.",
          not c["alerta"]["media"] <= c["alerta"]["alta"] <= c["veto"]["umbral"]),
@@ -380,16 +360,19 @@ def cargar(ruta: Path | str = RUTA_DEFECTO) -> dict[str, Any]:
 
 
 def cargar_v3(ruta: Path | str = RUTA_V3) -> dict[str, Any]:
-    """Carga config/v3_umbrales.yaml (política PROVISIONAL de V3) y lo revisa contra ESQUEMA_V3."""
+    """Carga config/v3_umbrales.yaml (política PROVISIONAL de V3) y lo revisa contra ESQUEMA_V3. `bankroll.unidad_pct_banca` sale de
+    config/config.yaml: la unidad se escribe en un solo lugar."""
     archivo = "config/v3_umbrales.yaml"
     cfg = _cargar(ruta, archivo, ESQUEMA_V3)
-    t, u, r = cfg["tickets"], cfg["umbrales_provisionales"], cfg["cerebro2"]["umbrales"]
+    t, u, r, ic = cfg["tickets"], cfg["umbrales_provisionales"], cfg["cerebro2"]["umbrales"], cfg["dependencia"]["ic"]
     _exigir(archivo, [falla for falla, mal in (
         ("tickets.tamano_alta_min: se requiere tamano_reducido_min <= tamano_alta_min <= tamano_alta_max.",
          not t["tamano_reducido_min"] <= t["tamano_alta_min"] <= t["tamano_alta_max"]),
         ("umbrales_provisionales.d_mm_edge_max_pp: no puede pasar de d_mm_rechazo_pp.", u["d_mm_edge_max_pp"] > u["d_mm_rechazo_pp"]),
         ("cerebro2.umbrales.frescura_aviso_horas: no puede pasar de frescura_abstencion_horas.",
-         r["frescura_aviso_horas"] > r["frescura_abstencion_horas"])) if mal])
+         r["frescura_aviso_horas"] > r["frescura_abstencion_horas"]),
+        ("dependencia.ic: son dos números, el menor primero.", len(ic) != 2 or ic[0] >= ic[1])) if mal])
+    cfg["bankroll"]["unidad_pct_banca"] = config()["bankroll"]["unidad_pct_banca"]
     return cfg
 
 

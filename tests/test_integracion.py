@@ -623,3 +623,19 @@ def test_12_migraciones_actualizan_una_base_ya_creada(dsn, tmp_path):
     conn.commit()
     assert migraciones.aplicar(conn) == []                                                       # idempotente
     conn.close()
+
+
+def test_cuota_en_vivo_no_queda_vigente(dsn, cfg, mundo):
+    """Los partidos (que la prueba 11 pasó al día siguiente) ya empezaron y siguen `programado`: sus precios se consultan igual, pero no se guardan."""
+    conn = db.conectar(dsn)
+    inicio = conn.execute("SELECT max(inicio) AS t FROM partidos").fetchone()["t"]
+    ids = [r["id"] for r in conn.execute("SELECT id FROM partidos WHERE inicio = %s AND estado = 'programado'", (inicio,))]
+    antes = {pid: repo.cuotas_vigentes(conn, pid).to_dict("records") for pid in ids}
+    conn.close()
+    conn, _, et = correr(dsn, cfg, mundo, "solo_cuotas", inicio + timedelta(minutes=10))
+    assert et["cuotas"]["estado"] == et["recalculo_modulos"]["estado"] == "ok", et
+    resumen = et["cuotas"]["resumen"]
+    assert resumen["cuotas"] == 0 and resumen["en_vivo"] == 10 * len(ids) == 100
+    assert conn.execute("SELECT count(*) AS n FROM cuotas WHERE tipo = 'actual' AND capturada_en > %s", (inicio,)).fetchone()["n"] == 0
+    assert {pid: repo.cuotas_vigentes(conn, pid).to_dict("records") for pid in ids} == antes       # lo de antes del partido sigue igual
+    conn.close()

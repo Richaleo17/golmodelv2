@@ -131,7 +131,7 @@ def pronosticar(modelo: sm.ModeloSelecciones | None, cfg: dict, local: str, visi
 
     lam_mk = None
     if lambda_mercado is not None:
-        k = cf.get("aplicar_sobre_mercado", 0.0)
+        k = cf["aplicar_sobre_mercado"]
         lam_mk = (lambda_mercado[0] * fac.mult_local ** k, lambda_mercado[1] * fac.mult_visitante ** k)
 
     rho = modelo.rho if modelo is not None else cs.get("rho", -0.05)

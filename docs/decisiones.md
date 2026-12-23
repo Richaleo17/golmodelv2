@@ -814,3 +814,49 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   que aún las traiga no carga y el mensaje dice cuáles son. Eran también el techo de `valor.umbral_edge`; ahora lo pone el esquema: 0.12.
 * **Huella:** al quitar esas claves cambia el `config_hash` de los picks y versiones nuevos, aunque ninguna regla de los picks cambió.
 * **Datos ya guardados:** no se tocan; el análisis no se guarda.
+
+### 2026-12-22 (f) · Un nombre de equipo se une solo si es idéntico o está en la tabla
+
+* **Motivo:** se aceptaban como el mismo club un nombre que contiene a otro («Villanueva Atletico» y «Villanueva») o que se le parece mucho.
+  Así se juntan clubes distintos, y fundir dos equipos no se puede deshacer. Un pendiente de más se resuelve con un toque.
+* **Se une solo:** la tabla `config/alias_equipos.yaml` y el nombre idéntico (sin acentos ni siglas como «FC»). Lo demás va a «Nombres por
+  revisar», con una sugerencia cuando las palabras y el parecido señalan al mismo equipo.
+* **Rama:** en toda competición femenil el sufijo «Femenil» se pone antes de buscar. Un nombre femenil no se une con un club varonil ni a mano.
+* **País:** un equipo de una competición «solo mercado» es el de una liga solo si es de un país que la juega. La lista está en
+  `ingesta/competiciones.py` (`PAISES_CLUBES`); una competición que falta en ella crea equipos propios. Al agregar una liga o una copa hay que
+  revisarla.
+* **Pendientes:** `veces` sube una por corrida, no por partido. Un nombre que ya tiene equipo en una copa, pero no en la liga, se queda en la lista.
+* **`normalizacion` en `config.yaml` ya no tiene efecto.** Se queda porque quitarla cambia la huella de reglas que guarda cada pick, y las reglas de
+  decisión no cambiaron. Se quita junto con el próximo cambio de reglas.
+* **Alias a mano:** se rechaza si otro equipo ya se llama así o ya lo tiene en cualquier fuente.
+* **Datos ya guardados:** no se tocan ni los equipos ya fundidos ni los alias existentes hacia un club de liga. Los nombres que antes se unían por
+  parecido y todavía no tienen alias (por ejemplo, los de un ascendido) pasan a la lista la primera vez que se ven.
+
+### 2026-12-22 (g) · Un partido que ya empezó no es previa
+
+* **Problema:** las fuentes tardan en cambiar el estado de un partido. Mientras seguía `programado`, sus precios en vivo se guardaban como cuota
+  vigente y el Diario lo recomendaba.
+* **Regla única (`repositorio.py::ya_empezo`):** decide la hora que hoy tiene el partido. Uno que se retrasó vuelve a ser previa en cuanto se guarda su
+  nueva hora.
+* **Qué cambia:** el Diario lo muestra «EN JUEGO» y lo saca de «Mejores», «Con valor», «Rompen parlays» y los parlays; el detalle no le da cuota vigente.
+* **La hora del recálculo** es la de cuando empieza, no la del arranque de la corrida. Por eso el Ticket V3 ya usa las cuotas bajadas en esa misma corrida.
+* **Créditos:** los mismos. Las consultas no cambian; los precios que no se guardan se cuentan en `en_vivo`.
+* **Datos ya guardados:** no se tocan. La lectura ignora las cuotas capturadas después del inicio.
+
+### 2026-12-22 (h) · Toda clave de configuración se usa, y toda clave que se usa está en el archivo
+
+* **Motivo:** había claves que se podían cambiar sin que pasara nada, y valores que solo estaban escritos en el código.
+* **Se borraron** las claves que nadie leía. De `config.yaml`: `parlays`, `bankroll.kelly_fraccion_parlay`, `bankroll.stake_max_parlay_u`,
+  `bankroll.banca_inicial`, `operacion.criterio_go`, `nfl.dias`, `crs.copas.europeas` y, en `fuentes`, los `plan`, `football_data`,
+  `football_data_org` y `thesportsdb`. También `normalizacion`, que la entrada (f) dejó sin efecto.
+  De `v3_umbrales.yaml`: las de `docs/v3_umbrales_prerregistro.md` §2.16, `devig_c1`,
+  `bankroll.kelly_fraccion_simple`, `calibracion_tickets.calibrado_con` y dos notas de `cerebro2.consenso_mercado`.
+* **Se crearon**, con el valor que el código ya usaba: `parlays_usuario.boletos` y `boleto_piernas`, `calibracion_tickets.sigma_g` y
+  `sigma_liga`, y la sección `incertidumbre`.
+* **La banca, en un solo lugar cada regla:** la unidad, en `config.yaml` (V3 la toma de ahí); el Kelly y el tope de los parlays, en
+  `v3_umbrales.yaml`. La copia en el otro archivo no carga.
+* **Dos candados más al cargar:** `dependencia.ic` lleva dos números, el menor primero, y `dependencia.percentil_conservador` no pasa de 0.5.
+* **Ningún valor efectivo cambia.** Se comparó, lectura por lectura, lo que recibe el código antes y después.
+* **Huella:** al cambiar las claves cambia el `config_hash` de los picks y versiones nuevos, aunque las reglas son las mismas.
+* **Un archivo viejo no carga** y el mensaje dice qué claves sobran.
+* **Datos ya guardados:** no se tocan.

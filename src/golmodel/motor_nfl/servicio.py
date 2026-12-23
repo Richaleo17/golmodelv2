@@ -4,6 +4,7 @@ from __future__ import annotations
 import gc
 import logging
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from golmodel.casas import perfil_activo
@@ -26,8 +27,9 @@ def temporada_actual(ahora: datetime) -> int:
     return ahora.year if ahora.month >= 3 else ahora.year - 1
 
 
-def actualizar(conn, fuente: FuenteNFL, cfg: dict, ahora: datetime) -> dict:
-    """Calendario/marcadores (todas las temporadas pedidas), EPA (las que falten y la actual) y cuotas en vivo."""
+def actualizar(conn, fuente: FuenteNFL, cfg: dict, ahora: datetime, *, al_terminar_etapa: Callable[[], None] = lambda: None) -> dict:
+    """Calendario/marcadores (todas las temporadas pedidas), EPA (las que falten y la actual) y cuotas en vivo.
+    No confirma. Llama a `al_terminar_etapa` con cada etapa escrita y antes de la siguiente descarga; la última la confirma quien llama al volver."""
     n = cfg["nfl"]
     actual = temporada_actual(ahora)
     temporadas = list(range(actual - int(n["temporadas_historico"]), actual + 1))
@@ -49,7 +51,7 @@ def actualizar(conn, fuente: FuenteNFL, cfg: dict, ahora: datetime) -> dict:
                      {**f, "ml_local": _entero(f.get("ml_local")), "ml_visitante": _entero(f.get("ml_visitante")),
                       "qb_local": f.get("qb_local"), "qb_visitante": f.get("qb_visitante")})
     res["juegos"] = len(filas)
-    conn.commit()
+    al_terminar_etapa()
     if n.get("epa", {}).get("activo", True):
         con_epa = {r["temporada"] for r in conn.execute(
             "SELECT DISTINCT j.temporada FROM nfl_epa_juego e JOIN nfl_juegos j USING (juego_id)")}
@@ -71,7 +73,7 @@ def actualizar(conn, fuente: FuenteNFL, cfg: dict, ahora: datetime) -> dict:
                                         epa_def = EXCLUDED.epa_def, jugadas = EXCLUDED.jugadas""", e)
                     k += 1
             res["epa"][t] = k
-            conn.commit()
+            al_terminar_etapa()
             del filas_epa
             gc.collect()                                 # una temporada a la vez: libera el play-by-play antes de la siguiente
     try:
@@ -91,7 +93,6 @@ def actualizar(conn, fuente: FuenteNFL, cfg: dict, ahora: datetime) -> dict:
                         VALUES (%s, %s, %s, %s, %s, %s, %s)""",
                      (j["juego_id"], q["casa"], q["mercado"], q["seleccion"], q["linea"], q["cuota"], q["capturada_en"]))
         res["cuotas"] += 1
-    conn.commit()
     return res
 
 
@@ -171,7 +172,7 @@ def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> d
                                ORDER BY inicio""", (actual, semana_sel, ahora - timedelta(hours=4))).fetchall() if semana_sel is not None else []
     casas = list(n["casas_preferidas"])
     umbral = float(n["umbral_edge"])
-    alfa = float(n.get("peso_modelo", 1.0))
+    alfa = float(n["peso_modelo"])
     juegos = []
     for j in proximos:
         pr = md.prediccion(est, j["local"], j["visitante"], cfg, j["neutral"], j.get("qb_local"), j.get("qb_visitante"))
@@ -331,7 +332,7 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
     n = cfg["nfl"]
     zona = ZoneInfo(cfg["zona_horaria"])
     u = float(cfg["valor"]["umbral_edge"])
-    alfa = float(n.get("peso_modelo", 1.0))
+    alfa = float(n["peso_modelo"])
     est, _ = _estado(conn, cfg, desde_temporada=None)
     sig = float(n["modelo"]["sigma_margen"])
     if est.n_juegos >= int(n["modelo"]["min_juegos_sigma"]):

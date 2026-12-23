@@ -15,6 +15,8 @@ import math
 from collections import defaultdict
 from datetime import date, timedelta
 
+from golmodel.servicios import calibracion_kpi
+
 KPIS = ("Ganador", "Ambos anotan", "Más de 1.5", "Más de 2.5", "Menos de 3.5", "PA(1) primer gol", "El otro anota")
 
 
@@ -269,6 +271,19 @@ def dashboard(conn, hoy: date, dias: int = 60, desde: date | None = None) -> dic
     except Exception:                                             # noqa: BLE001 — tabla aún no migrada
         out["versiones"] = []
     out["fuente_datos"], out["desde"] = fuente, str(ini)
+    return out
+
+
+def dashboard_completo(conn, cfg: dict, hoy: date, dias: int) -> dict:
+    """El dashboard de la app: lo de `dashboard`, y en cada KPI lo que dice el laboratorio y cuánto cambió contra la línea base de la configuración."""
+    cd = cfg.get("dashboard") or {}
+    out = dashboard(conn, hoy, max(7, min(dias, 365)), desde=date.fromisoformat(str(cd["desde"])) if cd.get("desde") else None)
+    base = cfg["dashboard"]["linea_base"]
+    lab = calibracion_kpi.vigentes(conn)
+    for k in out["kpis"]:
+        k["laboratorio"] = {x: (str(v) if x == "creada_en" else v) for x, v in (lab.get(k["clave"]) or {}).items()} or None
+        k["linea_base"] = base.get(k["clave"])
+        k["vs_base"] = (k["pct"] - k["linea_base"]) if (k["pct"] is not None and k["linea_base"] is not None) else None
     return out
 
 

@@ -99,17 +99,17 @@ Una ruta hace tres cosas: validar la entrada, llamar **una** función de `servic
 resultado. No lleva SQL, no arma configuración, no calcula y no lanza hilos (R12). Un job decide cuándo toca, toma el
 candado y llama a un servicio: tampoco lleva SQL.
 
-**Se cumple hoy: no.** La mayoría de las rutas ya delega. Excepciones conocidas, con tope por archivo que solo baja:
+**Se cumple hoy: en `api/`, sin SQL desde T63; en `jobs/`, no.** Excepciones conocidas, con tope por archivo que solo
+baja:
 
 | Archivo | `.execute(` hoy | Objetivo |
 |---|---|---|
-| `api/main.py` | 9 | 0: cada sentencia pasa a una función del dueño de la tabla |
 | `jobs/automatico.py` | 8 | 0: la agenda pasa a `servicios/agenda.py` y las escrituras a `repositorio.py` |
 | `jobs/cierre.py` | 3 | 0: la lógica pasa a `servicios/cierre.py` |
 
-`api/main.py` tiene 49 rutas y ese es su tope; baja a 34. **Las rutas nuevas van en `api/rutas/<tema>.py`**: el archivo
-define `agregar(ruta, servicio, conexion)`, y `api/rutas/__init__.py::registrar_todas` registra los temas de su lista
-`TEMAS`. `ruta` es el router de la propia app, así que lo declarado queda en `app.routes` como cualquier otra ruta y lo
+`api/main.py` tiene 34 rutas y ese es su tope; las demás se mueven a su tema al tocarlas. **Las rutas nuevas van en
+`api/rutas/<tema>.py`**: el archivo define `agregar(ruta, servicio, conexion)`, y
+`api/rutas/__init__.py::registrar_todas` registra los temas de su lista `TEMAS`. `ruta` es el router de la propia app, así que lo declarado queda en `app.routes` como cualquier otra ruta y lo
 recorren las pruebas del candado, del contrato con la PWA y de los límites. No se usa `include_router`: esas pruebas no
 verían la ruta, y `tests/test_api_rutas.py` falla. **(objetivo)** `api/main.py` queda con el arranque, el middleware y el
 registro de rutas.

@@ -1,14 +1,17 @@
 """Lo que ve el rol `lector` del estado de la app: se entera de qué falló y dónde; el texto del error es solo del administrador.
 
 Todo sale por lista de lo PERMITIDO. Lo que no está aquí no le llega: un campo nuevo de `/estado` se agrega a `ESTADO`, y un aviso o una alerta nuevos
-(cuyo texto puede llevar dentro el de un error) a `FRASES`; mientras tanto ve que hay un aviso, sin el texto. Son funciones puras: la ruta decide a
-quién se las aplica (`main._para_rol`).
+(cuyo texto puede llevar dentro el de un error) a `FRASES`; mientras tanto ve que hay un aviso, sin el texto. Son funciones puras: `para_rol`
+decide a quién se le aplican.
 """
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
+from fastapi import Request
+
+from golmodel import acceso
 from golmodel.ingesta.proveedores.registro import EQUIVALENCIA
 from golmodel.ingesta.tipos import Calidad
 
@@ -55,6 +58,11 @@ _CAUSAS_PAUSA = (("plan", ("plan", "401", "403", "subscription", "season")), ("l
 
 _EJECUCION = ("id", "tipo", "estado", "iniciada_en", "terminada_en", "costo_estimado", "disparada_por")
 _ETAPA = ("orden", "etapa", "estado", "progreso", "iniciada_en", "terminada_en")
+
+
+def para_rol(request: Request, dato: dict, vista: Callable[[dict], dict]) -> dict:
+    """El administrador recibe `dato` completo; los demás, lo que deja pasar su `vista`."""
+    return dato if request.state.rol == acceso.ADMIN else vista(dato)
 
 
 def _solo(d: dict, campos: Iterable[str]) -> dict:
