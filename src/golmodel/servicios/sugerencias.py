@@ -25,7 +25,7 @@ from golmodel.casas import PerfilImpuestos, perfil_activo
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import APTAS_PARLAY, CONDICIONES, probabilidad
 from golmodel.momios import cuota_min_mostrada
-from golmodel.motor.valor import clasificar, cuota_minima, ev, ev_neto, p_suficiente, umbral_sin_mercado
+from golmodel.motor.valor import clasificar, cuota_justa, cuota_minima, ev, ev_neto, p_suficiente, umbral_sin_mercado
 from golmodel.servicios import alineaciones
 from golmodel.servicios.prediccion import PDecision, p_decision, vigente
 
@@ -346,7 +346,7 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
         derivada = not propia or s.startswith("DC:")
         if d.origen == "modelo" or not 0.05 < p < 0.97:
             continue
-        cj = 1.0 / p
+        cj = cuota_justa(p)
         if cj < cs["cuota_justa_minima"]:
             continue
         jugada, detalle = texto_jugada(s, f["local"], f["visitante"])

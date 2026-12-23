@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 
 from golmodel.casas import perfil_activo
 from golmodel.modelos.devig import quitar_margen
+from golmodel.motor.valor import cuota_justa, cuota_justa_con_push
 from golmodel.motor_nfl import derivados as dv
 from golmodel.motor_nfl import evaluacion as ev
 from golmodel.motor_nfl import mercados as mk
@@ -186,7 +187,7 @@ def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> d
         h2h = _mercado(cuotas, "h2h", casas)
         for lado in ("local", "visitante"):
             fila = {"mercado": "Moneyline", "seleccion": lado, "linea": None, "p_modelo": ml[lado], "p_push": 0.0,
-                    "cuota_justa": 1.0 / ml[lado] if ml[lado] > 0 else None}
+                    "cuota_justa": cuota_justa(ml[lado])}
             if h2h:
                 fila.update(casa=h2h["casa"], cuota=h2h[lado]["cuota"], p_mercado=h2h["p_mercado"][lado],
                             ev=mk.ev(ml[lado], 0.0, h2h[lado]["cuota"], perfil))
@@ -198,7 +199,7 @@ def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> d
             for lado in ("local", "visitante"):
                 linea = linea_sp if lado == "local" else -linea_sp
                 fila = {"mercado": "Spread", "seleccion": lado, "linea": linea, "p_modelo": ps[lado], "p_push": ps["push"],
-                        "cuota_justa": (1 - ps["push"]) / ps[lado] if ps[lado] > 0 else None}
+                        "cuota_justa": cuota_justa_con_push(ps[lado], 1 - ps["push"] - ps[lado])}
                 if sp and sp["local"]["linea"] == linea_sp:
                     fila.update(casa=sp["casa"], cuota=sp[lado]["cuota"], p_mercado=sp["p_mercado"][lado],
                                 ev=mk.ev(ps[lado], ps["push"], sp[lado]["cuota"], perfil))
@@ -209,7 +210,7 @@ def semana(conn, cfg: dict, ahora: datetime, semana_sel: int | None = None) -> d
             pt = mk.totales(mu_t, sig_t, linea_t)
             for lado in ("over", "under"):
                 fila = {"mercado": "Total", "seleccion": lado, "linea": linea_t, "p_modelo": pt[lado], "p_push": pt["push"],
-                        "cuota_justa": (1 - pt["push"]) / pt[lado] if pt[lado] > 0 else None}
+                        "cuota_justa": cuota_justa_con_push(pt[lado], 1 - pt["push"] - pt[lado])}
                 if tt:
                     fila.update(casa=tt["casa"], cuota=tt[lado]["cuota"], p_mercado=tt["p_mercado"][lado],
                                 ev=mk.ev(pt[lado], pt["push"], tt[lado]["cuota"], perfil))
@@ -357,7 +358,7 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
                        "partido": f"{NOMBRES.get(j['local'], j['local'])} vs {NOMBRES.get(j['visitante'], j['visitante'])}",
                        "tipo": "nfl_gana", "jugada": f"Gana {NOMBRES.get(eq, eq)}",
                        "detalle": "gana el juego (moneyline, incluye tiempo extra)" + ("" if lado == "local" else " · de visita"),
-                       "p": p, "cuota_justa": 1 / p, "cuota_min": (1 + u) / p, "confianza": None,
+                       "p": p, "cuota_justa": cuota_justa(p), "cuota_min": (1 + u) / p, "confianza": None,
                        "fuente": "modelo NFL + Las Vegas" if h2h else "modelo NFL (sin cuota)",
                        "cuota": h2h[lado]["cuota"] if h2h else None})
         cuotas = _ultimas_cuotas(conn, j["juego_id"])
@@ -371,5 +372,5 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
                                  NOMBRES.get(j["visitante"], j["visitante"]), -float(linea_sp)):
             if r["p"] >= p_min:
                 salida.append({**base, "tipo": f"nfl_{r['tipo']}", "jugada": r["jugada"], "detalle": r["detalle"], "p": r["p"],
-                               "cuota_justa": 1 / r["p"], "cuota_min": (1 + u) / r["p"], "cuota": None, "fuente": "línea de Las Vegas"})
+                               "cuota_justa": r["cuota_justa"], "cuota_min": (1 + u) / r["p"], "cuota": None, "fuente": "línea de Las Vegas"})
     return salida

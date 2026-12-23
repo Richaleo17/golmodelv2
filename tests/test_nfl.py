@@ -219,6 +219,27 @@ def test_servicio_nfl_carga_y_predice_con_cuotas(bd):
     assert nfl.piernas_parlay(bd, CFG, ahora, ahora + timedelta(days=2), 0.0) == []     # fuera de la ventana de días
 
 
+def test_la_cuota_justa_de_una_linea_entera_cuenta_la_devolucion(bd):
+    """Con −3 y 48 el empate con la línea devuelve la apuesta: a la cuota justa, lo que se gana iguala a lo que se pierde, sin contar lo devuelto."""
+    from golmodel.motor_nfl import servicio as nfl
+
+    class LineasEnteras(FuenteFalsa):
+        def cuotas(self):
+            entera = {"spreads": {"local": -3.0, "visitante": 3.0}, "totals": {"over": 48.0, "under": 48.0}}
+            return [{**q, "linea": entera[q["mercado"]][q["seleccion"]]} if q["mercado"] in entera else q for q in super().cuotas()]
+
+    ahora = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
+    nfl.actualizar(bd, LineasEnteras([]), CFG, ahora)
+    j = {x["juego_id"]: x for x in nfl.semana(bd, CFG, ahora)["juegos"]}["2026_11_BUF_KC"]
+    enteras = [m for m in j["mercados"] if m["mercado"] != "Moneyline"]
+    assert {(m["seleccion"], m["linea"]) for m in enteras} == {("local", -3.0), ("visitante", 3.0), ("over", 48.0), ("under", 48.0)}
+    for m in enteras:
+        gana, devuelve = m["p_modelo"], m["p_push"]
+        assert devuelve > 0.01 and m["cuota_justa"] == pytest.approx((1 - devuelve) / gana)
+        assert gana * (m["cuota_justa"] - 1) == pytest.approx(1 - gana - devuelve)
+        assert m["cuota_justa"] < 1 / gana - 0.01                      # 1/p pediría de más: trata la devolución como pérdida
+
+
 def test_leer_pbp_comprimido_solo_columnas_utiles():
     import gzip
     csv = "game_id,posteam,defteam,epa,play_type,season_type,otra\ng,KC,BUF,0.5,pass,REG,x\ng,BUF,KC,-0.2,run,REG,y\n"

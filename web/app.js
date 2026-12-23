@@ -7,12 +7,11 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pct = (x, d = 0) => (x == null ? "—" : (100 * Number(x)).toFixed(d) + "%");
 const num = (x, d = 2) => (x == null ? "—" : Number(x).toFixed(d));
-/* Momio americano (como lo muestra Caliente): 4.50 → «+350», 1.1667 → «−600». */
-const amer = (d) => { const x = Number(d); if (!(x > 1)) return ""; return x >= 2 ? `+${Math.round((x - 1) * 100)}` : `−${Math.round(100 / (x - 1))}`; };
-/* Cuota mínima: llega redondeada hacia arriba en decimal y en americano (momios.py::momio_minimo). Aquí solo se pinta. */
-const momioMin = (x) => (x.momio_min == null ? "—" : `${x.momio_min > 0 ? "+" : "−"}${Math.abs(x.momio_min)}`);
+/* Las cuotas y los momios llegan calculados y redondeados del servidor; aquí solo se pintan. El americano, como lo muestra Caliente: «+350», «−600». */
+const momioAm = (m) => (m == null ? "—" : `${m > 0 ? "+" : "−"}${Math.abs(m)}`);
+const momioMin = (x) => momioAm(x.momio_min);
 const cuotaMin = (x) => (x.cuota_min_mostrar == null ? "—" : `${num(x.cuota_min_mostrar)} <small class="meta">(${momioMin(x)})</small>`);
-const cuotaAm = (d) => (d == null ? "—" : `${num(d)} <small class="meta">(${amer(d)})</small>`);
+const cuotaAm = (d, m) => (d == null ? "—" : `${num(d)} <small class="meta">(${momioAm(m)})</small>`);
 const hoyMX = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
 /* Escudos (ESPN). La URL se arma aquí con un patrón fijo y solo un número o una abreviatura validados: nunca HTML ni URLs del
    servidor. Se pintan como fondo de un <span>, no como <img>. */
@@ -270,7 +269,7 @@ function htmlMercadosExt(m) {
   const c = m.corners;
   if (c) {
     h += `<div class="mx-t">CÓRNERS · esperados ${num(c.esperados_local, 1)} + ${num(c.esperados_visitante, 1)} = <b>${num(c.esperados_total, 1)}</b></div>` +
-      `<div class="mx-fila">${c.total.map((x) => `<span>Más ${esc(x.linea)} <b style="color:${colorP(x.mas)}">${pct(x.mas)}</b> · justa ${num(1 / x.mas)}</span>`).join("")}</div>` +
+      `<div class="mx-fila">${c.total.map((x) => `<span>Más ${esc(x.linea)} <b style="color:${colorP(x.mas)}">${pct(x.mas)}</b> · justa ${num(x.cuota_justa_mas)}</span>`).join("")}</div>` +
       `<div class="mx-fila">${c.local.map((x) => `<span>${esc(m.local)} más ${esc(x.linea)} <b>${pct(x.mas)}</b></span>`).join("")}${c.visitante.map((x) => `<span>${esc(m.visitante)} más ${esc(x.linea)} <b>${pct(x.mas)}</b></span>`).join("")}</div>`;
   }
   const t = m.tarjetas;
@@ -281,7 +280,7 @@ function htmlMercadosExt(m) {
   if (m.jugadores && m.jugadores.length) {
     h += `<div class="mx-t">JUGADORES (xG/90 de Understat, titularidad aproximada)</div>` + m.jugadores.map((j) =>
       `<div class="mx-j"><b>${esc(j.nombre)}</b> <small>${esc(j.lado === "local" ? m.local : m.visitante)} · titular ${pct(j.titularidad)}</small><br>` +
-      `Anota <b style="color:${colorP(j.p_anota)}">${pct(j.p_anota)}</b> (justa ${num(1 / j.p_anota)})` +
+      `Anota <b style="color:${colorP(j.p_anota)}">${pct(j.p_anota)}</b> (justa ${num(j.cuota_justa_anota)})` +
       (j.tiros_arco ? " · tiros al arco " + j.tiros_arco.map((t) => `${esc(t.minimo)}+ <b>${pct(t.p)}</b>`).join(" · ") : " · sin dato de tiros") + "</div>").join("");
   }
   if (m.avisos && m.avisos.length) h += m.avisos.map((a) => `<div class="meta">ℹ ${esc(a)}</div>`).join("");
@@ -369,7 +368,7 @@ function rankingFutbol(lista, nombres) {
   filas.push(...filtradas);
   filas.sort((a, b) => b.p - a.p);
   const notas = { primer_gol: "PA(1) = ese equipo anota el PRIMER gol del partido (estimación aproximada).",
-    otro: "El que NO es favorito anota al menos un gol.", corners: "Córners totales del partido (modelo por equipo y árbitro; ligas europeas).", tarjetas: "Tarjetas amarillas totales (modelo por equipo y árbitro; ligas europeas).", ganador: "Probabilidad de que el favorito gane en 90 minutos. El resto es empate o derrota." };
+    otro: "El que NO es favorito anota al menos un gol.", corners: "Córners totales del partido (modelo por equipo; ligas europeas).", tarjetas: "Tarjetas amarillas totales (modelo por equipo; ligas europeas).", ganador: "Probabilidad de que el favorito gane en 90 minutos. El resto es empate o derrota." };
   return barrasRanking(`${esc(titulo)} · de mayor a menor`, filas, esc(notas[k] || "Probabilidad de que se cumpla (Sí)."));
 }
 
@@ -488,7 +487,10 @@ async function parlaysUsuario() {
    paga la casa: la ganancia sale del momio que escribe la persona y la calcula la API, por unidad (/pago_boleto). Cada pierna con su
    mercado (GANA · PA(1) · 90'), la selección resaltada, su momio justo y los dos equipos con escudo. PA(1) = ese equipo anota primero. */
 const leerEntrada = () => { try { const v = Number(localStorage.getItem("golmodel.entrada")); return v > 0 ? v : 10; } catch { return 10; } };
-const pesos = (x) => "$" + Number(x).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pesos = (x) => {                                                      // −6.07 → «-$6.07»; lo que redondea a cero va sin signo
+  const t = Math.abs(x).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (x < 0 && /[1-9]/.test(t) ? "-$" : "$") + t;
+};
 
 function mercadoDe(p) {
   const t = String(p.tipo || ""), j = String(p.jugada || "");
@@ -775,15 +777,15 @@ async function vTenis() {
     const cab = x.torneo !== grupo ? `<h4 class="grupo-torneo">${esc(x.categoria || "")} · ${esc(x.torneo)}</h4>` : "";
     grupo = x.torneo;
     const fecha = new Date(x.inicio).toLocaleString("es-MX", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "America/Mexico_City" });
-    const fila = (nom, pm, pk, pf, cuota, elo, n) => `<tr><td><b>${esc(nom)}</b><br><small class="meta">Elo ${esc(elo)} · ${esc(n)} partidos</small></td>` +
+    const fila = (nom, pm, pk, pf, cuota, justa, elo, n) => `<tr><td><b>${esc(nom)}</b><br><small class="meta">Elo ${esc(elo)} · ${esc(n)} partidos</small></td>` +
       `<td>${pct(pm)}</td><td>${pk != null ? pct(pk) : "—"}</td><td><b style="color:${colorP(pf)}">${pf != null ? pct(pf) : "—"}</b></td>` +
-      `<td>${cuota ? num(cuota) : "—"}<br><small class="meta">justa ${pf ? cuotaAm(1 / pf) : "—"}</small></td></tr>`;
+      `<td>${cuota ? num(cuota) : "—"}<br><small class="meta">justa ${justa}</small></td></tr>`;
     return cab + `<div class="mc"><div class="mc-top"><span>${esc(x.tour.toUpperCase())} · ${esc(x.torneo)}</span><span>${esc(fecha)}</span></div>` +
       `<div class="mc-eq">${esc(x.jugador1)} vs ${esc(x.jugador2)}</div>` +
       `<div class="meta">${esc(SUP_ES[x.superficie] || x.superficie)} · a ${esc(x.best_of)} sets · ${esc(x.fuente)}${x.casa ? " · momio " + esc(x.casa) : ""}</div>` +
       `<table class="nfl"><thead><tr><th>Jugador</th><th>Modelo</th><th>Mercado</th><th>Final</th><th>Cuota</th></tr></thead><tbody>` +
-      fila(x.jugador1, x.p_modelo, x.p_mercado, x.p_final, x.cuota1, x.elo1, x.partidos1) +
-      fila(x.jugador2, 1 - x.p_modelo, x.p_mercado != null ? 1 - x.p_mercado : null, x.p_final != null ? 1 - x.p_final : null, x.cuota2, x.elo2, x.partidos2) +
+      fila(x.jugador1, x.p_modelo, x.p_mercado, x.p_final, x.cuota1, cuotaAm(x.cuota_justa1, x.momio_americano1), x.elo1, x.partidos1) +
+      fila(x.jugador2, 1 - x.p_modelo, x.p_mercado != null ? 1 - x.p_mercado : null, x.p_final != null ? 1 - x.p_final : null, x.cuota2, cuotaAm(x.cuota_justa2, x.momio_americano2), x.elo2, x.partidos2) +
       `</tbody></table>${x.modelo_confiable ? "" : `<p class="meta">⚠ ${x.p_mercado != null ? "Uno de los jugadores tiene poco historial: se usa solo el mercado." : "Uno de los jugadores tiene poco historial y no hay momio: sin pronóstico."}</p>`}` +
       (x.modelo_confiable && x.p_mercado == null ? `<p class="meta">Sin momio en The Odds API (calendario de ESPN): pronóstico solo del Elo.</p>` : "") +
       (x.sets ? `<p class="meta">🎾 Sets · 1.er set: ${esc(x.jugador1)} <b>${pct(x.sets.jugador1.set1)}</b> / ${esc(x.jugador2)} <b>${pct(x.sets.jugador2.set1)}</b> · ` +
@@ -857,8 +859,8 @@ function tarjetaNba(x) {
   if (pr) {
     h += `<div class="meta">Línea ${esc(lin.proveedor || "")}: ${esc(x.local.abrev)} ${signo(lin.spread_local)} · total ${num(lin.total, 1)}</div>` +
       `<table class="nfl"><thead><tr><th>Equipo</th><th>Gana</th><th>Cuota</th><th>Justa</th></tr></thead><tbody>` +
-      [[x.local, pr.gana_local, lin.ml_local], [x.visitante, pr.gana_visitante, lin.ml_visitante]].map(([e, p, c]) =>
-        `<tr><td><b>${esc(e.nombre)}</b></td><td><b style="color:${colorP(p)}">${pct(p)}</b></td><td>${c ? num(c) : "—"}</td><td>${num(1 / p)}</td></tr>`).join("") +
+      [[x.local, pr.gana_local, lin.ml_local, pr.cuota_justa_local], [x.visitante, pr.gana_visitante, lin.ml_visitante, pr.cuota_justa_visitante]].map(([e, p, c, justa]) =>
+        `<tr><td><b>${esc(e.nombre)}</b></td><td><b style="color:${colorP(p)}">${pct(p)}</b></td><td>${c ? num(c) : "—"}</td><td>${num(justa)}</td></tr>`).join("") +
       `</tbody></table><div class="meta">Margen esperado ${esc(fav.nombre)} por ${Math.abs(pr.margen_esperado)} · el moneyline del mercado dice ${pr.ml_mercado_local != null ? pct(pr.ml_mercado_local) + " para " + esc(x.local.nombre) : "—"}</div>`;
   }
   (x.avisos || []).forEach((a) => (h += `<div class="rompe">⚠️ ${esc(a)}</div>`));
@@ -866,7 +868,7 @@ function tarjetaNba(x) {
   const fila = (lado, e) => bajas(lado).length ? `<div class="meta"><b>${esc(e.abrev)}</b>: ${bajas(lado).slice(0, 5).map((b) => `${b.estado === "Out" ? "❌" : "❓"} ${esc(b.jugador)}${b.clave ? " ⭐" : ""}`).join(" · ")}</div>` : "";
   const les = fila("local", x.local) + fila("visitante", x.visitante);
   if (les) h += `<details><summary>🩺 Lesiones (❌ fuera · ❓ duda · ⭐ jugador clave)</summary>${les}</details>`;
-  (x.recomendadas || []).forEach((r) => (h += `<div class="jug">🎯 ${esc(r.jugada)} · ${pct(r.p)} · cuota justa ${num(1 / r.p)}</div>`));
+  (x.recomendadas || []).forEach((r) => (h += `<div class="jug">🎯 ${esc(r.jugada)} · ${pct(r.p)} · cuota justa ${num(r.cuota_justa)}</div>`));
   if (x.escalera && pr) {
     const obj = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3];
     const sl = cercanas(x.escalera.spreads_local, "p", obj), sv = cercanas(x.escalera.spreads_visitante, "p", obj);
@@ -1070,7 +1072,7 @@ async function vNfl() {
 function nflDerivados(j) {
   const dv = j.derivados;
   if (!dv) return "";
-  let h = (j.recomendadas || []).map((r) => `<div class="jug">🎯 ${esc(r.jugada)} · ${pct(r.p)} · cuota justa ${num(1 / r.p)}</div>`).join("");
+  let h = (j.recomendadas || []).map((r) => `<div class="jug">🎯 ${esc(r.jugada)} · ${pct(r.p)} · cuota justa ${num(r.cuota_justa)}</div>`).join("");
   const obj = [0.85, 0.7, 0.5];
   const eq = (lado, nom) => `<tr><td>${esc(nom)} (esperado ${num(dv.equipos[lado].esperado, 1)})</td><td>` +
     cercanas(dv.equipos[lado].lineas, "p_over", obj).map((l) => `+${num(l.linea, 1)} <b>${pct(l.p_over)}</b>`).join(" · ") + `</td></tr>`;
@@ -1268,7 +1270,7 @@ function htmlBoletoResultado(a) {
     h += `<div class="kpis"><div class="kpi"><div class="v">${pct(c.p_media, 1)}</div><div class="l">Prob. conjunta</div></div><div class="kpi"><div class="v">${pct(c.p_conservadora, 1)}</div><div class="l">Conservadora: escenario pesimista, no validado</div></div>` +
       `<div class="kpi"><div class="v">${pct(c.p_independencia, 1)}</div><div class="l">Si fueran independientes</div></div>` +
       (c.dependencia_medida ? `<div class="kpi"><div class="v">${num(c.lift, 2)}×</div><div class="l">Efecto dependencia</div></div>` : "") +
-      `<div class="kpi"><div class="v">${num(c.cuota_justa_conservadora)}</div><div class="l">Cuota mín. conserv. con impuestos</div></div>` +
+      `<div class="kpi"><div class="v">${num(c.cuota_min_mostrar)}</div><div class="l">Cuota mín. conserv. con impuestos</div></div>` +
       (c.ev_conservador != null ? `<div class="kpi"><div class="v" style="color:${c.ev_conservador > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * c.ev_conservador).toFixed(1)}%</div><div class="l">EV conservador después de impuestos</div></div>` : "") + `</div>`;
     if (c.cuota_total) {
       h += `<p class="${c.stake_referencia_u ? "ok" : "no"}">${c.cuota_parcial ? "Con la cuota de estos partidos (" + num(c.cuota_total) + ", el producto de sus cuotas)" : "Con tu cuota total " + num(c.cuota_total)}: EV después de impuestos con la prob. media ${(100 * c.ev_media).toFixed(1)}% · con la conservadora ${(100 * c.ev_conservador).toFixed(1)}%. ` +
@@ -1284,7 +1286,7 @@ function htmlBoletoResultado(a) {
     h += `<h3>🎟️ ${fuera ? "Partidos calculados" : "Boleto completo"} (aproximado)</h3>` +
       (fuera ? `<p class="no">Faltan ${esc(fuera)} partido(s) que no se pudieron calcular: esto NO es la probabilidad de todo tu boleto, solo de los ${esc(cm.n_partidos)} calculados.</p>` : "") +
       `<div class="kpis"><div class="kpi"><div class="v">${pct(cm.p_media, cm.p_media < 0.01 ? 2 : 1)}</div><div class="l">${fuera ? "Prob. de los calculados" : "Prob. de que TODO se cumpla"}</div></div>` +
-      `<div class="kpi"><div class="v">${num(cm.cuota_justa)}</div><div class="l">Cuota mín. con impuestos</div></div>` +
+      `<div class="kpi"><div class="v">${num(cm.cuota_min_mostrar)}</div><div class="l">Cuota mín. con impuestos</div></div>` +
       (cm.p_conservadora != null ? `<div class="kpi"><div class="v">${pct(cm.p_conservadora, cm.p_conservadora < 0.01 ? 2 : 1)}</div><div class="l">Conservadora: escenario pesimista, no validado</div></div>` : "") +
       (cm.ev_media != null ? `<div class="kpi"><div class="v" style="color:${cm.ev_media > 0 ? "var(--hi)" : "var(--lo)"}">${(100 * cm.ev_media).toFixed(1)}%</div><div class="l">EV después de impuestos con ${cm.cuota_parcial ? "la cuota de estos partidos" : "tu cuota"} ${num(cm.cuota_total)}</div></div>` : "") + `</div>` +
       `<p class="meta">${esc(cm.supuesto)} ${a.independiente ? esc(a.independiente.n_partidos) + " de " + esc(cm.n_partidos) + " partidos van por este camino (solo mercado o línea fuera del catálogo)." : ""}</p>`;

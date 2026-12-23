@@ -39,6 +39,7 @@ from golmodel.ingesta.normalizacion import ABREVIATURAS, PALABRAS_VACIAS
 from golmodel.modelos import incertidumbre as inc
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import CONDICIONES, PUSH, probabilidad
+from golmodel.momios import cuota_min_mostrada
 from golmodel.motor import bankroll
 from golmodel.motor import dependencia as dep
 from golmodel.motor import dependencia_v2 as dv2
@@ -840,8 +841,9 @@ def _bloque_independiente(ind, resultado, cuota_total, cuota_parcial: bool = Fal
     bloque = {"n_partidos": len(ind), "p_producto": prod, "cuota_justa": cuota_justa(prod), "sugerencias": sug[:MAX_SUGERENCIAS]}
     p_media = prod * (resultado["p_media"] if resultado else 1.0)
     p_cons = prod * resultado["p_conservadora"] if resultado else None
+    minima = cuota_minima(p_media, 0.0, perfil=perfil)                            # la que tiene que pagar la casa para no perder, ya con impuestos
     completo = {"n_partidos": len(ind) + (resultado["n_partidos"] if resultado else 0), "p_media": p_media, "p_conservadora": p_cons,
-                "cuota_justa": cuota_minima(p_media, 0.0, perfil=perfil),               # la que tiene que pagar la casa para no perder, ya con impuestos
+                "cuota_justa": minima, **cuota_min_mostrada(minima),              # `cuota_justa`: la misma, para la PWA anterior
                 "supuesto": "Producto de la conjunta del motor V3 (si la hay) por la probabilidad del bloque independiente: aproximado, sin modelo de dependencia entre ambos."}
     if cuota_total:
         completo.update({"cuota_total": cuota_total, "cuota_parcial": cuota_parcial, "ev_media": ev_neto(p_media, cuota_total, perfil),
@@ -982,9 +984,10 @@ def analizar(conn, cfg: dict, cfg_v3: dict, ahora: datetime, legs: list[dict], *
     resultado = None
     if piernas:
         r, sl = _conjunta([x[1] for x in piernas], decidir, sampler, cfg_v3, semilla), version.sigma_liga
+        minima = cuota_minima(r.p_conservadora, 0.0, perfil=perfil)               # la que tiene que pagar la casa para no perder, ya con impuestos
         resultado = {"n_partidos": len(piernas), "p_media": r.p_media, "p_conservadora": r.p_conservadora, "p_independencia": r.p_independencia, "lift": r.lift_dependencia, "ic": list(r.ic),
                      "dependencia_medida": version.sigma_g > 0 or any((sl.get(x.liga, 0.0) if isinstance(sl, dict) else sl) > 0 for _, x in piernas),      # con σ = 0 el lift no mide dependencia
-                     "cuota_justa_conservadora": cuota_minima(r.p_conservadora, 0.0, perfil=perfil)}                      # la que tiene que pagar la casa para no perder, ya con impuestos
+                     "cuota_justa_conservadora": minima, **cuota_min_mostrada(minima)}      # `cuota_justa_conservadora`: la misma, para la PWA anterior
         if cuota_v3:
             ev_cons = ev_neto(r.p_conservadora, cuota_v3, perfil)
             stake, motivo = _stake_referencia(r.p_conservadora, ev_cons, cuota_v3, cfg_v3, perfil, completo=es_todo and not ind, sin_matriz=sin_matriz,

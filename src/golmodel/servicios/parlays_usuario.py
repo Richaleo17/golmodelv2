@@ -88,7 +88,7 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict, *, per
             out.append({"partido_id": p["partido_id"], "dia": str(dia), "dia_texto": f"{DIAS_SEMANA[dia.weekday()]} {dia.day:02d}/{dia.month:02d}",
                         "hora": p["hora"], "inicio": inicio.isoformat(), "liga": p.get("liga_nombre") or p["liga"],
                         "partido": f"{p['local']} vs {p['visitante']}", "tipo": tipo, "jugada": jugada, "detalle": detalle,
-                        "p": prob, "cuota_justa": 1 / prob, **cuota_min_mostrada(cuota_minima(prob, u, perfil=perfil)),
+                        "p": prob, "cuota_justa": cuota_justa(prob), **cuota_min_mostrada(cuota_minima(prob, u, perfil=perfil)),
                         "confianza": p.get("confianza"), "fuente": p.get("fuente"), "sel": sel, **_escudos(p)})
     return out
 
@@ -221,7 +221,7 @@ def _parlay(piernas: list[dict]) -> dict:
         prob *= x["p"]
     orden = sorted(piernas, key=lambda x: x["inicio"])
     c2 = sum(1 for x in piernas if (x.get("c2") or {}).get("estado") == "confirmada")
-    return {"n": len(piernas), "p": prob, "cuota_justa": 1 / prob if prob > 0 else None, "uno_de_cada": 1 / prob if prob > 0 else None,
+    return {"n": len(piernas), "p": prob, "cuota_justa": cuota_justa(prob), "uno_de_cada": 1 / prob if prob > 0 else None,
             "dias": sorted({x["dia"] for x in piernas}), "piernas": orden, "c2_confirmadas": c2}
 
 

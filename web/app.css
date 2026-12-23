@@ -242,6 +242,8 @@ nav button{font-size:10px}
 .dtk-pago b{font-size:16px}
 .dtk-pago p{margin:3px 0 0}
 .dtk-monto,.dtk-momio{width:100%;max-width:90px;margin:2px auto 0;display:block;text-align:center;background:var(--inset);border:1px solid var(--line-3);border-radius:8px;padding:6px 4px;min-height:36px}
+input.dtk-momio{padding:6px 4px}                      /* el relleno general de los campos cortaba el ejemplo a 375 px */
+.dtk-momio::placeholder{font-size:11px}
 .dtk-p{padding:9px 0;border-top:1px solid var(--line)}
 .dtk-p:first-of-type{border-top:0}
 .dtk-est{font-size:11px;color:var(--muted);margin:0 0 3px}

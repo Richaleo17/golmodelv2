@@ -1014,3 +1014,15 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   la anterior. Con el botón «Actualizar datos» se hace como siempre, si ya toca.
 * **El botón dice la verdad:** contesta 202 cuando la corrida ya empezó, y 409 si hay otra. Antes podía contestar 202 y dejar una corrida en error.
 * **Datos ya guardados:** no se tocan, y no lleva migración: la fila nace con el candado tomado, así que no puede haber dos.
+
+### 2026-12-22 (r) · La app pinta el dinero, no lo calcula
+
+* **Qué cambia:** las cuotas justas de córners, jugadores, NBA, NFL y tenis, y el momio americano de tenis, las calcula el servidor. La app solo
+  multiplica el monto que escribe la persona por lo que se cobra o se gana por unidad.
+* **Los números son los mismos.** El momio americano redondea al más cercano y, a la mitad exacta, al de mayor número, como ya lo hacía la app.
+* **Un cambio de redondeo:** las dos cuotas mínimas de «Analizar mi boleto» se leen redondeadas hacia arriba, como en las demás pantallas. Con 51.09 %
+  el mínimo es 2.1047: se leía 2.10, que ya pierde, y ahora 2.11.
+* **La API solo agrega campos.** Una app anterior funciona igual con el servidor nuevo. Una nueva con el servidor anterior muestra «—» en esas cuotas
+  hasta que termina el despliegue.
+* **En pantalla:** un monto negativo se lee «-$6.07» y el ejemplo del momio cabe completo en un celular de 375 px. La nota de córners y tarjetas ya no
+  menciona al árbitro, que no entra en el partido que se predice.

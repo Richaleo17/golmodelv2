@@ -12,6 +12,12 @@ def test_conversion_ida_y_vuelta():
     assert decimal_a_americano(4.5) == 350 and decimal_a_americano(7 / 6) == -600 and decimal_a_americano(1.0) is None
 
 
+@pytest.mark.parametrize("p, americano", [(0.32, 213), (0.4, 150), (0.5, 100), (0.501, -100), (0.6, -150), (0.792, -381), (0.93, -1329)])
+def test_el_americano_de_una_cuota_justa(p, americano):
+    """El más cercano; a la mitad exacta (1 / 0.32 = 3.125 → 212.5), el de mayor número, como siempre lo ha mostrado la app."""
+    assert decimal_a_americano(1 / p) == americano
+
+
 def test_captura_por_texto_acepta_americanos():
     l = parsear_linea("Toluca - América −150 +250 +400")
     assert not l.error and l.valores["1X2:1"] == pytest.approx(1 + 100 / 150) and l.valores["1X2:2"] == pytest.approx(5.0)

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from golmodel.modelos import lineas
 from golmodel.modelos.lineas import mas_cercana
+from golmodel.motor.valor import cuota_justa
 
 SIGMA_EQUIPO = 9.16
 MITAD = {"nombre": "1.ª mitad", "k_total": 0.5156, "k_margen": 0.6634, "s_total": 8.62, "s_margen": 9.89, "empate": 0.060}
@@ -33,4 +34,4 @@ def recomendadas(der: dict, local: str, visitante: str, mu_local: float) -> list
     s = mas_cercana(der["1T"]["spreads_local" if fav == "local" else "spreads_visitante"], "p", 0.85, 0.75)
     if s:
         out.append({"tipo": "mitad_spread", "jugada": f"1.ª mitad: {nombre} {s['linea']:+.1f}", "p": s["p"], "detalle": "spread de la primera mitad"})
-    return out
+    return [{**r, "cuota_justa": cuota_justa(r["p"])} for r in out]

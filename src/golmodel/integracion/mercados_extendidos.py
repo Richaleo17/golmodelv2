@@ -23,7 +23,7 @@ from golmodel.modelos.mercados import probabilidad
 from golmodel.momios import cuota_min_mostrada
 from golmodel.motor import dependencia_mercados as dm
 from golmodel.motor import sonadoras_analiticas as sa
-from golmodel.motor.valor import cuota_minima, umbral_sin_mercado
+from golmodel.motor.valor import cuota_justa, cuota_minima, umbral_sin_mercado
 from golmodel.repositorio import cuotas_vigentes, ya_empezo
 
 _CACHE_CORNERS: dict = {}               # liga -> (corte, modelo)
@@ -240,8 +240,8 @@ def mercados_partido(conn, partido_id: int, cfg: dict, ahora: datetime, *, con_j
                     "esperados_local": d["mu_local"], "esperados_visitante": d["mu_visitante"],
                     "esperados_total": d["mu_local"] + d["mu_visitante"], "dispersion_k": m.k, "n_partidos_modelo": m.n_partidos,
                     "spearman_goles": spearman,
-                    "total": [{"linea": x, "mas": mc.prob_mas_de(d["total"], x), "menos": 1 - mc.prob_mas_de(d["total"], x)}
-                              for x in cc["lineas_total"]],
+                    "total": [{"linea": x, "mas": p, "menos": 1 - p, "cuota_justa_mas": cuota_justa(p)}
+                              for x in cc["lineas_total"] for p in [mc.prob_mas_de(d["total"], x)]],
                     "local": [{"linea": x, "mas": mc.prob_mas_de(d["local"], x)} for x in cc["lineas_equipo"]],
                     "visitante": [{"linea": x, "mas": mc.prob_mas_de(d["visitante"], x)} for x in cc["lineas_equipo"]],
                     "version": mc.VERSION}
@@ -268,9 +268,10 @@ def mercados_partido(conn, partido_id: int, cfg: dict, ahora: datetime, *, con_j
                 pf = mp.perfil(j, lam, fr, cfg)
                 if pf.cuota_gol_equipo <= 0:
                     continue
+                p_anota = mp.p_anota(pf, pmf_eq)
                 fila = {"jugador_id": j.jugador_id, "nombre": j.nombre, "lado": lado, "titularidad": pf.titularidad,
                         "minutos_esperados": pf.minutos_esperados, "xg90": pf.xg90, "factor_rival": fr,
-                        "p_anota": mp.p_anota(pf, pmf_eq),
+                        "p_anota": p_anota, "cuota_justa_anota": cuota_justa(p_anota),
                         "tiros_arco": [{"minimo": k, "p": mp.p_tiros_arco(pf, k)} for k in cfg["props"]["tiros_minimos"]]
                         if pf.tiros_arco_esperados is not None else None}
                 out["jugadores"].append(fila)

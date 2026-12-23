@@ -7,8 +7,8 @@ Regla: R13. Decisión: [ADR 0008](adr/0008-un-paquete-por-deporte.md).
   `predicciones`, `cuotas`, `picks` y la tabla `ejecuciones`.
 - **NFL, NBA y tenis** son tres paquetes paralelos y aislados: `motor_nfl/`, `motor_nba/`, `motor_tenis/`. No hay clase
   base ni `Protocol`: el contrato es una convención de cuatro funciones en `servicio.py`.
-- Del núcleo solo importan hoy `ingesta.proveedores.http`, `momios`, `modelos.devig` y `modelos.lineas`. Solo escriben sus propias tablas y, a
-  través del registrador que reciben, `llamadas_api`.
+- Del núcleo solo importan hoy `ingesta.proveedores.http`, `momios`, `casas`, `motor.valor`, `modelos.devig` y `modelos.lineas`. Solo escriben sus
+  propias tablas y, a través del registrador que reciben, `llamadas_api`.
 - El único punto donde los cuatro deportes se mezclan es `servicios/parlays_usuario.py::armar`.
 
 ## R13 · El contrato

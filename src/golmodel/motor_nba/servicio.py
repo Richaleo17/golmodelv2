@@ -10,6 +10,7 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from golmodel.motor.valor import cuota_justa
 from golmodel.motor_nba import modelo as M
 
 log = logging.getLogger("golmodel.nba")
@@ -156,7 +157,7 @@ def _recomendadas(j: dict, esc: dict, mu: float, total: float | None, der: dict 
         mt = M.mas_cercana(der["1T"]["spreads_local" if fav_local else "spreads_visitante"], "p", 0.85, 0.75)
         if mt:
             out.append({"tipo": "mitad_spread", "jugada": f"1.ª mitad: {nombre} {mt['linea']:+.1f}", "p": mt["p"]})
-    return out
+    return [{**r, "cuota_justa": cuota_justa(r["p"])} for r in out]
 
 
 def semana(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> dict:
@@ -196,7 +197,9 @@ def semana(conn, cfg: dict, ahora: datetime, dias: int | None = None) -> dict:
             pl = M.p_gana_local(sp)
             ml = M.sin_margen(g["ml_local"], g["ml_visitante"])
             esc = M.escalera(sp, tot)
-            item["prob"] = {"gana_local": round(pl, 4), "gana_visitante": round(1 - pl, 4), "margen_esperado": round(mu, 1), "total_esperado": tot,
+            p_loc, p_vis = round(pl, 4), round(1 - pl, 4)
+            item["prob"] = {"gana_local": p_loc, "gana_visitante": p_vis, "cuota_justa_local": cuota_justa(p_loc), "cuota_justa_visitante": cuota_justa(p_vis),
+                            "margen_esperado": round(mu, 1), "total_esperado": tot,
                             "ml_mercado_local": round(ml[0], 4) if ml else None,
                             "dif_ml_vs_spread": round(ml[0] - pl, 4) if ml else None}
             item["favorito"] = {"nombre": g["local"] if mu >= 0 else g["visitante"], "p": round(max(pl, 1 - pl), 4)}
@@ -272,6 +275,6 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
                            "detalle": {"ml": "gana el partido", "spread_alt": "cubre el spread alternativo (puede perder por menos de los puntos que se le dan)",
                                        "total_alt": "total de puntos del partido", "equipo_total": "puntos de ese equipo en el partido",
                                        "mitad_spread": "spread de la primera mitad"}[r["tipo"]],
-                           "p": r["p"], "cuota_justa": 1 / r["p"], "cuota_min": (1 + u) / r["p"], "confianza": None,
+                           "p": r["p"], "cuota_justa": r["cuota_justa"], "cuota_min": (1 + u) / r["p"], "confianza": None,
                            "fuente": "línea de DraftKings", "cuota": cuota})
     return salida
