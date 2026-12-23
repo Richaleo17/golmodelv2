@@ -324,6 +324,26 @@ def test_registro_desde_config_real():
     assert res["thesportsdb"] is False
 
 
+def test_football_data_del_registro_es_el_mismo_proveedor():
+    """El registro lo anuncia sin cargarlo: lo que dice de sí y lo que entrega son lo del proveedor."""
+    def h(req):
+        pedidas.append(str(req.url))
+        return httpx.Response(200, text="Div,Date,Time,HomeTeam,AwayTeam,FTHG,FTAG,PSCH,PSCD,PSCA\nE0,07/11/2026,15:00,Uno,Dos,2,1,2.1,3.4,3.6\n")
+    pedidas, anotado = [], []
+    del_registro = construir_proveedores(cargar(), {}, registrar=lambda *a: anotado.append(a))["football_data_csv"]
+    directo = fdc.FootballDataCsv(transport=httpx.MockTransport(h))
+    for dato in ("nombre", "capacidades", "ligas", "familia_xg", "presupuesto", "vacio_valido"):
+        assert getattr(del_registro, dato) == getattr(directo, dato), dato
+    assert del_registro.http is del_registro.http                             # un solo cliente: también lo usan las estadísticas
+    del_registro.http._http = directo.http._http
+    for cap, n in ((Capacidad.RESULTADOS, 1), (Capacidad.CUOTAS_CIERRE, 3)):
+        s = Solicitud(cap, "EPL", desde=date(2026, 11, 7), hasta=date(2026, 11, 7))
+        datos = del_registro.obtener(s)
+        assert len(datos) == n and datos == directo.obtener(s)
+        assert (del_registro.cubre(s), del_registro.costo_estimado(s)) == (directo.cubre(s), directo.costo_estimado(s)) == (True, 0)
+    assert len(set(pedidas)) == 1 and len(pedidas) == 4 and [a[0] for a in anotado] == ["football_data_csv"] * 2
+
+
 def test_registro_rechaza_combinacion_no_aprobada():
     cfg = cargar()
     cfg["cadenas"] = {"xg": ["understat", "api_football"]}

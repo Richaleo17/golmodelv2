@@ -19,6 +19,10 @@ código y lanza otro a los 10 s. Si dura menos de un minuto una y otra vez, la e
 cierre tiene 25 s: si para entonces no atendió el aviso, el guion lo termina a la fuerza. Así un proceso atorado no deja encendido un
 contenedor cuya app ya murió.
 
+**El de cierre no carga pandas, numpy ni scipy** al arrancar ni al tomar una cuota: serían unos 65 MB más en el mismo contenedor. Quien
+agregue un import en su camino lo comprueba con `test_proceso.py` y `test_cierre_proceso.py`. Solo los carga si ningún otro proveedor da
+la cuota y se consulta el CSV de football-data, el último de su cadena; desde ahí los conserva hasta que el proceso se reinicia.
+
 Aparte corre el servicio de diagnóstico (`golmodel.diag:app`), sobre la misma base.
 
 **Local (`docker-compose.yml`):** cinco contenedores: `db`, `migrar` (corre `scripts/iniciar_nube.py` y termina; `api` y
