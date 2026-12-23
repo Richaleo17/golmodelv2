@@ -74,3 +74,23 @@ def test_los_pendientes_obsoletos_se_limpian(conn):
     assert conn.execute("SELECT count(*) AS n FROM alias_pendientes WHERE NOT resuelto").fetchone()["n"] == 1   # solo el de verdad
     assert r.resolver("football_data_org", "Olympique Lyonnais", lid) == ids["Lyon"]
     assert conn.execute("SELECT count(*) AS n FROM alias_pendientes WHERE NOT resuelto").fetchone()["n"] == 0
+
+
+# Los clubes de la temporada 2026-27 como están dados de alta (y Mazatlán, que jugó hasta la anterior).
+CLUBES_MXF = ["Atlas FC Femenil", "Atlante Femenil", "Atlético de San Luis Femenil", "Club América Femenil", "Club León Femenil", "Club Necaxa Femenil",
+              "Club Santos Laguna Femenil", "Club Tijuana Femenil", "Cruz Azul Femenil", "FC Juárez Femenil", "Guadalajara Femenil", "Mazatlán FC Femenil",
+              "Monterrey Femenil", "Pachuca Femenil", "Puebla Femenil", "Pumas UNAM Femenil", "Querétaro FC Femenil", "Tigres UANL Femenil",
+              "Toluca Femenil"]
+
+
+def test_cada_nombre_de_la_femenil_encuentra_a_su_club(conn):
+    """Un canónico que no es el nombre de ningún equipo no une nada: sus variantes quedan pendientes o crean otro equipo."""
+    import yaml
+    ids, lid = _equipos(conn, "MXF", CLUBES_MXF)
+    r = ResolverEquipos(conn)
+    tabla = yaml.safe_load((RAIZ / "config/alias_equipos.yaml").read_text(encoding="utf-8"))["MXF"]
+    de = {canon: {r.resolver("espn", n, lid) for n in (canon, *variantes)} for canon, variantes in tabla.items()}
+    assert {c: x for c, x in de.items() if len(x) != 1 or None in x} == {}
+    assert len({next(iter(x)) for x in de.values()}) == len(de) and r.pendientes == []
+    for n in ("C.F. Monterrey Femenil", "C.F. Pachuca Femenil", "C.D. Guadalajara Femenil", "Deportivo Toluca F.C. Femenil"):
+        assert r.resolver("api_football", n, lid) in ids.values()

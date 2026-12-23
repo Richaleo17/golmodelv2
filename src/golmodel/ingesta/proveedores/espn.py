@@ -23,7 +23,8 @@ RUTA = "/apis/site/v2/sports"
 LIGAS_ESPN = {"EPL": "eng.1", "LL": "esp.1", "SA": "ita.1", "L1": "fra.1", "POR": "por.1", "MX1": "mex.1", "MLS": "usa.1", "BR1": "bra.1"}
 # Competiciones solo-mercado (clave de The Odds API) → liga de ESPN.
 CLAVES_MERCADO_ESPN = {"soccer_uefa_champs_league": "uefa.champions", "soccer_uefa_europa_league": "uefa.europa",
-                       "soccer_uefa_europa_conference_league": "uefa.europa.conf", "soccer_spain_copa_del_rey": "esp.copa_del_rey"}
+                       "soccer_uefa_europa_conference_league": "uefa.europa.conf", "soccer_spain_copa_del_rey": "esp.copa_del_rey",
+                       "soccer_uefa_champs_league_women": "uefa.wchampions"}
 
 ESTADOS = {"STATUS_SCHEDULED": "programado", "STATUS_IN_PROGRESS": "en_juego", "STATUS_HALFTIME": "en_juego",
            "STATUS_FIRST_HALF": "en_juego", "STATUS_SECOND_HALF": "en_juego", "STATUS_FULL_TIME": "finalizado",

@@ -14,7 +14,6 @@ Qué cambios están abiertos, para que dos personas o dos agentes no toquen lo m
 
 | Clave | Rama | Qué hace | Archivos que toca | Migración |
 |---|---|---|---|---|
-| T99 | `claude/t99-solo-mercado-resultados` | Resultados de «solo mercado» que no se quedan colgados | `ingesta/pipeline.py`, `repositorio.py`, `servicios/calendario_espn.py`, `servicios/vistas.py`, `api/lector.py`, `config.py`, `config/config.yaml`, `scripts/cerrar_pendientes_solo_mercado.py`, `docs/decisiones.md`, `docs/operacion.md`, `tests/test_resultados_solo_mercado.py`, `tests/test_mercado.py`, `tests/arquitectura_linea_base.json` | no lleva |
 | T26 | `claude/t26-captura-sin-cruces` | Captura de cuotas por texto | `servicios/captura.py`, `config/config.yaml`, `docs/decisiones.md`, `docs/operacion.md`, `tests/test_captura.py`, `tests/test_integracion.py` | no lleva |
 
 Durante la remodelación, las tareas se juntan en la rama `remodelacion` y llegan a `main` por PR, un lote a la vez.

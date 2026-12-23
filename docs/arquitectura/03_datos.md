@@ -113,7 +113,8 @@ Notas:
   apuntan a `equipos` (`TABLAS_EQUIPO`) y borra el sobrante. Es la única excepción aceptada a «un dueño por tabla» y la prueba
   no la ve, porque el nombre de la tabla es una variable. Una tabla nueva con llave hacia `equipos` va en esa lista o, si es
   inmutable, en `NO_SE_MUEVEN`; `tests/test_normalizacion.py` falla si falta. No se pierde ninguna fila: lo que el otro equipo
-  ya tiene, y los parámetros de una versión del modelo, se quedan en el duplicado, que entonces no se borra.
+  ya tiene, y los parámetros de una versión del modelo, se quedan en el duplicado, que entonces no se borra. Lo que ya estaba mal
+  guardado se corrige con `scripts/corregir_catalogo.py`, que solo aplica una lista leída antes por una persona.
 - **Bajas con historial.** `bajas_partido` conserva lo que se sabía a cada hora: una baja que cambia o desaparece no se borra,
   se retira (`retirada_en`). `partido_id` solo lo llevan las vigentes; el partido de cualquiera está en
   `captura_partido_id`. Se leen con `servicios/alineaciones.py::bajas_confirmadas`, que recibe la hora y nunca devuelve una

@@ -977,3 +977,25 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   entrada que repite otro con `*` se descarta. El aviso nombra las primeras 5 entradas y dice cuántas más hay. Los espacios duros y los caracteres
   invisibles que se pegan desde una página se limpian solos.
 * **Para quitarla:** la versión anterior de la app funciona con la base ya migrada. Ve solo las bajas vigentes y no toca el registro.
+
+### 2026-12-22 (p) · Corrección única de los equipos ya guardados
+
+* **Problema:** las reglas de nombres de (f) y (k) valen para lo que llega. Lo que ya estaba guardado seguía mal: clubes de la Liga MX Femenil
+  repartidos en varios equipos, la Champions femenil con los clubes varoniles, y clubes repetidos entre su liga y una competición «solo mercado».
+* **Solución:** `scripts/corregir_catalogo.py`, que se corre una vez en cada base. Sin `--aplicar` solo muestra la lista. Para guardarla hay que darle
+  la huella de esa lista: si cambió algo desde que se leyó, no guarda nada.
+* **Es un guion y no una migración** porque una fusión no se deshace: la lista la aprueba una persona. Va por nombre y liga, no por id, y así sirve en
+  cualquier copia de la base; de paso hace lo que la migración 015 solo hizo en una.
+* **La lista de clubes es explícita** y está en el guion. No va en `config/alias_equipos.yaml`, porque la app funde sola al arrancar lo que dice esa
+  tabla, y eso sería antes de aprobar la lista.
+* **Lo que no cambia:** cuotas, predicciones, picks, boletos y parámetros de los modelos. Cada partido conserva su id, su localía y su marcador. Un
+  equipo fundido con parámetros se queda vacío. Los ids no se listan aquí: quedan en la bitácora (`acciones_admin`, acción `corregir_catalogo`), con los
+  equipos que tenía cada partido, y cambian de una base a otra.
+* **Lo que no cuadra no se toca:** un partido que ya está repetido, o dos equipos que jugaron a la vez. Si un club tiene dos partidos casi juntos en
+  la Champions femenil, uno es de otro club y la base no dice cuál: el guion lo pregunta y se le contesta con `--es-de`.
+* **Una respuesta equivocada se corrige con el mismo guion.** Los `--es-de` de una orden se miran juntos: cada club se revisa con los partidos que
+  tendría al final, y así dos pueden intercambiarse. Lo contestado queda en la bitácora y se vuelve a mostrar en cada corrida.
+* **América Mineiro es America MG.** Lo que no se une es con Atlético-MG, a quien se parece más por el nombre.
+* **ESPN ya da los resultados de la Champions femenil** (`uefa.wchampions`). Se puede activar antes o después del guion: ESPN no crea partidos, y sus
+  nombres llevan «Femenil» antes de buscarse, así que no encuentran a un club varonil.
+* **Tabla de nombres de la Femenil:** dos canónicos no eran el nombre de ningún equipo (Guadalajara y Pumas). Ahora sí, y una prueba lo cuida.
