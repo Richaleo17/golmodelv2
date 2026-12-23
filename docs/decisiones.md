@@ -924,3 +924,21 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   decide si la versión sirve. Se guarda como fila nueva con `calibrado_con = no_calibrado` y su resultado en `resultado_json.en_sombra`: el código
   anterior no la carga si se regresa a él, y la copia a Render solo la lleva con `--sombra`.
 * **Datos ya guardados:** no se tocan. Cada decisión conserva la versión con la que se calculó.
+
+### 2026-12-22 (m) · Las cuotas de cierre como servicio
+
+* **Motivo:** el proceso de cierre terminaba con un fallo de conexión y nadie lo volvía a lanzar. Además guardaba toda la vuelta junta al final, con la
+  hora en que empezó, y durante un despliegue los dos contenedores consultaban los mismos partidos.
+* **Uno a la vez:** cada vuelta corre bajo su candado (727120). Con dos contenedores la hace el que lo tenga; si su sesión muere, lo toma el otro.
+* **Cada cierre por separado:** se reclama, se consulta y se guarda, sin transacción abierta mientras contesta el proveedor. El intento se cuenta al
+  reclamar. Si el proceso muere ahí, otra vuelta retoma el cierre pasado un minuto, y nunca se consulta más de `cierre.reintentos` veces. La marca del
+  reclamo usa columnas que ya existían (`intentos`, `ultimo_error` y `actualizado_en`): no lleva migración.
+* **La hora del sello es la de su propia respuesta.** Una que llega más de un minuto después del inicio no se guarda; las demás sí.
+* **Proveedor con errores:** tras dos seguidos se corta la vuelta y los que faltan esperan a la siguiente, sin perder un intento. Así una falla de menos
+  de un minuto ya no lo pausa 15 minutos. Si dura más, la pausa sigue igual (invariante 9) y esos cierres se pierden.
+* **`cierre.reintentos` sigue en 3.** Corrige lo que decía la entrada del 2026-12-21: con respuestas vacías, un cuarto intento sí consultaría.
+* **Quién lo relanza:** `scripts/arranque_nube.sh`, a los 10 s, y dice con qué código terminó. Si dura menos de un minuto una y otra vez, la espera se
+  duplica hasta 160 s.
+* **Al apagarse el contenedor**, el guion avisa a los dos procesos y los espera. El de cierre termina el partido que va a la mitad. Los dos vacían su
+  cola de llamadas sin anotar; lo que el de cierre no pueda guardar queda en el registro del servidor.
+* **Datos ya guardados:** no se tocan.

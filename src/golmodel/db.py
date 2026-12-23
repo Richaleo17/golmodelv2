@@ -13,6 +13,7 @@ TIPOS_FUTBOL = ("actualizar_todo", "solo_cuotas", "solo_alineaciones", "recalcul
 # Tipo de `ejecuciones` -> su candado
 CANDADOS = {**dict.fromkeys(TIPOS_FUTBOL, CLAVE_BLOQUEO),
             "nfl": 727_110, "nba": 727_111, "tenis": 727_112, "tenis_calendario": 727_112, "parlays_registro": 727_113}
+CLAVE_CIERRE = 727_120    # el proceso de cuotas de cierre, que no deja fila en `ejecuciones`
 
 
 class Ocupado(Exception):

@@ -105,7 +105,6 @@ baja:
 | Archivo | `.execute(` hoy | Objetivo |
 |---|---|---|
 | `jobs/automatico.py` | 8 | 0: la agenda pasa a `servicios/agenda.py` y las escrituras a `repositorio.py` |
-| `jobs/cierre.py` | 3 | 0: la lógica pasa a `servicios/cierre.py` |
 
 `api/main.py` tiene 31 rutas y ese es su tope; las demás se mueven a su tema al tocarlas. **Las rutas nuevas van en
 `api/rutas/<tema>.py`**: el archivo define `agregar(ruta, servicio, conexion)`, y

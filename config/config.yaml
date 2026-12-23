@@ -54,8 +54,8 @@ frescura:
 cierre:
   minutos_antes: 5
   solo_partidos_con_picks: false  # plan 20K: cierre de TODOS los partidos (CLV y calibración de α por liga); antes solo con picks
-  reintentos: 3                   # fallos (uno por minuto) con los que un cierre queda 'fallido'. Tres caben antes del inicio, y al
-                                  # tercer error seguido la cadena ya pausa al proveedor 15 min: un cuarto intento no lo consultaría
+  reintentos: 3                   # intentos (uno por minuto) con los que un cierre sin cuota queda 'fallido'. Tres caben antes del inicio. Es
+                                  # el tope de consultas por partido: tras una respuesta vacía, un cuarto intento sí volvería a consultar
 # Segundo modelo de fútbol (modelos/elo_clubes.py): Elo de clubes en ensamble con Dixon-Coles para el 1X2. Se decide en la
 # calibración semanal: w elegido en el primer 60% de la ventana walk-forward y validado en el último 40%; se activa solo si
 # mejora el log loss y solo en las ligas donde mejora. Experimento 8 ligas europeas (2024/25): DC 0.9773 → ensamble 0.9731.

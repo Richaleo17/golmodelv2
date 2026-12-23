@@ -28,8 +28,7 @@
     ],
     "R6": [],
     "R7": {
-      "jobs/automatico.py: .execute(": 8,
-      "jobs/cierre.py: .execute(": 3
+      "jobs/automatico.py: .execute(": 8
     },
     "R8": [],
     "R9": [],
@@ -71,7 +70,6 @@
       "ingesta/proveedores/thesportsdb.py: .date() sin zona": 2,
       "ingesta/proveedores/understat.py: .date() sin zona": 2,
       "integracion/mercados_extendidos.py: .date() sin zona": 2,
-      "jobs/cierre.py: .date() sin zona": 2,
       "motor_nba/servicio.py: .date() sin zona": 1,
       "motor_tenis/datos.py: .date() sin zona": 2,
       "motor_tenis/servicio.py: .date() sin zona": 4,

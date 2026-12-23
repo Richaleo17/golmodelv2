@@ -24,7 +24,7 @@ flowchart TB
   subgraph Render["Render (producción) · despliega main cuando pasan las pruebas"]
     subgraph C1["Servicio principal · un contenedor"]
       INI["1. scripts/iniciar_nube.py<br/>deja la base al día y termina; si falla, nada arranca"]
-      W["2. proceso: golmodel.jobs.cierre<br/>cuotas de cierre"]
+      W["2. proceso: golmodel.jobs.cierre<br/>cuotas de cierre; si termina, el guion lo relanza"]
       subgraph U["3. proceso: uvicorn golmodel.api.main:app"]
         API["API + PWA en /app/"]
         AUTO["hilo golmodel-auto<br/>decide qué actualizar"]
@@ -113,7 +113,7 @@ flowchart LR
   PRED --> PAN["servicios/sugerencias::panel<br/>calcula al leer"]
   PAN --> PWA["PWA"]
   PR --> CP[("cierres_programados")]
-  CP --> W["jobs/cierre<br/>cuota de cierre antes del inicio"]
+  CP --> W["servicios/cierre<br/>cuota de cierre antes del inicio"]
   W --> R
   R --> LQ["servicios/liquidacion<br/>resultado confirmado → CLV"]
 ```
@@ -125,7 +125,7 @@ flowchart LR
   cuál quedó sin predicción nueva (`servicios/vistas.py::estado`).
 - Las pantallas **calculan al leer**: `servicios/sugerencias.py::panel` arma confianza, cuota mínima y mosaicos en cada
   petición; eso no se guarda.
-- Fuera del pipeline escriben el proceso de cierre (`jobs/cierre.py::procesar_pendientes`), el registro de parlays del
+- Fuera del pipeline escriben el proceso de cierre (`servicios/cierre.py::procesar_pendientes`), el registro de parlays del
   hilo automático (`jobs/automatico.py::_registrar_parlays`), la captura manual (`servicios/captura.py`) y algunas rutas
   de la API ([03_datos.md](03_datos.md)).
 
