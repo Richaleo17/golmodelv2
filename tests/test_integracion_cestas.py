@@ -454,6 +454,50 @@ from tests.test_integracion import AHORA as AHORA_BD, cargado, cfg, dsn  # noqa:
 from golmodel import db  # noqa: E402
 
 
+# ------------------------------------------------------------------ el cierre: referencia para medir el ancho, nunca una pierna
+
+def _con_cierre(mundo, factor=1.0, quitar=()):
+    """Las mismas cuotas más un cierre por partido (al inicio), con el precio del local multiplicado por `factor`."""
+    d, pool, cu = mundo
+    c = cu[~cu["seleccion"].isin(quitar)].assign(tipo="cierre")
+    c["cuota"] = np.where(c["seleccion"] == "1X2:1", c["cuota"] * factor, c["cuota"])
+    c["capturada_en"] = c["partido_id"].map(d.set_index("partido_id")["inicio"])
+    c["id"] += int(cu["id"].max())
+    return pd.concat([cu.assign(tipo="prepartido"), c], ignore_index=True)
+
+
+def test_el_cierre_solo_da_la_referencia_y_no_cambia_las_cestas(mundo, cfgs, base):
+    from golmodel.modelos.devig import quitar_margen
+    cu = _con_cierre(mundo, 1.05)
+    r = _run(mundo, cfgs, cu=cu)
+    assert base.referencias == () and r.cestas == base.cestas and r.meta == base.meta and r.piernas_dia == base.piernas_dia
+    ids = {pm.partido_id for m in r.meta for pm in m.piernas}
+    assert {x.pierna.partido_id for x in r.referencias} >= ids and len(r.referencias) == 2 * len({x.pierna.partido_id for x in r.referencias})
+    piernas = {(ph.partido_id, ph.lambda_local, ph.lambda_visitante, ph.peso_efectivo_local) for c in r.cestas for ph in c.piernas}
+    for x in r.referencias:
+        filas = cu[(cu["partido_id"] == x.pierna.partido_id) & (cu["tipo"] == "cierre")].set_index("seleccion")["cuota"]
+        grupo = ("1X2:1", "1X2:X", "1X2:2") if x.pierna.selecciones == ("1X2:1",) else ("OU:2.5:over", "OU:2.5:under")
+        assert x.p_ref == pytest.approx(quitar_margen([filas[s] for s in grupo], cfgs[0]["mercado"]["metodo_devig"])[0], rel=1e-12)
+        assert x.pierna.selecciones[0] == grupo[0]
+        if x.pierna.partido_id in ids:                                       # las mismas λ y pesos que las piernas de las cestas
+            assert (x.pierna.partido_id, x.pierna.lambda_local, x.pierna.lambda_visitante, x.pierna.peso_efectivo_local) in piernas
+
+
+def test_sin_todas_las_cuotas_del_mercado_no_hay_referencia(mundo, cfgs):
+    r = _run(mundo, cfgs, cu=_con_cierre(mundo, quitar=("1X2:X",)))
+    assert r.referencias and {x.pierna.selecciones for x in r.referencias} == {("OU:2.5:over",)}
+
+
+def test_la_referencia_respeta_el_peso_minimo_de_produccion(mundo, cfgs):
+    v2, v3 = cfgs[0], copy.deepcopy(cfgs[1])
+    todas = _run(mundo, cfgs, cu=_con_cierre(mundo)).referencias
+    pesos = sorted(min(x.pierna.peso_efectivo_local, x.pierna.peso_efectivo_visitante) for x in todas)
+    v3["dependencia"]["peso_min"] = pesos[len(pesos) // 2]
+    r = _run(mundo, (v2, v3), cu=_con_cierre(mundo))
+    assert r.referencias == tuple(x for x in todas if min(x.pierna.peso_efectivo_local, x.pierna.peso_efectivo_visitante) >= v3["dependencia"]["peso_min"])
+    assert 0 < len(r.referencias) < len(todas)
+
+
 @pytest.fixture
 def conn_bd(dsn, cargado):  # noqa: F811
     c = db.conectar(dsn)
@@ -477,6 +521,19 @@ def test_bd_real_construye_cestas_y_coincide_con_la_funcion_pura(conn_bd, cfg, c
     assert len(pool) > 0 and set(cu["seleccion"]) <= {"1X2:1", "1X2:X", "1X2:2", "OU:2.5:over", "OU:2.5:under"}
     for m in r.meta:
         assert m.ventana_t >= desde and all(pm.cuota_capturada_en <= m.t_dia for pm in m.piernas)
+
+
+def test_bd_real_el_cierre_guardado_llega_como_referencia(conn_bd, cfg, cfgs):
+    desde, hasta = _ventana_bd()
+    sin = ch.construir_cestas_historicas(conn_bd, desde, hasta, cfg, cfgs[1], casa="pinnacle", semilla=5)
+    pid = sin.meta[0].piernas[0].partido_id
+    for sel, cuota in (("OU:2.5:over", 1.90), ("OU:2.5:under", 1.90)):
+        conn_bd.execute("INSERT INTO cuotas (partido_id, casa_id, seleccion, cuota, tipo, fuente, capturada_en, lote) "
+                        "SELECT p.id, c.id, %s, %s, 'cierre', 'manual', p.inicio, gen_random_uuid() FROM partidos p, casas_apuestas c WHERE p.id = %s AND c.clave = 'pinnacle'",
+                        (sel, cuota, pid))
+    con = ch.construir_cestas_historicas(conn_bd, desde, hasta, cfg, cfgs[1], casa="pinnacle", semilla=5)
+    assert con.cestas == sin.cestas and [x for x in con.referencias if x not in sin.referencias] == [x for x in con.referencias if x.pierna.partido_id == pid]
+    assert [(x.pierna.selecciones, x.p_ref) for x in con.referencias if x.pierna.partido_id == pid] == [(("OU:2.5:over",), pytest.approx(0.5))]
 
 
 def test_bd_real_la_casa_es_un_parametro_explicito_sin_fallback(conn_bd, cfg, cfgs):

@@ -26,15 +26,6 @@ SEMILLA = {
     ("ligas", "codigo"): ("EPL", "SA", "MX1", "MLS", "BR1", "LL", "BUN", "L1", "ERE", "BEL", "POR", "MXF"),
     ("casas_apuestas", "clave"): ("pinnacle", "bet365", "promedio", "maximo", "manual"),
 }
-# El texto del error de conexión trae el servidor y el usuario, y a veces un trozo de la clave: se dice el motivo, no el texto.
-MOTIVOS = (
-    ("password authentication failed", "la base rechazó el usuario o la clave"),
-    ("does not exist", "no existe esa base o ese usuario"),
-    ("failed to resolve host", "no se encontró el servidor"),
-    ("refused", "nadie contesta en ese servidor y puerto"),
-    ("timeout", "no contestó a tiempo"),
-    ("starting up", "la base está arrancando"),
-)
 
 
 def _pendientes(conn: psycopg.Connection) -> list[str]:
@@ -64,7 +55,7 @@ def _intentar(destino: str) -> tuple[str, float, bool] | None:
     try:
         conn = db.conectar(destino)
     except (psycopg.Error, OSError, ValueError) as e:
-        motivo = next((m for texto, m in MOTIVOS if texto in str(e)), f"{type(e).__name__}; revisa DATABASE_URL")
+        motivo = next((m for texto, m in db.MOTIVOS if texto in str(e)), f"{type(e).__name__}; revisa DATABASE_URL")
         return f"no se pudo conectar a la base: {motivo}", ESPERA_BASE_S if isinstance(e, psycopg.OperationalError) else 0, False
     with contextlib.closing(conn):
         try:

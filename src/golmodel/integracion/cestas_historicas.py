@@ -15,6 +15,8 @@ Garantías (cada una con test y mutante):
   Sigue sin filtrar por aprobación; solo reparte las cestas por el rango de probabilidad.
 * **Anuladas/pendientes NO se descartan en silencio:** `CestaHistorica` solo representa `gano: bool`, así que una cesta con
   pierna anulada o sin resolver queda en `excluidas` (con su meta) y se cuenta. Desviación documentada de "incluidas anuladas".
+* **El cierre solo es referencia.** Las cuotas `cierre` de `casa` nunca forman piernas: dan la probabilidad sin margen contra la que se mide el ancho
+  (`referencias`). Las selecciones son fijas (`SELECCIONES_REFERENCIA`), para no elegirlas por lo que dice el modelo.
 
 Decisiones de traducción (no son reglas de modelo): el modelo histórico usa los hiperparámetros iniciales de `config.yaml`
 (`decaimiento_xi_inicial`, `w_xg_inicial`, `l2_lambda_inicial`, sin prior de ascendidos, sin recalibración semanal);
@@ -34,11 +36,13 @@ from golmodel import repositorio as repo
 from golmodel.backtest.calibracion_tickets import CestaHistorica, PiernaHistorica
 from golmodel.cerebro2.metacalibracion import resolver_ticket
 from golmodel.modelos.calibracion_mercado import segmento_de
+from golmodel.modelos.devig import quitar_margen
 from golmodel.modelos.dixon_coles import ModeloDC, ajustar
-from golmodel.modelos.mercados import APTAS_PARLAY, probabilidad
+from golmodel.modelos.mercados import APTAS_PARLAY, GRUPO_DE, GRUPOS, probabilidad
 from golmodel.servicios.modelo import _rho_prior
 
 TIPOS_CUOTA = ("apertura", "prepartido", "actual")
+SELECCIONES_REFERENCIA = ("1X2:1", "OU:2.5:over")
 RESULTADOS = ("gano", "perdio", "anulada", "pendiente")
 
 
@@ -75,19 +79,29 @@ class PiernaDia:
 
 
 @dataclass(frozen=True)
+class ReferenciaCierre:
+    """Una pierna con λ del modelo (sin ver el partido) y la probabilidad del cierre sin margen."""
+    t_dia: datetime
+    pierna: PiernaHistorica
+    p_ref: float
+
+
+@dataclass(frozen=True)
 class ResultadoCestas:
     cestas: tuple[CestaHistorica, ...]       # solo las resueltas (gano True/False); paralelas a `meta`
     meta: tuple[MetaCesta, ...]
     excluidas: tuple[MetaCesta, ...]         # anuladas o pendientes: contadas, nunca borradas en silencio
     omisiones: dict                          # motivo -> n (partidos o días no usados)
     piernas_dia: tuple[PiernaDia, ...] = ()  # prueba B: mejor pierna de cada partido resuelto del período (independiente de las cestas muestreadas)
+    referencias: tuple[ReferenciaCierre, ...] = ()  # para ajustar el ancho: vacío si no hay cierre
 
 
 # --------------------------------------------------------------------- lectura (SQL; sin lógica)
 
 def leer_historico(conn, desde: datetime, hasta: datetime, casa: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """(df_modelo, pool, cuotas). `df_modelo` = historial completo en el formato del modelo (el ajuste filtra por corte);
-    `pool` = TODOS los partidos de [desde, hasta) con cualquier estado (incluye anulados); `cuotas` = de `casa`."""
+    `pool` = TODOS los partidos de [desde, hasta) con cualquier estado (incluye anulados); `cuotas` = de `casa`, con su `tipo`
+    (las de `cierre` solo sirven de referencia)."""
     df_modelo = repo.historial(conn)
     filas = conn.execute("""
         SELECT p.id AS partido_id, p.inicio, l.codigo AS liga, p.local_id::text AS local, p.visitante_id::text AS visitante,
@@ -101,9 +115,9 @@ def leer_historico(conn, desde: datetime, hasta: datetime, casa: str) -> tuple[p
         pool["inicio"] = pd.to_datetime(pool["inicio"], utc=True)
     ids = [int(x) for x in pool["partido_id"]] if not pool.empty else []
     q = conn.execute("""
-        SELECT q.partido_id, q.seleccion, q.cuota, q.capturada_en, q.id FROM cuotas q JOIN casas_apuestas c ON c.id = q.casa_id
-        WHERE c.clave = %s AND q.tipo = ANY(%s) AND q.partido_id = ANY(%s)""", (casa, list(TIPOS_CUOTA), ids)).fetchall()
-    cuotas = pd.DataFrame(q, columns=["partido_id", "seleccion", "cuota", "capturada_en", "id"])
+        SELECT q.partido_id, q.seleccion, q.cuota, q.capturada_en, q.id, q.tipo FROM cuotas q JOIN casas_apuestas c ON c.id = q.casa_id
+        WHERE c.clave = %s AND q.tipo = ANY(%s) AND q.partido_id = ANY(%s)""", (casa, [*TIPOS_CUOTA, "cierre"], ids)).fetchall()
+    cuotas = pd.DataFrame(q, columns=["partido_id", "seleccion", "cuota", "capturada_en", "id", "tipo"])
     if not cuotas.empty:
         cuotas["cuota"] = cuotas["cuota"].astype(float)
         cuotas["capturada_en"] = pd.to_datetime(cuotas["capturada_en"], utc=True)
@@ -181,6 +195,18 @@ def muestrear_dia(info: dict, pids: list[int], rng: np.random.Generator, tamanos
     return sorted(salida, key=lambda x: (x[3], tuple((pm.partido_id, pm.selecciones) for _, pm in x[0])))
 
 
+def _p_cierre(cierres: pd.DataFrame, partido_id: int, metodo_devig: str) -> dict[str, float]:
+    """{selección de referencia: su p del cierre sin margen}, solo de los mercados con todas sus cuotas."""
+    q = cierres[cierres["partido_id"] == partido_id].sort_values(["seleccion", "capturada_en", "id"]).groupby("seleccion").tail(1)
+    cuota = dict(zip(q["seleccion"], q["cuota"].astype(float)))
+    out = {}
+    for s in SELECCIONES_REFERENCIA:
+        grupo = GRUPOS[GRUPO_DE[s]]
+        if all(cuota.get(x, 0.0) > 1.0 for x in grupo):
+            out[s] = float(quitar_margen([cuota[x] for x in grupo], metodo_devig)[grupo.index(s)])
+    return out
+
+
 def construir_cestas(df_modelo: pd.DataFrame, pool: pd.DataFrame, cuotas: pd.DataFrame, cfg_v2: dict, cfg_v3: dict, *,
                      desde: datetime, hasta: datetime, semilla: int) -> ResultadoCestas:
     if int(semilla) < 0:
@@ -193,6 +219,8 @@ def construir_cestas(df_modelo: pd.DataFrame, pool: pd.DataFrame, cuotas: pd.Dat
     resultados = {int(r.partido_id): (r.estado, None if pd.isna(r.goles_local) else int(r.goles_local),
                                       None if pd.isna(r.goles_visitante) else int(r.goles_visitante))
                   for r in pool.itertuples()}
+    es_cierre = cuotas["tipo"] == "cierre" if "tipo" in cuotas else pd.Series(False, index=cuotas.index)
+    cierres, cuotas = cuotas[es_cierre], cuotas[~es_cierre]
     omisiones: dict[str, int] = {}
 
     def _om(k: str, n: int = 1):
@@ -202,6 +230,7 @@ def construir_cestas(df_modelo: pd.DataFrame, pool: pd.DataFrame, cuotas: pd.Dat
     metas: list[MetaCesta] = []
     excluidas: list[MetaCesta] = []
     piernas_dia: list[PiernaDia] = []
+    referencias: list[ReferenciaCierre] = []
     previo: ModeloDC | None = None
     t = pd.Timestamp(desde)
     fin = pd.Timestamp(hasta)
@@ -227,21 +256,24 @@ def construir_cestas(df_modelo: pd.DataFrame, pool: pd.DataFrame, cuotas: pd.Dat
                 if r.local not in modelo.peso_efectivo or r.visitante not in modelo.peso_efectivo:
                     _om("equipo_sin_historial")
                     continue
+                m = modelo.matriz(r.local, r.visitante, gmax=gmax)
+                lam, pesos = (float(m.lambda_local), float(m.lambda_visitante)), (float(modelo.peso_efectivo[r.local]), float(modelo.peso_efectivo[r.visitante]))
+                if not cierres.empty and min(pesos) >= cfg_v3["dependencia"]["peso_min"]:      # los mismos partidos que producción admite
+                    referencias += [ReferenciaCierre(t_dia.to_pydatetime(), PiernaHistorica(r.liga, (r.liga, s), *lam, float(m.rho), (s,), *pesos, pid), p)
+                                    for s, p in _p_cierre(cierres, pid, cfg_v2["mercado"]["metodo_devig"]).items()]
                 q = cuotas[(cuotas["partido_id"] == pid) & (cuotas["capturada_en"] <= t_dia)
                            & cuotas["seleccion"].isin(APTAS_PARLAY)] if not cuotas.empty else cuotas
                 if q.empty:
                     _om("sin_cuotas_asof")
                     continue
                 q = q.sort_values(["seleccion", "capturada_en", "id"]).groupby("seleccion").tail(1)
-                m = modelo.matriz(r.local, r.visitante, gmax=gmax)
                 legs = []
                 for s in q.itertuples():
                     sels = (s.seleccion,)
                     legs.append((PiernaHistorica(
                         liga=r.liga, segmento=segmento_de(r.liga, sels, float(s.cuota), cfg_v3),
-                        lambda_local=float(m.lambda_local), lambda_visitante=float(m.lambda_visitante), rho=float(m.rho),
-                        selecciones=sels, peso_efectivo_local=float(modelo.peso_efectivo[r.local]),
-                        peso_efectivo_visitante=float(modelo.peso_efectivo[r.visitante]), partido_id=pid),
+                        lambda_local=lam[0], lambda_visitante=lam[1], rho=float(m.rho),
+                        selecciones=sels, peso_efectivo_local=pesos[0], peso_efectivo_visitante=pesos[1], partido_id=pid),
                         PiernaMeta(pid, sels, float(s.cuota), s.capturada_en.to_pydatetime(),
                                    float(probabilidad(m, *sels)))))
                 info[pid] = legs
@@ -269,7 +301,7 @@ def construir_cestas(df_modelo: pd.DataFrame, pool: pd.DataFrame, cuotas: pd.Dat
                     cestas.append(CestaHistorica([ph for ph, _ in piernas], bool(gano)))
                     metas.append(meta)
         t = t_sig
-    return ResultadoCestas(tuple(cestas), tuple(metas), tuple(excluidas), omisiones, tuple(piernas_dia))
+    return ResultadoCestas(tuple(cestas), tuple(metas), tuple(excluidas), omisiones, tuple(piernas_dia), tuple(referencias))
 
 
 def construir_cestas_historicas(conn, desde: datetime, hasta: datetime, cfg_v2: dict, cfg_v3: dict, *, casa: str,

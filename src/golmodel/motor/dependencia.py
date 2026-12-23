@@ -12,6 +12,9 @@ REFERENCIA de test (`_probabilidad_conjunta_referencia`, marcado @pytest.mark.sl
 Consume (contrato §2.6): un `FactorSampler` inyectado (de `incertidumbre`), los `τ_i`
 y, por pierna, `(λ_local, λ_visit, ρ, liga, selecciones)`. No reimplementa el muestreo
 de factores. El SGP intra-partido se evalúa por intersección de celdas de la matriz.
+
+Es lo que se MUESTRA mientras `dependencia.modo_ancho` diga `sombra`. Su reemplazo es `dependencia_v2.py`, con las mismas funciones; `dependencia_v2.segun(cfg)`
+da el módulo que toca.
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from golmodel.modelos import incertidumbre as inc
 from golmodel.modelos.incertidumbre import FactorSampler
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import mascara, probabilidad
@@ -29,6 +33,7 @@ from golmodel.modelos.mercados import mascara, probabilidad
 # Dixon-Coles produzca NaN al renormalizar. Se acota a un rango futbolístico sano.
 LAMBDA_MIN, LAMBDA_MAX = 0.02, 12.0
 VERSION = "dependencia-v1"          # identificador de versión del algoritmo (auditoría de tickets)
+VERSION_TAU = inc.VERSION
 GMAX = 10
 _G = np.arange(GMAX + 1)
 _FACT = np.array([math.factorial(k) for k in range(GMAX + 1)], dtype=float)
@@ -57,6 +62,8 @@ class ResultadoConjunta:
     metodo: str                       # 'montecarlo_jerarquico' | 'independencia'
     semilla: int
     n_draws: int
+    lift_incertidumbre: float = 1.0   # los separa `dependencia_v2`; aquí todo el lift sale rotulado como dependencia
+    lift_dependencia: float = 1.0
 
 
 # --------------------------------------------------------------------- núcleo vectorizado
@@ -105,6 +112,15 @@ def _p_pierna_vec(lam_loc: np.ndarray, lam_vis: np.ndarray, rho: float, maskM: n
     return masked / masa
 
 
+def exigir_partidos_distintos(piernas: list[Pierna]) -> None:
+    if not piernas:
+        raise ValueError("probabilidad_conjunta: se requiere al menos una pierna")
+    ids = [p.partido_id for p in piernas]
+    if len(set(ids)) != len(ids):
+        raise ValueError(f"probabilidad_conjunta: partido_id repetido {sorted(i for i in set(ids) if ids.count(i) > 1)}; "
+                         "cada pierna es de un partido distinto (el id fija su flujo de ruido)")
+
+
 def probabilidad_conjunta(piernas: list[Pierna], sampler: FactorSampler, cfg: dict,
                           semilla: int) -> ResultadoConjunta:
     """Conjunta de ganar TODAS las piernas, integrando la incertidumbre de parámetros. La correlación emerge de los
@@ -115,12 +131,7 @@ def probabilidad_conjunta(piernas: list[Pierna], sampler: FactorSampler, cfg: di
     `calibracion_tickets` ajusta/valida sobre exactamente la distribución que `tickets.py` usa en predicción (mismos inputs
     y semilla ⇒ resultado idéntico bit a bit). Exige `partido_id` DISTINTO por pierna: es la clave del ruido idiosincrático,
     y dos piernas con el mismo id compartirían ruido (correlación espuria)."""
-    if not piernas:
-        raise ValueError("probabilidad_conjunta: se requiere al menos una pierna")
-    ids = [p.partido_id for p in piernas]
-    if len(set(ids)) != len(ids):
-        raise ValueError(f"probabilidad_conjunta: partido_id repetido {sorted(i for i in set(ids) if ids.count(i) > 1)}; "
-                         "cada pierna es de un partido distinto (el id fija su flujo de ruido)")
+    exigir_partidos_distintos(piernas)
     S = int(cfg.get("dependencia", {}).get("n_draws", 20000))
     f = factores_compartidos(sampler, [p.liga for p in piernas], S, semilla)
     pares = [p_pierna_sorteos(p, f, semilla) for p in piernas]
@@ -135,7 +146,7 @@ def _resumir(acum: np.ndarray, p_indep: float, q: float, ic: tuple[float, float]
     lift = float(p_media / p_indep) if p_indep > 0 else float("inf")
     error_mc = float(acum.std(ddof=1) / np.sqrt(S)) if S > 1 else 0.0
     metodo = "independencia" if np.allclose(acum, acum[0]) else "montecarlo_jerarquico"
-    return ResultadoConjunta(p_media, cons, float(p_indep), (lo, hi), lift, error_mc, metodo, int(semilla), S)
+    return ResultadoConjunta(p_media, cons, float(p_indep), (lo, hi), lift, error_mc, metodo, int(semilla), S, lift_dependencia=lift)
 
 
 # --------------------------------------------------------------------- caché-friendly (usado por tickets.py)
@@ -150,6 +161,10 @@ class Factores:
     u: dict                           # liga -> (S,) factor de liga
     n_draws: int
     semilla: int
+
+    def actua_en(self, ligas) -> bool:
+        """¿Algún factor compartido mueve a estas ligas? Sin ninguno, sus partidos son independientes."""
+        return bool(self.g[0] != 1.0 or any(self.u[liga][0] != 1.0 for liga in ligas))              # un factor apagado son puros unos
 
 
 def _rng(semilla: int, *claves: int) -> np.random.Generator:
@@ -185,6 +200,15 @@ def p_pierna_sorteos(p: Pierna, f: Factores, semilla: int) -> tuple[np.ndarray, 
     arr = _p_pierna_vec(lam_loc, lam_vis, p.rho, maskM)
     p_indep = float(_p_pierna_vec(np.array([p.lambda_local]), np.array([p.lambda_visitante]), p.rho, maskM)[0])
     return arr, p_indep
+
+
+def tau(c: float, peso_efectivo: float, cfg: dict) -> float:
+    return inc.tau_idiosincratico(c, peso_efectivo)
+
+
+def cota(pierna: Pierna, arr: np.ndarray, p: float, q: float) -> float:
+    """p conservadora de una pierna: el cuantil q de sus sorteos."""
+    return float(np.quantile(arr, q))
 
 
 def resumir_conjunta(arrays: list[np.ndarray], p_indeps: list[float], cfg: dict, semilla: int) -> ResultadoConjunta:

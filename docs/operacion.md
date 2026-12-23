@@ -213,7 +213,7 @@ En **🎯 Qué meter → 🎫 Tickets**: las 3 combinaciones MÁS probables de 5
 **CRS en el modelo:** sigue vetando las selecciones del favorito con CRS ≥ 70 y baja la confianza, y con ella el lugar de sus jugadas en la lista. La probabilidad mostrada NO se altera (modo sombra); el criterio para proponer ese cambio, y otro que espera la aprobación del dueño, están en `docs/v3_umbrales_prerregistro.md` §2.15. La **fatiga** se mide con los partidos guardados del equipo en su liga y en sus copas. Si la app no sigue todas las copas de esa liga (hoy solo LaLiga y, buena parte del año, Liga MX están completas), un partido conocido puede sumar fatiga, pero no se da por descansado al favorito: la señal queda sin medir. La lista de copas (`crs.copas` en la config) se revisa cada temporada.
 
 ## 14. Desplegar en la nube (Render) para consultarlo fuera de casa
-Render sirve **la PWA y la API** (`https://<tu-servicio>.onrender.com/app/`, y `/` redirige ahí) con contraseña; el worker de cierre corre en el mismo contenedor. Streamlit ya no se expone en Render (sigue en tu computadora con `docker compose`).
+Render sirve **la PWA y la API** (`https://<tu-servicio>.onrender.com/app/`, y `/` redirige ahí) con contraseña; el worker de cierre corre en el mismo contenedor. Si el worker termina, se relanza solo: en **Logs**, busca `cierre: el proceso terminó` para ver cuándo y con qué código. Streamlit ya no se expone en Render (sigue en tu computadora con `docker compose`).
 Si ya tienes el servicio `golmodelv2` y la base `golmodel-db` creados (no se crea nada nuevo ni se paga de más):
 1. **Rama:** el servicio sigue `main`. Un cambio llega ahí por pull request, y Render lo despliega solo cuando pasan **todas** las comprobaciones de GitHub de ese commit (`pruebas`, `rapida` y `arquitectura`). Si una queda en rojo, sigue corriendo la versión anterior.
 2. **Variables** (Environment del servicio, **nunca en el chat ni en el repo**): `APP_PASSWORD` (admin), `APP_VIEWER_PASSWORD` (solo consulta), `APP_SECRET` (**obligatoria**: la llave que firma las sesiones, un valor al azar de **16 caracteres o más**, como el que da `openssl rand -hex 32`; si alguna vez pegaste un enlace con `?s=admin…` en un chat, **rota `APP_SECRET`**: invalida esos enlaces), `API_FOOTBALL_KEY`, `ODDS_API_KEY`, `FOOTBALL_DATA_ORG_KEY` y `ANTHROPIC_API_KEY` (lectura de capturas en Cuotas; opcional `ANTHROPIC_MODEL`). Sin `APP_PASSWORD`, sin `APP_SECRET` o con una de menos de 16 caracteres la API responde 503 a propósito: la pantalla de acceso y el log del servicio («ACCESO CERRADO») dicen cuál revisar. Para ver el largo de la tuya sin mostrarla, en la pestaña Shell: `printenv APP_SECRET | tr -d '\n' | wc -c`. En Render, `UI_BIND` nunca abre la app sin contraseña.
@@ -226,6 +226,7 @@ Si ya tienes el servicio `golmodelv2` y la base `golmodel-db` creados (no se cre
    - Pon ese número en `config/config.yaml`, `acceso.proxies_confiables`, y despliega (o pide el cambio diciendo solo el número).
    - Comprueba en **Datos → Accesos** que tus dos entradas más recientes muestran la IP de la red de cada una (la que da cualquier página de «cuál es mi IP»). Después, con datos móviles escribe 6 veces una clave incorrecta y entra desde tu WiFi: debe dejarte entrar.
    - Si algo no coincide, regresa el valor a `null`: el freno vuelve a contar en conjunto, como antes de medir.
+7. **Si la app dice que una consulta tardó demasiado o que otro proceso está cambiando los datos** (503), vuelve a intentarlo. Si se repite, busca en **Logs** `la base tardó de más`: dice la ruta y el tipo. `QueryCanceled` es una consulta de más de 120 s; `LockNotAvailable`, un dato ocupado más de 10 s; `SinRespuesta`, la base no contesta (revisa `golmodel-db`). Los límites están en `config/config.yaml`, `db.limites`.
 Notas: el plan `starter` y el de la base son de pago pero ya los tienes; el gratuito duerme el servicio y apaga el worker. Datos reales = tus llaves corriendo allá.
 
 ## 15. Navegación, diagnóstico y validaciones
@@ -370,3 +371,31 @@ Lleva la estructura completa, pero `usuarios_app` y `accesos_app` van vacías, i
 | Fecha | Respaldo | Tamaño | Tardó | Resultado |
 |---|---|---|---|---|
 | | | | | |
+
+## 19. Ancho de los tickets en sombra: comparar y activar
+La app calcula cada ticket dos veces: con el método de siempre, que es el que ves, y con el nuevo (`motor/dependencia_v2.py`), que solo se guarda. Lo decide `dependencia.modo_ancho` en `config/v3_umbrales.yaml`: `sombra` o `activo`.
+
+**1. Calcular el ancho nuevo** (en tu Mac, con cierres históricos en la base): `docker compose run --rm api python scripts/backtest_oos.py --desde 2022-08-01 --hasta 2025-06-30 --casa pinnacle --datos-reales`. El reporte trae la prueba C (cobertura contra el cierre). Si las tres pruebas pasan, la versión queda guardada en sombra. Para llevarla a Render: `bash scripts/copiar_calibracion_a_render.sh --sombra`. Mientras no haya una, la comparación usa la calibración vigente y solo mide el cambio de método. Una corrida con cierres ya no renueva la calibración vigente: esa solo sale de un período sin cierres en la base.
+
+**2. Comparar una semana.** Un renglón por día, con la última decisión: piernas que pasan los filtros, tamaño, cota, stake y dictamen de cada método.
+```sql
+SELECT DISTINCT ON (payload->>'dia') payload->>'dia' AS dia,
+       payload->'auditoria'->>'n_piernas_elegibles' AS piernas_hoy, s->>'n_piernas_elegibles' AS piernas_nuevo,
+       payload->'ticket'->>'n' AS n_hoy, s->'ticket'->>'n' AS n_nuevo,
+       round((payload->'ticket'->>'p_conservadora')::numeric, 4) AS cota_hoy, round((s->'ticket'->>'p_conservadora')::numeric, 4) AS cota_nuevo,
+       payload->'ticket'->>'stake_u' AS stake_hoy, s->'ticket'->>'stake_u' AS stake_nuevo,
+       s->>'estado' AS dictamen_nuevo, s->>'c_global' AS c_nuevo, s->>'error' AS error
+FROM golmodel.auditoria_decisiones, LATERAL (SELECT payload->'sombra_ancho' AS s) x
+WHERE componente = 'tickets' AND payload ? 'sombra_ancho'
+ORDER BY payload->>'dia', id DESC;
+```
+Y por probabilidad de la pierna, cuánto cambia la cota:
+```sql
+SELECT round((p->>'p')::numeric, 1) AS p, count(*) AS piernas, round(avg((p->>'p_conservadora')::numeric - (p->>'p_conservadora_hoy')::numeric), 4) AS cambio
+FROM golmodel.auditoria_decisiones, LATERAL jsonb_array_elements(payload->'sombra_ancho'->'piernas') p
+WHERE componente = 'tickets' AND p->>'p_conservadora' IS NOT NULL AND p->>'p_conservadora_hoy' IS NOT NULL
+GROUP BY 1 ORDER BY 1;
+```
+Los boletos y las soñadoras no se guardan: busca `sombra_ancho` en el log del servicio.
+
+**3. Activar.** Solo si la versión en sombra pasó sus tres pruebas, hubo una semana de renglones sin `error` y estás de acuerdo con los días en que el ticket cambia. Se cambia `modo_ancho: activo` por pull request. Desde ese despliegue: manda la versión en sombra más reciente, un partido con menos historial que `peso_min` se omite, y la conjunta de un boleto sin factores compartidos es igual a «si fueran independientes». Para regresar, `modo_ancho: sombra`: vuelve el calibrador anterior y no hay que borrar nada.

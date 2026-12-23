@@ -2,7 +2,7 @@
 
 - Estado: aprobado · política provisional (pendiente de validación OOS). **Excepción:** el criterio nuevo de §2.15 (v0.16) es una propuesta
   pendiente de aprobación del dueño; mientras tanto rige el anterior
-- Versión: v0.15.2 (aprobada) · v0.16 (propuesta en §2.15)
+- Versión: v0.15.2 (aprobada) · v0.16 (propuesta en §2.15) · v0.17 (§2.17, solo para la versión en sombra)
 - Fecha: 2026-11-10
 - Autor(es): equipo V3
 - Depende de: `v3_dependencia_diseno.md`, `v3_incertidumbre_diseno.md`, `v3_tickets_objetivo_diseno.md`, `v3_cerebro2_diseno.md`
@@ -619,6 +619,18 @@ escribe primero el código que la lee.
 
 Se crearon, con el valor que el código ya usaba: la sección `incertidumbre` y `calibracion_tickets.sigma_g` / `sigma_liga` (0.0).
 
+### 2.17 Prueba C: cobertura contra el cierre (v0.17, 2026-12-22) — fijada antes de correrla
+
+Solo para la versión cuyo ancho se ajusta contra el cierre sin margen (`v3_incertidumbre_diseno.md`, decisiones 17 a 19). En el test de todos los
+folds juntos, cada uno con el peso de sus piernas:
+
+| Umbral | Valor | De dónde sale |
+|---|---|---|
+| `cobertura_cierre.q_min`, `q_max` | 0.72, 0.78 | 1 − q = 0.75, con ±0.03 |
+| `cobertura_cierre.ic95_min`, `ic95_max` | 0.93, 0.97 | 0.95, con ±0.02 |
+
+Fuera de rango es `no_superados`; sin cierre en el test, `no_evaluable`. Se suma a A y B: ninguna se relaja.
+
 ## 3. Alternativas descartadas
 
 - **Presentar estos números como finales:** no hay datos para validarlos en esta sesión; son provisionales.
@@ -668,3 +680,4 @@ Se crearon, con el valor que el código ya usaba: la sección `incertidumbre` y 
 | v0.15.1 | 2026-11-10 | §2.14: modo «Operativo (Beta)» (interruptor manual, apagado por defecto): sin techo `CON_RESERVAS` solo con calibración `oos_real` vigente, `modo_experimental` de la config intacto, Kelly fraccional ≤ 0.10 sobre `p_conservadora` con tope, sello BETA y banner en la auditoría y en la UI. No toca `tickets.py`, `dependencia.py` ni `cerebro2/`. Ningún umbral estadístico cambia. |
 | v0.15.2 | 2026-11-10 | §2.14: el responsable ENCIENDE el modo Beta (`modo_operativo_beta.activo: true`). Efectivo solo con la calibración `oos_real` vigente (versión 5); `modo_experimental` de la config sigue en `true`. Sin cambios estadísticos. |
 | v0.16 | 2026-12-21 | §2.15: «sin favorito» se distingue de «CRS no disponible» (Cerebro 2: `NO_APLICABLE`; los filtros de pierna no se relajan). **Propuesta, pendiente de aprobación del dueño:** otro criterio, con un número de casos alcanzable al 31-dic-2028, para activar el ajuste del CRS; mientras no se apruebe rige el anterior. Escrita antes de evaluarla con datos reales. Ningún umbral de pierna ni de ticket cambia. |
+| v0.17 | 2026-12-22 | §2.17: prueba C (cobertura del ancho contra el cierre sin margen), fijada antes de correrla. Solo para la versión en sombra; A y B no cambian. |

@@ -86,6 +86,13 @@ dependencia:
   n_draws: 20000
   percentil_conservador: 0.25        # = q (coherente con incertidumbre)
   ic: [0.025, 0.975]
+  # Versión 2 (motor/dependencia_v2.py): la incertidumbre ensancha la conjunta sin mover su media. Entra en modo sombra (R32): se calcula y se guarda junto a
+  # cada ticket, y no cambia nada de lo que se ve. Cómo compararla y activarla: docs/operacion.md §19.
+  modo_ancho: sombra                 # sombra | activo
+  # Solo los usa la versión 2. Ruido propio de cada equipo: τ = c · √(s_base² + 1/peso_efectivo), con tope tau_max. PROVISIONALES, sin ajustar con datos.
+  tau_max: 1.0                       # con τ = 1 un gol esperado puede ser 2.7 veces más o menos: más ya no informa
+  peso_min: 1.0                      # con menos historial efectivo la candidata se omite (sin_peso_efectivo)
+  s_base: 0.0                        # parte de la incertidumbre que no baja con más partidos
 
 # --- Calibración de τ/σ sobre cestas (backtest/calibracion_tickets.py) ---
 calibracion_tickets:
@@ -165,6 +172,11 @@ backtest_oos:
   embargo_dias: 1                    # una cesta entrena solo si su día de decisión es <= inicio_del_test - embargo (ya resuelta)
   min_cestas_entrenamiento: 500      # menos => el fold se omite (no se ajusta con muestra chica)
   casa: pinnacle                     # casa de cuotas del histórico (parámetro explícito; sin respaldo a otra)
+  cobertura_cierre:                  # C: solo para el ancho ajustado contra el cierre. Fijados antes de medir (v3_incertidumbre_diseno.md, decisión 19)
+    q_min: 0.72                      # fracción de piernas de test en que el cierre queda sobre el cuantil 0.25
+    q_max: 0.78
+    ic95_min: 0.93                   # y dentro del intervalo de 95 %
+    ic95_max: 0.97
   min_buckets_poblados: 8            # [decisión 12] solo para el gate de cobertura por buckets, que desde v0.14 es INFORMATIVO (inválido para la cota de un ticket de 5-8 piernas)
   # --- ENMIENDA v0.14 (2026-11-10): las dos pruebas que DECIDEN el veredicto. Umbrales fijados ANTES de implementarlas y de validarlas con simulaciones
   #     (pre-registro §2.12). Provisionales; cambiarlos es nueva versión. ---

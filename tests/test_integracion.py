@@ -31,11 +31,10 @@ from golmodel.ingesta.proveedores.cadena import Cadena, Eslabon, Interruptor, va
 from golmodel.ingesta.tipos import (
     BajaExterna, CalendarioExterno, Capacidad, CuotaExterna, PartidoExterno, XgJugador,
 )
-from golmodel.jobs.cierre import procesar_pendientes
 from golmodel.migraciones import aplicar
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import probabilidad
-from golmodel.servicios import modelo as svc_modelo, prediccion, vistas
+from golmodel.servicios import cierre, modelo as svc_modelo, prediccion, vistas
 from golmodel.servicios.liquidacion import liquidar
 from tests.impuestos import paga
 
@@ -436,7 +435,7 @@ def test_4_bloqueo_de_actualizaciones(dsn, cfg, mundo):
 def test_5_snapshot_de_cierre(dsn, cfg, mundo):
     conn = db.conectar(dsn)
     momento = pd.Timestamp(JORNADA).to_pydatetime() - timedelta(minutes=5)
-    r = procesar_pendientes(conn, cfg, cadenas(mundo, cfg), momento)
+    r = cierre.procesar_pendientes(conn, cfg, cadenas(mundo, cfg), lambda: momento, al_terminar_etapa=conn.commit)
     assert r["ok"] >= 1 and r["fallido"] == 0
     assert conn.execute("SELECT count(*) AS n FROM cuotas WHERE tipo = 'cierre'").fetchone()["n"] > 0
     conn.close()

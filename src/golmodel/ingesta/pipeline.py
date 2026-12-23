@@ -432,6 +432,7 @@ class Pipeline:
         if not ligas_obj and partidos is None:
             res["avisos"].append("Sin partidos programados en los próximos días: no se consultaron cuotas "
                                  "(así no se gastan créditos).")
+        ids_nuevos: dict[int, str] = {}                           # se fijan al final: hacerlo aparta el partido hasta que termina la etapa
         for codigo in sorted(ligas_obj):
             liga = st.ligas[codigo]
             ids = ",".join(p["odds_api_id"] for p in partidos or [] if p.get("odds_api_id")) or None
@@ -459,7 +460,7 @@ class Pipeline:
                         detalle.append(resumen)                         # visible en el resumen de la etapa: qué eventos no encontraron su partido
                     continue
                 if q.id_partido_externo and r.proveedor == "odds_api" and not p["odds_api_id"]:
-                    repo.fijar_id_externo(st.conn, p["id"], "odds_api", q.id_partido_externo)
+                    ids_nuevos.setdefault(p["id"], q.id_partido_externo)
                 if tipo == "actual" and repo.ya_empezo(p["inicio"], q.capturada_en, p["estado"]):
                     res["en_vivo"] += 1
                     continue
@@ -470,6 +471,8 @@ class Pipeline:
         if partidos is None and tipo == "actual" and cap is Capacidad.CUOTAS:
             res["mercado"] = self._competiciones_mercado(st)
             _avisar_pendientes(res)
+        if quedan := repo.fijar_ids_externos(st.conn, "odds_api", ids_nuevos, self.cfg["db"]["limites"]["candado_s"]):
+            res["ids_pendientes"] = quedan                        # otra sesión tenía ocupado un partido: se fijan en la siguiente
         return res
 
     def _competiciones_mercado(self, st: Estado) -> dict:

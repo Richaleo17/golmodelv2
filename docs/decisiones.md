@@ -905,3 +905,53 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Datos ya guardados:** un partido que ya está repetido en una copa se queda así, porque sus cuotas y predicciones no se mueven. Un alias que hoy
   apunta al club de otro país se queda para esa otra liga; la liga afectada recibe el suyo en la corrida siguiente, o lo pide en «Nombres por
   revisar».
+
+### 2026-12-22 (l) · La incertidumbre de los tickets ensancha, no mueve la probabilidad (en sombra)
+
+* **Problema:** la probabilidad media de una pierna cambiaba solo por agregarle incertidumbre a sus λ: subía si era poco probable y bajaba si era
+  muy probable. En la conjunta esa diferencia se multiplicaba y salía rotulada como dependencia, aunque no hubiera ningún factor compartido.
+* **Nada de lo que se ve cambia al desplegar.** Tickets, stakes, orden, boletos y soñadoras salen del cálculo de siempre (`motor/dependencia.py`). La
+  versión nueva (`motor/dependencia_v2.py`) se calcula al lado y se guarda en `payload.sombra_ancho` de cada decisión de tickets; boletos y soñadoras,
+  que no se guardan, dejan una línea en el log. Cómo se compara y se activa: `operacion.md` §19.
+* **Construcción:** la p queda en la mediana de los sorteos y el ancho crece con cada τ. Así, con menos historial la cota conservadora baja o queda
+  igual, y nunca pasa de la p. Centrar los sorteos en su media no lo cumple: con p alta y mucho ancho, el cuantil 0.25 sube. La media sale aparte: sin
+  factores compartidos (σ = 0, como hoy) es el producto exacto de las piernas. Con τ = 0 todo da lo de hoy.
+* **Qué cambiará al activarla:** la conjunta deja de moverse por la incertidumbre, `lift` se separa en incertidumbre y dependencia (en pantalla, solo la
+  segunda), una candidata con menos historial que `dependencia.peso_min` se omite, y el ajuste por log-loss deja de fijar `c`.
+* **Efecto en el dinero:** con la configuración del repo y un calibrador `oos_real`, el modo Beta deja el ticket `SIN_TOPE`, promovible y con stake; solo
+  un aviso del auditor lo baja a «con reservas». Por eso la cota no se cambia sin comparar antes. Los picks y las simples no usan este cálculo.
+* **El ancho (`c`)** nuevo se elige por cobertura contra el cierre sin margen, no con el log-loss de la media, que no lo puede ver, y esa cobertura
+  decide si la versión sirve. Se guarda como fila nueva con `calibrado_con = no_calibrado` y su resultado en `resultado_json.en_sombra`: el código
+  anterior no la carga si se regresa a él, y la copia a Render solo la lleva con `--sombra`.
+* **Datos ya guardados:** no se tocan. Cada decisión conserva la versión con la que se calculó.
+
+### 2026-12-22 (m) · Las cuotas de cierre como servicio
+
+* **Motivo:** el proceso de cierre terminaba con un fallo de conexión y nadie lo volvía a lanzar. Además guardaba toda la vuelta junta al final, con la
+  hora en que empezó, y durante un despliegue los dos contenedores consultaban los mismos partidos.
+* **Uno a la vez:** cada vuelta corre bajo su candado (727120). Con dos contenedores la hace el que lo tenga; si su sesión muere, lo toma el otro.
+* **Cada cierre por separado:** se reclama, se consulta y se guarda, sin transacción abierta mientras contesta el proveedor. El intento se cuenta al
+  reclamar. Si el proceso muere ahí, otra vuelta retoma el cierre pasado un minuto, y nunca se consulta más de `cierre.reintentos` veces. La marca del
+  reclamo usa columnas que ya existían (`intentos`, `ultimo_error` y `actualizado_en`): no lleva migración.
+* **La hora del sello es la de su propia respuesta.** Una que llega más de un minuto después del inicio no se guarda; las demás sí.
+* **Proveedor con errores:** tras dos seguidos se corta la vuelta y los que faltan esperan a la siguiente, sin perder un intento. Así una falla de menos
+  de un minuto ya no lo pausa 15 minutos. Si dura más, la pausa sigue igual (invariante 9) y esos cierres se pierden.
+* **`cierre.reintentos` sigue en 3.** Corrige lo que decía la entrada del 2026-12-21: con respuestas vacías, un cuarto intento sí consultaría.
+* **Quién lo relanza:** `scripts/arranque_nube.sh`, a los 10 s, y dice con qué código terminó. Si dura menos de un minuto una y otra vez, la espera se
+  duplica hasta 160 s.
+* **Al apagarse el contenedor**, el guion avisa a los dos procesos y los espera. El de cierre termina el partido que va a la mitad. Los dos vacían su
+  cola de llamadas sin anotar; lo que el de cierre no pueda guardar queda en el registro del servidor.
+* **Datos ya guardados:** no se tocan.
+
+### 2026-12-22 (n) · Límites de espera, y responder después de confirmar
+
+* **Motivo:** una consulta atorada o un dato ocupado dejaban a la persona esperando sin fin, y una llamada a un proveedor podía durar lo que él
+  quisiera.
+* **En la app:** una consulta dura a lo más 120 s y espera a lo más 10 s un dato que otro está cambiando (`db.limites` en `config/config.yaml`).
+  Al pasarse responde 503 con el motivo y qué hacer. Son márgenes amplios a propósito: se ajustan con lo que se vea en producción.
+* **Los trabajos no llevan ese límite.** El reajuste calibra varios minutos dentro de una transacción; cortarlo lo rompería.
+* **La respuesta sale con el cambio ya guardado.** Si guardar falla, la persona ve el error.
+* **Cuotas:** el id que el proveedor da a cada partido se fija al terminar de consultar. Si el partido está ocupado, se fija en la siguiente corrida;
+  sus cuotas se guardan igual.
+* **Proveedores:** cada llamada tiene un plazo total, con sus intentos y esperas. Sin pedir otro son cuatro veces el límite de cada lectura
+  (80 s con el de 20 s): caben todos los intentos de antes.

@@ -14,11 +14,16 @@ from golmodel.config import cargar
 from golmodel.ingesta.proveedores.base import ErrorTransitorio
 from golmodel.ingesta.proveedores.cadena import Cadena, Eslabon, Interruptor
 from golmodel.ingesta.tipos import Capacidad, CuotaExterna
-from golmodel.jobs.cierre import procesar_pendientes
+from golmodel.servicios import cierre
 from tests.test_integracion import Falso, dsn  # noqa: F401
 
 INICIO = datetime(2026, 3, 7, 18, 0, tzinfo=timezone.utc)
 AHORA = INICIO - timedelta(minutes=5)
+
+
+def procesar_pendientes(conn, cfg: dict, cadenas: dict, ahora: datetime) -> dict:
+    """Una vuelta a esa hora, confirmada como lo hace `jobs/cierre.py`."""
+    return cierre.procesar_pendientes(conn, cfg, cadenas, lambda: ahora, al_terminar_etapa=conn.commit)
 
 
 @pytest.fixture

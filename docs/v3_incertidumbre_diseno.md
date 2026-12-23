@@ -1,7 +1,7 @@
 # Muestreador de incertidumbre τ/σ y su calibración · Diseño V3
 
 - Estado: aprobado
-- Versión: v0.5
+- Versión: v0.6
 - Fecha: 2026-11-09
 - Autor(es): equipo V3
 - Depende de: `v3_dependencia_diseno.md`
@@ -104,6 +104,23 @@ control de calidad sobre leakage, cuantil q, sesgo de supervivencia y correlaci�
     covarianza). Por tanto `s_i = 1/√peso_efectivo` es la implementación por defecto y el Hessiano es una
     **interfaz reservada**: parámetro opcional `s_hessiano: float | None = None` que, si en el futuro se
     persiste, se inyecta. Nada de código aspiracional que falle con AttributeError.
+17. **`c` se elige por cobertura contra el cierre (v0.6; sustituye el log-loss de cestas de la decisión 4 para `c`).** El
+    log-loss solo ve `p_media`, y sin factores compartidos `p_media` no depende de τ: no puede elegir `c`.
+    `calibracion_tickets.ajustar_ancho` busca el `c` con el que la probabilidad del cierre sin margen queda sobre el
+    cuantil q en 1−q de las piernas. Las λ son de un modelo que no vio el partido y las selecciones son fijas (local y
+    más de 2.5), no elegidas por lo que dice el modelo. Hay un solo `c`: ningún segmento se declara «calibrado».
+    Sin cierre en el período se usa el método anterior; en activo y con σ = 0 devuelve el borde y no se despliega.
+18. **Forma y tope de τ (v0.6).** `s_i = √(s_base² + 1/peso_efectivo)`: `s_base` es la parte que no baja con más partidos;
+    la escala de `1/peso` ya la pone `c`. `τ_i ≤ tau_max`. Con `peso_efectivo < peso_min` la candidata se omite
+    (`sin_peso_efectivo`), solo en activo. Los tres están en `dependencia` de `config/v3_umbrales.yaml` y son provisionales; `s_base = 0`
+    hasta ajustarlo con datos.
+19. **Entrada en modo sombra (R32).** Mientras `dependencia.modo_ancho` diga `sombra`, se muestra el cálculo anterior con su
+    calibrador, y el nuevo se guarda al lado. La versión ajustada contra el cierre es una fila nueva con
+    `metodo = global_cobertura_cierre` y `calibrado_con = no_calibrado`; lo que logró va en `resultado_json.en_sombra`. Así la
+    consulta que elige la versión vigente, también la del código anterior, nunca la toma.
+    **Prueba C, fijada antes de medir** (`backtest_oos.cobertura_cierre`): en el test de todos los folds juntos, el cierre queda
+    sobre el cuantil 0.25 en 0.72–0.78 de las piernas y dentro del intervalo de 95 % en 0.93–0.97. Decide `gates_ok` junto con
+    A y B. Para activar hace falta pasarla y una semana de comparación sin errores (`operacion.md` §19).
 
 ## 3. Alternativas descartadas
 
@@ -147,3 +164,4 @@ control de calidad sobre leakage, cuantil q, sesgo de supervivencia y correlaci�
 | v0.3 | 2026-11-09 | Pre-registro de los protocolos de aceptación de q (cobertura: ≥8 buckets, ≥200 n_eff/bucket, umbral 0.75/δ=0.10, cap 5 pp) y de activación de σ_g (mejora log-loss ≥1%, bootstrap IC 99%, ≥2 folds); gate `modo_experimental` obligatorio. Aprobado. |
 | v0.4 | 2026-11-09 | Aclaración de la decisión 3: `τ_i = c_seg·s_i` con `s_i` = Hessiano (fuente principal) o `1/√peso_efectivo` (proxy), ALTERNATIVAS no aditivas; justificación de √ (SE∝1/√n); `peso_efectivo` (campo del esquema, ponderado por recencia) ≠ `n_eff` del pooling. |
 | v0.5 | 2026-11-09 | Decisiones de orden de implementación: 15) `incertidumbre.py` posee la interfaz `FactorSampler` e inyecta; no importa `dependencia.py` (inversión de dependencia). 16) Hessiano NO expuesto por el modelo base → proxy `1/√peso_efectivo` por defecto, Hessiano como interfaz reservada (`s_hessiano=None`). |
+| v0.6 | 2026-12-22 | Decisiones 17 a 19: `c` por cobertura contra el cierre sin margen, forma y tope de τ, y entrada en modo sombra. `incertidumbre-v2`. |

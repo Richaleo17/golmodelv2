@@ -10,8 +10,12 @@ Reglas: R12, R14, R20, R22, R23, R27, R31. Decisiones: [ADR 0003](adr/0003-postg
 | Orden | Proceso | Qué hace |
 |---|---|---|
 | 1 | `scripts/iniciar_nube.py` (termina) | Espera la base, crea lo que falte y aplica las migraciones. Si falla, no arranca nada más ([R19](03_datos.md)) |
-| 2 | `golmodel.jobs.cierre` | Toma la cuota de cierre de los partidos programados |
+| 2 | `golmodel.jobs.cierre` | Toma la cuota de cierre de los partidos programados. Si termina, el guion lo relanza |
 | 3 | uvicorn con `golmodel.api.main:app` | API y PWA en un solo proceso. Aloja los hilos |
+
+El guion se queda al frente del contenedor. Cuando Render lo apaga (SIGTERM) avisa a los dos procesos y espera a que terminen; si la
+app termina sola, apaga el de cierre y sale con el código de la app. Si es el de cierre el que termina, escribe en el registro con qué
+código y lanza otro a los 10 s. Si dura menos de un minuto una y otra vez, la espera se duplica hasta 160 s.
 
 Aparte corre el servicio de diagnóstico (`golmodel.diag:app`), sobre la misma base.
 
@@ -27,7 +31,7 @@ corre en local salvo con `GOLMODEL_AUTO=1` (`jobs/automatico.py::arrancar`).
 | Pipeline de fútbol, 5 tipos (`ingesta/pipeline.py::ejecutar`) | El hilo automático o un botón | Hilo en uvicorn | 727100 |
 | NFL, NBA y tenis (`jobs/deportes.py`) | El hilo automático o un botón | Hilo en uvicorn | uno por deporte |
 | Registro de parlays (`jobs/automatico.py::_registrar_parlays`) | El hilo automático | Hilo en uvicorn | 727113 |
-| Cuotas de cierre (`jobs/cierre.py::procesar_pendientes`) | Arranque del contenedor | Proceso aparte | propio (objetivo) |
+| Cuotas de cierre (`jobs/cierre.py::un_ciclo`) | Arranque del contenedor; una vuelta por minuto | Proceso aparte | 727120 |
 | Programar cierres (`servicios/prediccion.py::recalcular`) | Última etapa del pipeline | Hilo del pipeline | 727100 |
 | Migraciones (`migraciones.py::aplicar`) | Arranque | `scripts/iniciar_nube.py`, antes que los demás; la API lo comprueba al arrancar y, si falta alguna, la aplica | 727101 |
 
@@ -36,8 +40,18 @@ siguen el mismo orden: candado, fila, trabajo, cierre de la fila y se suelta el 
 corren ni dejan fila. Un error del trabajo queda en su fila y no detiene a los que siguen. El fútbol conserva su camino: la
 fila la crea quien lo pide y el candado lo toma el pipeline; `lanzar_futbol` solo pone el hilo.
 
-Un cierre que falla o no encuentra cuota se reintenta en la vuelta siguiente, sin afectar a los demás. Al tercer fallo
-(`cierre.reintentos` en `config/config.yaml`) queda `fallido`.
+**Las cuotas de cierre** (`servicios/cierre.py::procesar_pendientes`) van una por una, cada una guardada por separado:
+- **Reclamo:** antes de consultar se suma el intento y se escribe en `ultimo_error` que quedó a la mitad; el resultado lo reemplaza. Si el
+  proceso muere ahí, otra vuelta lo retoma pasado un minuto (`servicios/cierre.py::RECLAMO_S`). Si el que lo perdió contesta después,
+  su cuota se guarda solo si todavía no hay otra: queda un solo sello. Una fila que en ese momento usa el recálculo se deja para la vuelta
+  siguiente.
+- **Intentos:** el que falla o no encuentra cuota se reintenta en la vuelta siguiente, sin afectar a los demás. Nunca se consulta más de
+  `cierre.reintentos` veces (`config/config.yaml`); con el último queda `fallido`.
+- **Hora:** la del sello es la de su propia respuesta. Si llegó más de un minuto después del inicio, la base la rechaza y se pierde solo esa.
+- **Proveedor con errores:** tras dos seguidos se corta la vuelta y los que faltan esperan a la siguiente, sin perder un intento. Así una
+  falla de menos de un minuto no lo pausa 15 minutos (invariante 9), que se llevarían todos los cierres de esa hora.
+- **Apagado:** con SIGTERM termina el cierre que va a la mitad y no empieza otro. Si el proveedor no contesta en 20 s, sale sin él.
+- Un fallo de la base o del proveedor no termina el proceso: queda en el registro y se intenta en la vuelta siguiente.
 
 ## Los candados
 Son candados consultivos de PostgreSQL. **Hay uno por tipo de trabajo**, con número fijo. Uno nuevo se anota aquí.
@@ -54,7 +68,7 @@ le diría «ocupado» al trabajo que empieza en ese momento.
 | 727111 | NBA | `nba` | en uso |
 | 727112 | Tenis, incluido su calendario | `tenis`, `tenis_calendario` | en uso |
 | 727113 | Registro de parlays | `parlays_registro` | en uso |
-| 727120 | Cuotas de cierre | — | (objetivo) |
+| 727120 | Cuotas de cierre (`db.py::CLAVE_CIERRE`) | — | en uso |
 
 La base acepta esos tipos desde `db/migraciones/026_ejecuciones_trabajos.sql`. El índice `ux_una_ejecucion_manual` admite un
 solo botón en curso **por grupo**, y cada grupo es un candado: el de la NFL no bloquea el del fútbol. `snapshot_cierre` y
@@ -87,14 +101,14 @@ Un trabajo de fondo es cualquier cosa que tarda más que una petición o que cor
 Las llamadas a proveedores se anotan en la corrida del hilo que las hace (`repositorio.py::EJECUCION_ACTUAL`, una variable de
 contexto: cada hilo tiene la suya).
 
-**Se cumple hoy: en parte.** Lo cumplen el fútbol, la NFL, la NBA, el tenis y el registro de parlays. Las cuotas de cierre
-son (objetivo).
+**Se cumple hoy: en parte.** Lo cumplen el fútbol, la NFL, la NBA, el tenis y el registro de parlays. Las cuotas de cierre corren bajo su
+candado, pero no dejan fila (objetivo): lo que pasó con cada partido está en `cierres_programados`.
 
 ### R23 · Una instancia declarada, y trabajos seguros con dos copias
 1. El servicio principal corre en una sola instancia, declarada en `render.yaml` (`numInstances: 1`). (objetivo)
 2. Declararla no basta: **en cada despliegue pueden convivir un rato el contenedor viejo y el nuevo**. Por eso todo
    trabajo de fondo debe dar el mismo resultado aunque existan dos copias. Lo que protege es R22, no el número de
-   instancias. (objetivo)
+   instancias. **Se cumple hoy: sí.**
 
 ### R20 · Una app FastAPI por proceso servidor
 `FastAPI(` solo aparece en `api/main.py` y `diag.py`. **Se cumple hoy: sí.**
@@ -127,19 +141,22 @@ Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
 | `Presupuesto` | `ingesta/proveedores/presupuesto.py` | caché: la cuenta que vale es la de la base (R17) |
 | `_REGISTRADORES` | `repositorio.py` | conexión y cola de espera de las llamadas sin anotar; ver abajo |
 
-**La cola de llamadas sin anotar** (`repositorio.py::RegistradorApi`). Cada llamada a un proveedor se escribe en `llamadas_api`
+**La cola de llamadas sin anotar** (`repositorio.py::RegistradorApi`) es una excepción a esta regla: ni es caché ni es freno,
+porque lo que se pierda no se puede recalcular. Se acepta solo mientras la base no está. Cada llamada a un proveedor se escribe en `llamadas_api`
 en el momento. Si la base no está, espera en memoria, y solo por eso:
 - **Quién la vacía:** la siguiente llamada, la vuelta de cada minuto del hilo automático o del proceso de cierre, y el
-  proceso al terminar bien. Tras un intento fallido se esperan 15 s; mientras tanto las llamadas solo se forman.
+  proceso al terminar bien, también cuando Render apaga el contenedor. Tras un intento fallido se esperan 15 s; mientras tanto las llamadas solo se forman.
 - **Nadie espera a otro:** la conexión es de un hilo a la vez y los demás dejan su fila y siguen. El que escribe tiene un
-  plazo de 3 s en cada paso (conectar, escribir).
+  plazo de 3 s en cada paso (conectar, escribir), también si la base acepta la conexión y no contesta.
 - **Una sola vez:** el id se aparta antes de escribir y se repite con el mismo, así que un corte a la mitad no duplica la
-  fila. La hora y la corrida son las de la llamada, no las de cuando volvió la base.
+  fila. Si ese id ya es de otra llamada, se aparta otro. La hora y la corrida son las de la llamada, no las de cuando volvió la
+  base.
 - **El gasto:** `consumo_actual` suma la cola a lo que dice la base; de ahí lo toman el presupuesto y `/estado`, que avisa
   cuántas esperan.
 - **El tope** es de 500. Al llenarse, se juntan en una fila por proveedor y día UTC: se pierde el detalle, no el costo.
 - **Si el proceso muere con filas en la cola, se pierden** de la base. Las que tenían costo quedan en el registro del
-  servidor.
+  servidor: al fallar un intento se anotan todas las que esperan, una vez cada una. El de cierre escribe ahí las que no
+  alcanzó a guardar al apagarse.
 - Una fila que la base rechaza (por ejemplo, un proveedor sin alta) no detiene a las demás: queda en el registro del
   servidor y `/estado` lo avisa.
 
@@ -157,7 +174,7 @@ en el momento. Si la base no está, espera en memoria, y solo por eso:
 - Nada de `.date()` sobre una hora UTC, `date.today()` ni `datetime.combine(…, timezone.utc)` para decidir un día de
   negocio. **(objetivo)** Una sola función en `config.py`, `dia_negocio`, hace la conversión.
 - **Se cumple hoy: en parte.** La prueba detecta los patrones de arriba, también sobre la hora de inicio de un partido, y
-  el día sacado con `strftime` o con `isoformat()[:10]`: 34 lugares en 14 archivos. Una conversión escrita de otra
+  el día sacado con `strftime` o con `isoformat()[:10]`: 32 lugares en 13 archivos. Una conversión escrita de otra
   forma se revisa a mano. R27 no se declara cumplida solo porque la prueba pase.
 - Los cuatro lugares de `servicios/prediccion.py` van en UTC a propósito: el calendario que usa el CRS se pide a los
   proveedores y se guarda por día UTC (`calendario_cobertura.dia`). La prueba los cuenta porque no distingue el motivo; no
@@ -175,11 +192,10 @@ columna `estado`. Un cierre nunca es posterior al inicio. Lo aplica el código y
 - **La base rechaza**, solo en filas nuevas (`027_defensa_anticipacion.sql`): la predicción anterior a la captura que dice
   haber usado (`lote_cuotas`), o cuya captura no existe o es de otro partido; el pick que no coincide en partido, casa,
   selección o precio con su cuota y su predicción, o cuya cuota es posterior a esa predicción, de la hora del inicio o
-  después; y el cierre capturado más de un minuto después del inicio, el margen con que trabaja `jobs/cierre.py`. Los
+  después; y el cierre capturado más de un minuto después del inicio, el margen con que trabaja `servicios/cierre.py`. Los
   cierres del archivo de football-data no se juzgan: no traen hora de captura y llevan la de inicio que dice el archivo.
 - **Un rechazo solo pierde esa fila.** El partido queda en `omitidos`, el pick en los avisos de la corrida y el cierre se
   reintenta; lo demás se guarda.
 
 ## Salud y supervisión **(objetivo)**
-Cada trabajo de fondo anota un latido en la base; el proceso de cierre lo relanza un supervisor si termina; el estado de
-los latidos está a la vista. Los umbrales son por proceso, para que una corrida larga no dé una alarma falsa.
+Cada trabajo de fondo anota un latido en la base y el estado de los latidos está a la vista. Los umbrales son por proceso, para que una corrida larga no dé una alarma falsa.

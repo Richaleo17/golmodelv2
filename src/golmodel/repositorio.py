@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import psycopg
 
+from golmodel import db
 from golmodel.ingesta.tipos import PartidoExterno, nombre_femenil
 
 log = logging.getLogger(__name__)
@@ -129,6 +130,18 @@ def fijar_id_externo(conn, partido_id: int, fuente: str, valor: str) -> None:
     val = int(valor) if col == "api_football_id" else valor
     conn.execute(f"""UPDATE partidos SET {col} = %s WHERE id = %s AND {col} IS NULL
                      AND NOT EXISTS (SELECT 1 FROM partidos WHERE {col} = %s)""", (val, partido_id, val))
+
+
+def fijar_ids_externos(conn, fuente: str, ids: dict[int, str], espera_s: float) -> int:
+    """`fijar_id_externo` de varios partidos (partido -> identificador). El primero que siga ocupado tras `espera_s`, o que la base niegue porque
+    las dos sesiones se esperan entre sí, termina el intento: devuelve cuántos quedaron sin fijar, y se fijan la próxima vez."""
+    for hechos, (partido_id, valor) in enumerate(ids.items()):
+        try:
+            with db.espera_corta(conn, espera_s):
+                fijar_id_externo(conn, partido_id, fuente, valor)
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected):
+            return len(ids) - hechos
+    return 0
 
 
 def marcar_bajas_revisadas(conn, partido_id: int, cuando: datetime) -> None:
@@ -635,6 +648,11 @@ class _Llamada:
     ejecucion: int | None
     hora: datetime
     id: int | None = None   # se aparta antes de escribir: si el corte deja la duda, repetir con el mismo id no agrega otra fila
+    en_registro: bool = False                               # ya se dijo en el registro del servidor que no está en la base
+
+
+class _IdAjeno(Exception):
+    """El id apartado ya lo tiene otra llamada: esta no se guardó."""
 
 
 class RegistradorApi:
@@ -645,8 +663,8 @@ class RegistradorApi:
     que los procesos llaman cada minuto. Nada de esto le falla a quien hizo la llamada: ya la pagó y necesita la respuesta."""
 
     def __init__(self, dsn: str):
-        self._dsn = psycopg.conninfo.make_conninfo(dsn, connect_timeout=PLAZO_S, tcp_user_timeout=PLAZO_S * 1000, keepalives_idle=PLAZO_S,
-                                                   keepalives_interval=PLAZO_S, keepalives_count=1)
+        self._dsn = db.direccion(dsn, connect_timeout=PLAZO_S, tcp_user_timeout=PLAZO_S * 1000, keepalives_idle=PLAZO_S, keepalives_interval=PLAZO_S,
+                                 keepalives_count=1)
         self._cola: deque[_Llamada] = deque()
         self._datos = threading.Lock()                       # para cambiar la cola; dura un instante
         self._turno = threading.Lock()                       # para usar la conexión y quitar la primera de la cola; nadie lo espera
@@ -661,8 +679,8 @@ class RegistradorApi:
             if len(self._cola) > TOPE_COLA:
                 self._resumir()
         self.vaciar()
-        if self._sin_base and costo:                         # si el proceso muere antes de escribirla, queda aquí
-            log.warning("Llamada sin anotar en la base: %s %s, costo %s, estado %s, restante %s", proveedor, endpoint, costo, status, restante)
+        if self._sin_base:
+            self._al_registro()
 
     def vaciar(self) -> None:
         """Escribe lo que esté en la cola, hasta donde alcance el plazo. No espera a otro hilo ni lanza errores."""
@@ -682,11 +700,17 @@ class RegistradorApi:
         """Las que esperan porque falló la base; 0 si solo están por escribirse."""
         return len(self._cola) if self._sin_base else 0
 
+    def _al_registro(self) -> None:
+        """Las que tuvieron costo y siguen en la cola, una vez cada una: si el proceso muere antes de escribirlas, quedan en el registro del servidor."""
+        with self._datos:
+            faltan = [f for f in self._cola if f.costo and not f.en_registro]
+            for f in faltan:
+                f.en_registro = True
+        for f in faltan:
+            log.warning("Llamada sin anotar en la base: %s %s, costo %s, estado %s, restante %s", f.proveedor, f.endpoint, f.costo, f.status, f.restante)
+
     def _conectar(self) -> psycopg.Connection:
-        from golmodel.db import conectar
-        conn = conectar(self._dsn, autocommit=True)
-        conn.execute(f"SET statement_timeout = {PLAZO_S * 1000}")
-        return conn
+        return db.conectar(self._dsn, autocommit=True, sentencia_s=PLAZO_S)
 
     def _escribir_primera(self, fila: _Llamada) -> None:
         try:
@@ -701,10 +725,14 @@ class RegistradorApi:
         except psycopg.errors.ForeignKeyViolation:
             fila.ejecucion = None                            # su corrida ya no existe: en la vuelta siguiente se anota sin ella
             return
+        except _IdAjeno:
+            fila.id = None                                   # en la vuelta siguiente se aparta otro
+            return
         except psycopg.Error as e:
             if not isinstance(e, (psycopg.IntegrityError, psycopg.DataError)):
                 self._no_antes_de, self._sin_base = time.monotonic() + ESPERA_S, True
                 log.warning("No se pudo anotar en la base: %s. Llamadas en espera: %d", type(e).__name__, len(self._cola))
+                self._al_registro()
                 return
             self._rechazar(fila)
         except Exception:                                    # noqa: BLE001 — una fila que ni siquiera se puede enviar
@@ -717,9 +745,12 @@ class RegistradorApi:
     def _insertar(self, fila: _Llamada) -> None:
         if fila.id is None:
             fila.id = self._conn.execute("SELECT nextval('llamadas_api_id_seq') AS id").fetchone()["id"]
-        self._conn.execute("""INSERT INTO llamadas_api (id, proveedor, endpoint, costo, http_status, ejecucion_id, restante_reportado, realizada_en)
-                              VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING""",
-                           (fila.id, fila.proveedor, fila.endpoint, fila.costo, fila.status, fila.ejecucion, fila.restante, fila.hora))
+        entro = self._conn.execute("""INSERT INTO llamadas_api (id, proveedor, endpoint, costo, http_status, ejecucion_id, restante_reportado, realizada_en)
+                                      VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING""",
+                                   (fila.id, fila.proveedor, fila.endpoint, fila.costo, fila.status, fila.ejecucion, fila.restante, fila.hora)).rowcount
+        if not entro and not self._conn.execute("SELECT 1 FROM llamadas_api WHERE id = %s AND proveedor = %s AND realizada_en = %s",
+                                                (fila.id, fila.proveedor, fila.hora)).fetchone():
+            raise _IdAjeno
 
     def _rechazar(self, fila: _Llamada) -> None:
         self.rechazadas += 1
@@ -736,7 +767,7 @@ class RegistradorApi:
                 juntas[clave] = replace(f)
                 continue
             juntas[clave] = replace(f, endpoint="(varias llamadas)", costo=j.costo + f.costo, status=None,
-                                    restante=j.restante if f.restante is None else f.restante,
+                                    restante=j.restante if f.restante is None else f.restante, en_registro=j.en_registro and f.en_registro,
                                     ejecucion=f.ejecucion if f.ejecucion == j.ejecucion else None)
         self._cola = deque([primera, *juntas.values()])
         log.warning("La cola de llamadas sin anotar se llenó: %d quedan resumidas en %d", len(resto), len(juntas))

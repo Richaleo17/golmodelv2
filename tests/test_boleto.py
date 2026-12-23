@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import dataclasses
 import json
+import traceback
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -97,6 +99,15 @@ def test_la_llave_nunca_aparece_en_los_mensajes_de_error():
     with pytest.raises(bo.ErrorBoleto) as e:
         bo.leer_captura(PNG, "image/png", enviar=lambda p, k: _respuesta("nada"), env={"ANTHROPIC_API_KEY": "sk-secreta-123"})
     assert "sk-secreta-123" not in str(e.value)
+
+
+def test_si_no_hay_conexion_el_error_dice_el_tipo_y_no_el_texto_de_la_libreria(monkeypatch):
+    def falla(*a, **kw):
+        raise httpx.ConnectError("texto de la librería")
+    monkeypatch.setattr(httpx, "post", falla)
+    with pytest.raises(bo.ErrorBoleto, match="ConnectError") as e:
+        bo._enviar_anthropic({}, "k")
+    assert e.value.codigo == 502 and "texto de la librería" not in "".join(traceback.format_exception(e.value))
 
 
 # ------------------------------------------------------------------ con PostgreSQL real

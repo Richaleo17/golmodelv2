@@ -6,11 +6,15 @@ Este módulo ORQUESTA, no calcula: lee candidatas (`integracion.candidatas`), ll
 si `dependencia.py` o `tickets.py` fallan, el resultado es ABSTENCIÓN con el error registrado (nunca un ticket calculado
 con el producto de probabilidades).
 
+Mientras `dependencia.modo_ancho` diga `sombra`, la decisión se repite con la versión 2 de la conjunta (`motor/dependencia_v2.py`) y el resultado se guarda al
+lado, en `payload.sombra_ancho`. No interviene en la decisión (docs/operacion.md §19).
+
 `modo_experimental` sale de la config (hoy true: q, σ_g y c_seg sin validar con OOS real) y nunca se apaga aquí: el
 candado `calibrado_con == 'oos_real'` vive en `tickets.py`.
 """
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -24,6 +28,7 @@ from golmodel.integracion import almacen_calibradores as almacen
 from golmodel.integracion import beta as modo_beta
 from golmodel.integracion.candidatas import ResultadoCandidatas, construir_candidatas
 from golmodel.modelos.mercados import GRUPO_DE, GRUPOS
+from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor import tickets as tk
 from golmodel.servicios.prediccion import vigente
 
@@ -39,6 +44,7 @@ class DecisionV3:
     veredicto: Veredicto | None          # None si hubo ABSTENCIÓN (no hay ticket que auditar)
     error: str | None                    # "Tipo: mensaje" si algo falló: la decisión es ABSTENCIÓN, nunca independencia
     beta: dict | None = None             # modo «Operativo (Beta)»: {'solicitado','efectivo',...} (ver integracion/beta.py); None si no se evaluó
+    sombra: dict | None = None           # lo que daría la versión 2 (ver `comparar_ancho`); None si ya es la que decide
 
     @property
     def estado(self) -> str:
@@ -63,8 +69,9 @@ def version_provisional(cfg_v3: dict, ahora: datetime) -> VersionCalibradorTicke
 
 
 def resolver_version(conn, ahora: datetime, cfg_v3: dict) -> VersionCalibradorTickets:
-    """La última versión VÁLIDA del backtest OOS (oos_real + gates_ok, creada <= ahora) o, si no hay, la provisional (no_calibrado)."""
-    guardada = almacen.cargar_ultima_valida(conn, ahora)
+    """La última versión VÁLIDA del backtest OOS (oos_real + gates_ok, creada <= ahora) o, si no hay, la provisional (no_calibrado).
+    Con la versión 2 activa, primero la que se ajustó para ella."""
+    guardada = (almacen.cargar_ultima_en_sombra(conn, ahora) if dv2.activa(cfg_v3) else None) or almacen.cargar_ultima_valida(conn, ahora)
     return guardada[1] if guardada else version_provisional(cfg_v3, ahora)
 
 
@@ -96,19 +103,64 @@ def mercado_de_candidatas(conn, candidatas, ahora: datetime, cfg_v2: dict, cfg_v
 
 
 def decidir(candidatas, mercado: dict, version_cal: VersionCalibradorTickets, cfg_v3: dict, *, semilla: int,
-            ahora: datetime, cache=None) -> tuple[tk.SalidaTickets | None, Veredicto | None, str | None]:
-    """Núcleo puro (sin BD): tickets.py (con dependencia.py) → Cerebro 2. Cualquier fallo ⇒ (None, None, error): ABSTENCIÓN."""
+            ahora: datetime, cache=None, en_sombra: bool = False) -> tuple[tk.SalidaTickets | None, Veredicto | None, str | None]:
+    """Núcleo puro (sin BD): tickets.py (con dependencia.py) → Cerebro 2. Cualquier fallo ⇒ (None, None, error): ABSTENCIÓN.
+    `en_sombra` solo cambia lo que dice el log si falla: el ticket del día no se toca."""
     try:
         modo, cfg_tickets, _ = modo_beta.resolver(cfg_v3, version_cal)          # sin Beta: modo_experimental de la config, cfg intacta
         salida = tk.generar_tickets(list(candidatas), version_cal, cfg_tickets,
                                     modo_experimental=modo, semilla=semilla,
                                     ahora=ahora, cache=cache)
     except Exception as e:                       # noqa: BLE001 — fail-closed: NO se cae a independencia
-        log.error("tickets/dependencia fallaron; ABSTENCIÓN (sin respaldo a independencia): %s: %s", type(e).__name__, e)
+        log.error("%s: %s: %s", "la comparación en sombra del ancho falló; el ticket del día no cambia" if en_sombra
+                  else "tickets/dependencia fallaron; ABSTENCIÓN (sin respaldo a independencia)", type(e).__name__, e)
         return None, None, f"{type(e).__name__}: {e}"
     if salida.ticket is None:
         return salida, None, None
     return salida, riesgo.evaluar(salida, mercado, cfg_v3), None
+
+
+def version_en_sombra(conn, ahora: datetime, version_hoy: VersionCalibradorTickets) -> VersionCalibradorTickets:
+    """La que se ajustó para la versión 2 de la conjunta. Mientras no haya una, la de hoy: la comparación mide solo el cambio de cálculo."""
+    guardada = almacen.cargar_ultima_en_sombra(conn, ahora)
+    return guardada[1] if guardada else version_hoy
+
+
+def anotar_sombra(que: str, **datos) -> None:
+    """Boletos y soñadoras no se guardan en la base; su comparación queda en el log, en una línea."""
+    log.warning("sombra_ancho %s %s", que, json.dumps(datos))
+
+
+def comparar_ancho(conn, candidatas, mercado: dict, salida: tk.SalidaTickets | None, version_hoy: VersionCalibradorTickets, cfg_v3: dict, *, semilla: int,
+                   ahora: datetime) -> dict | None:
+    """La misma decisión con la versión 2 de la conjunta, para guardarla junto a la de hoy: el ticket que saldría y, por pierna, la cota de cada una.
+    None si la versión 2 ya es la que decide. Un fallo aquí queda escrito y no toca la decisión de hoy."""
+    if dv2.activa(cfg_v3):
+        return None
+    try:
+        cfg = dv2.en_activo(cfg_v3)
+        version = version_en_sombra(conn, ahora, version_hoy)
+        minimo = cfg["dependencia"]["peso_min"]
+        con_peso = [c for c in candidatas if min(c.peso_efectivo_local, c.peso_efectivo_visitante) >= minimo]
+        nueva, veredicto, error = decidir(con_peso, mercado, version, cfg, semilla=semilla, ahora=ahora, en_sombra=True)
+        if nueva is None:
+            return {"error": error}
+        antes, despues = ({} if s is None else s.diagnostico["cotas"] for s in (salida, nueva))
+        t = nueva.ticket
+        datos = {"version_dependencia": nueva.auditoria.version_dependencia, "version_incertidumbre": nueva.auditoria.version_incertidumbre,
+                "version_calibracion_tickets": nueva.auditoria.version_calibracion_tickets, "c_global": version.c_global, "c_global_hoy": version_hoy.c_global,
+                "sin_peso_efectivo": sorted({c.partido_id for c in candidatas} - {c.partido_id for c in con_peso}),
+                "estado": "ABSTENCION" if veredicto is None else veredicto.estado, "motivo": nueva.auditoria.motivo_abstencion,
+                "n_piernas_elegibles": nueva.auditoria.n_piernas_elegibles,
+                "ticket": None if t is None else {k: getattr(t, k) for k in ("tipo", "n", "p_media", "p_conservadora", "cuota_combinada", "ev_cons", "ic_rel", "lift", "stake_u")}
+                | {"piernas": [[p.partido_id, list(p.selecciones)] for p in t.piernas]},
+                "piernas": [{"partido_id": c.partido_id, "selecciones": list(c.selecciones), "cuota": c.cuota, "p": (antes.get(k) or despues.get(k))[0],
+                             "p_conservadora_hoy": antes[k][1] if k in antes else None, "p_conservadora": despues[k][1] if k in despues else None}
+                            for c in candidatas if (k := (c.partido_id, tuple(c.selecciones))) in antes or k in despues]}
+        return json.loads(json.dumps(datos, allow_nan=False))                    # lo que la base no pueda guardar falla aquí, no al guardar la decisión de hoy
+    except Exception as e:                       # noqa: BLE001 — la comparación nunca tira la decisión que se muestra
+        log.error("la comparación en sombra del ancho falló; el ticket del día no cambia: %s: %s", type(e).__name__, e)
+        return {"error": f"{type(e).__name__}: {e}"}
 
 
 def generar_decision_v3(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3: dict, *, version_cal=None,
@@ -120,7 +172,8 @@ def generar_decision_v3(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3: 
     semilla = int(dia.strftime("%Y%m%d")) if semilla is None else int(semilla)
     mercado = mercado_de_candidatas(conn, cands.candidatas, ahora, cfg_v2, cfg_v3)
     salida, veredicto, error = decidir(cands.candidatas, mercado, version_cal, cfg_v3, semilla=semilla, ahora=ahora, cache=cache)
-    return DecisionV3(dia, ahora, cands, salida, veredicto, error, modo_beta.resolver(cfg_v3, version_cal)[2])
+    sombra = comparar_ancho(conn, cands.candidatas, mercado, salida, version_cal, cfg_v3, semilla=semilla, ahora=ahora)
+    return DecisionV3(dia, ahora, cands, salida, veredicto, error, modo_beta.resolver(cfg_v3, version_cal)[2], sombra)
 
 
 def persistir(conn, d: DecisionV3, exposicion: dict | None = None, en_juego: list[int] | None = None) -> dict:
@@ -132,6 +185,8 @@ def persistir(conn, d: DecisionV3, exposicion: dict | None = None, en_juego: lis
         extra = {"dia": d.dia.isoformat()}
         if d.beta and d.beta.get("solicitado"):                  # sello BETA + banner en auditoria_decisiones.payload (también si no surtió efecto: queda el motivo)
             extra["beta"] = d.beta
+        if d.sombra is not None:
+            extra["sombra_ancho"] = d.sombra
         if exposicion is not None:
             extra["exposicion"] = exposicion
         if en_juego is not None:

@@ -30,6 +30,7 @@ from golmodel.modelos import incertidumbre as inc
 from golmodel.modelos.calibracion_mercado import SeleccionCalibrada
 from golmodel.modelos.mercados import APTAS_PARLAY
 from golmodel.motor import dependencia as dep
+from golmodel.motor import dependencia_v2 as dv2
 from golmodel.motor.bankroll import kelly, log_crecimiento, stake_u
 
 VERSION = "tickets-v1"
@@ -189,7 +190,7 @@ class SalidaTickets:
     ticket: Ticket | None
     por_tamano: dict                   # n -> mejor Ticket factible de ese tamaño
     auditoria: RegistroAuditoria
-    diagnostico: dict = field(default_factory=dict)   # NO entra en a_json (p. ej. hits de caché)
+    diagnostico: dict = field(default_factory=dict)   # NO entra en a_json: hits de caché y `cotas`, {(partido, selecciones): (p, p conservadora)} de lo simulado
 
     def a_json(self) -> dict:
         return {
@@ -317,16 +318,18 @@ def _evaluar_pierna(c: Candidata, cons: dict, ctx: dict) -> tuple[_PiernaEval | 
     if rech:                                               # filtros baratos fallaron: no se gasta MC
         return None, rech
 
-    tau_l = inc.tau_idiosincratico(ctx["c_global"], c.peso_efectivo_local)
-    tau_v = inc.tau_idiosincratico(ctx["c_global"], c.peso_efectivo_visitante)
+    motor = ctx["motor"]
+    tau_l = motor.tau(ctx["c_global"], c.peso_efectivo_local, ctx["cfg"])
+    tau_v = motor.tau(ctx["c_global"], c.peso_efectivo_visitante, ctx["cfg"])
     pierna = dep.Pierna(c.partido_id, c.liga, c.lambda_local, c.lambda_visitante, c.rho,
                         tuple(c.selecciones), tau_l, tau_v)
     clave = (c.partido_id, c.liga, tuple(c.selecciones), c.lambda_local, c.lambda_visitante, c.rho,
-             tau_l, tau_v, ctx["v_ct"], ctx["sampler_ver"], ctx["semilla"], ctx["S"], inc.VERSION, dep.VERSION)
+             tau_l, tau_v, ctx["v_ct"], ctx["sampler_ver"], ctx["semilla"], ctx["S"], motor.VERSION_TAU, motor.VERSION)
     arr, p_ind = ctx["cache"].get_or_compute(
-        clave, lambda: dep.p_pierna_sorteos(pierna, ctx["factores"], ctx["semilla"]))
-    p_cons = float(np.quantile(arr, cons["q"]))
+        clave, lambda: motor.p_pierna_sorteos(pierna, ctx["factores"], ctx["semilla"]))
+    p_cons = motor.cota(pierna, arr, p_ind, cons["q"])
     ev = p_cons * c.cuota - 1.0
+    ctx["cotas"][(c.partido_id, tuple(c.selecciones))] = (float(p_ind), p_cons)
     if not ev > cons["ev_cons_pierna_min"]:
         return None, [Rechazo("ev_cons_pierna", float(ev), float(cons["ev_cons_pierna_min"]))]
     g, _, _ = _crecimiento(p_cons, c.cuota, ctx["cfg"])
@@ -361,7 +364,7 @@ def generar_tickets(candidatas: list[Candidata], version_cal: VersionCalibradorT
     factores = dep.factores_compartidos(sampler, sorted({c.liga for c in candidatas}), S, semilla)
     ctx = {"ahora": ahora, "c_global": version_cal.c_global, "factores": factores, "cache": cache,
            "semilla": int(semilla), "S": S, "v_ct": _id_calibracion_tickets(version_cal),
-           "sampler_ver": _sampler_version(version_cal), "cfg": cfg}
+           "sampler_ver": _sampler_version(version_cal), "cfg": cfg, "motor": dv2.segun(cfg), "cotas": {}}
 
     # --- 1) filtros de pierna + p_conservadora de pierna
     evals: list[_PiernaEval] = []
@@ -412,7 +415,7 @@ def generar_tickets(candidatas: list[Candidata], version_cal: VersionCalibradorT
                 cestas.append(CestaEvaluada(pids, n, tipo, False, (
                     Rechazo("k_piernas_por_liga", int(maxc), int(cons["k_piernas_por_liga"])),)))
                 continue
-            res = dep.resumir_conjunta([pe.arr for pe in legs], [pe.p_ind for pe in legs], cfg, semilla)
+            res = ctx["motor"].resumir_conjunta([pe.arr for pe in legs], [pe.p_ind for pe in legs], cfg, semilla)
             C = float(np.prod([pe.pt.cuota for pe in legs]))
             ev = res.p_conservadora * C - 1.0
             ic_rel = (res.ic[1] - res.ic[0]) / res.p_media if res.p_media > 0 else math.inf
@@ -472,7 +475,7 @@ def generar_tickets(candidatas: list[Candidata], version_cal: VersionCalibradorT
     auditoria = RegistroAuditoria(
         version_tickets=VERSION,
         version_calibracion_mercado=tuple(sorted({c.calibrada.calibrador_version for c in candidatas})),
-        version_incertidumbre=inc.VERSION, version_dependencia=dep.VERSION,
+        version_incertidumbre=ctx["motor"].VERSION_TAU, version_dependencia=ctx["motor"].VERSION,
         version_calibracion_tickets=ctx["v_ct"], calibrado_con=version_cal.calibrado_con,
         c_seg={"c_global": float(version_cal.c_global),
                "segmentos_calibrados": [list(s) for s in version_cal.segmentos_calibrados],
@@ -489,4 +492,4 @@ def generar_tickets(candidatas: list[Candidata], version_cal: VersionCalibradorT
         rechazos_piernas=tuple(rechazadas), cestas=tuple(cestas))
     return SalidaTickets("PROPUESTO" if ticket else "ABSTENCION", ticket, por_tamano, auditoria,
                          {"cache_hits": cache.hits, "cache_misses": cache.misses,
-                          "cache_evictions": cache.evictions, "cache_entradas": len(cache)})
+                          "cache_evictions": cache.evictions, "cache_entradas": len(cache), "cotas": ctx["cotas"]})

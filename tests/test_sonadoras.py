@@ -69,6 +69,7 @@ def test_la_probabilidad_es_la_conjunta_real_de_dependencia_py_bit_a_bit():
                for p in s.piernas]
     r = dep.probabilidad_conjunta(piernas, inc.FactorSamplerJerarquico(sigma_g=ver.sigma_g, sigma_liga=ver.sigma_liga), cfg, 11)
     assert (s.p_media, s.p_conservadora, s.p_independencia, s.ic, s.lift, s.error_mc) == (r.p_media, r.p_conservadora, r.p_independencia, r.ic, r.lift, r.error_mc)
+    assert son.como_salida_tickets(s, ver, cfg, AHORA, len(pool)).ticket.metodo == r.metodo      # lo auditado dice cómo se calculó
 
 
 def test_la_probabilidad_real_es_pequena_y_el_ev_es_el_calculo_directo():

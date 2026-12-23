@@ -13,8 +13,7 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 CARPETAS = ("docs/", "db/", "config/", "scripts/", "tests/", "web/", "ui/", ".github/")            # las demás rutas son relativas a src/golmodel/
 # Archivos que la norma anuncia y todavía no existen. Al crear uno, borra su línea.
-POR_CREAR = {"servicios/actualizacion.py", "servicios/agenda.py", "servicios/banca.py", "servicios/cierre.py", "servicios/proteccion.py",
-             "servicios/regla_dinero.py"}
+POR_CREAR = {"servicios/actualizacion.py", "servicios/agenda.py", "servicios/banca.py", "servicios/proteccion.py", "servicios/regla_dinero.py"}
 CITA = re.compile(r"`([\w./-]+\.(?:py|ya?ml|sql|md|txt|sh|js|html|css|csv|json|toml))(?:::(\w+))?`")
 ENLACE = re.compile(r"\]\((?!https?:|mailto:)([^)#\s]*)(?:#([^)\s]+))?\)")
 

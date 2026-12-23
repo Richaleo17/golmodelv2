@@ -90,7 +90,7 @@ DUENO: dict[str, set[str]] = {
     "participaciones_espn": {_ALINEACIONES},
     # cuotas
     "casas_apuestas": {"repositorio.py"}, "cuotas": {"repositorio.py"}, "cuotas_sgp": {"repositorio.py"},
-    "cierres_programados": {"servicios/prediccion.py", "jobs/cierre.py"},
+    "cierres_programados": {"servicios/prediccion.py", "servicios/cierre.py"},
     # modelo
     "versiones_modelo": {"servicios/modelo.py"}, "parametros_liga": {"servicios/modelo.py"}, "parametros_equipo": {"servicios/modelo.py"},
     "predicciones": {"servicios/prediccion.py"}, "predicciones_seleccion": {"servicios/prediccion.py"},
@@ -178,7 +178,6 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
     "R6": set(),
     "R7": {
         "jobs/automatico.py: .execute(": 8,
-        "jobs/cierre.py: .execute(": 3,
     },
     "R8": set(),
     "R9": set(),
@@ -220,7 +219,6 @@ CONOCIDAS: dict[str, set[str] | dict[str, int]] = {
         "ingesta/proveedores/thesportsdb.py: .date() sin zona": 2,
         "ingesta/proveedores/understat.py: .date() sin zona": 2,
         "integracion/mercados_extendidos.py: .date() sin zona": 2,
-        "jobs/cierre.py: .date() sin zona": 2,
         "motor_nba/servicio.py: .date() sin zona": 1,
         "motor_tenis/datos.py: .date() sin zona": 2,
         "motor_tenis/servicio.py: .date() sin zona": 4,

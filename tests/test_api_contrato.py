@@ -6,8 +6,10 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Literal, NamedTuple
 
+import psycopg
 import pytest
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.openapi.utils import get_openapi
@@ -15,8 +17,9 @@ from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
-from golmodel import acceso
+from golmodel import acceso, db, diag
 from golmodel.api import main
+from golmodel.servicios import vistas
 
 ARCHIVO = Path(__file__).with_name("api_contrato.txt")
 QUIEN = ("publica", "lector", "admin")
@@ -177,6 +180,67 @@ def test_cada_consulta_es_de_quien_dice_el_contrato(pedir):
              if ((s := pedir(acceso.LECTOR, m, r).status_code) == 403) != (q == "admin")]
     malas += [f"{m} {r}: contestó {s} al administrador" for m, r in _rutas("lector", "admin") if (s := pedir(acceso.ADMIN, m, r).status_code) in (401, 403)]
     assert not malas, "\n" + "\n".join(malas)
+
+
+# ------------------------------------------------------------------ primero queda guardado y después se responde
+class Falsa:
+    """Una conexión que anota lo que le hacen. `commit` puede fallar."""
+
+    def __init__(self, pasos: list, falla: Exception | None = None):
+        self.pasos, self.falla = pasos, falla
+
+    def commit(self):
+        self.pasos.append("confirma")
+        if self.falla:
+            raise self.falla
+
+    def close(self):
+        self.pasos.append("cierra")
+
+
+@pytest.fixture
+def pasos(monkeypatch):
+    """`pasos(respuesta, falla)` → (lo que ocurrió en orden, la respuesta de `GET /conflictos`)."""
+    def hacer(respuesta=(), falla=None):
+        hechos: list[str] = []
+        monkeypatch.setattr(main, "_servicio", SimpleNamespace(dsn=None))
+        monkeypatch.setattr(db, "conectar", lambda *a, **kw: Falsa(hechos, falla))
+        monkeypatch.setattr(vistas, "conflictos", lambda conn: hechos.append("ruta") or respuesta)
+
+        async def app(scope, receive, send):
+            async def enviar(m):
+                if m["type"] == "http.response.start":
+                    hechos.append(f"responde {m['status']}")
+                await send(m)
+            await main.app(scope, receive, enviar)
+        return hechos, TestClient(app, raise_server_exceptions=False).get("/conflictos")
+    for v in ("APP_PASSWORD", "APP_VIEWER_PASSWORD", "RENDER"):
+        monkeypatch.delenv(v, raising=False)
+    return hacer
+
+
+def test_la_respuesta_llega_despues_del_commit(pasos):
+    hechos, r = pasos([])
+    assert hechos == ["ruta", "confirma", "cierra", "responde 200"] and r.json() == []
+
+
+@pytest.mark.parametrize("falla,codigo", [(psycopg.OperationalError("texto interno"), 500), (db.SinRespuesta("texto interno"), 503)])
+def test_si_no_se_pudo_confirmar_la_persona_recibe_el_error(pasos, falla, codigo):
+    hechos, r = pasos([], falla)
+    assert hechos == ["ruta", "confirma", "cierra", f"responde {codigo}"]
+    assert r.status_code == codigo and r.json()["detail"] and "texto interno" not in r.text
+
+
+def test_si_la_respuesta_no_se_puede_armar_no_se_confirma(pasos):
+    hechos, r = pasos({"p": float("nan")})
+    assert hechos == ["ruta", "cierra", "responde 500"] and r.status_code == 500
+
+
+@pytest.mark.parametrize("app,conexion", [(main.app, main.conexion), (diag.app, diag.conexion)], ids=["api", "diag"])
+def test_ninguna_ruta_responde_antes_de_cerrar_su_conexion(app, conexion):
+    usan = {r.path: d.scope for r in iter_route_contexts(app.routes) for d in getattr(getattr(r.original_route, "dependant", None), "dependencies", ())
+            if d.call is conexion}
+    assert len(usan) > 5 and set(usan.values()) == {"function"}
 
 
 # ------------------------------------------------------------------ la propia prueba: qué avisa y qué deja pasar
