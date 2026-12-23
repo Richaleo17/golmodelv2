@@ -34,6 +34,8 @@ def main() -> None:
     modelo = ps.entrenar(cfg, texto)
     clima = None if a.sin_clima else Clima()
     df = pd.read_csv(a.partidos)
+    for aviso in ps.avisos_a_mano(cfg):
+        print("AVISO:", aviso)
     for r in df.itertuples(index=False):
         lm = None
         if hasattr(r, "lambda_mercado_local") and pd.notna(getattr(r, "lambda_mercado_local", None)):

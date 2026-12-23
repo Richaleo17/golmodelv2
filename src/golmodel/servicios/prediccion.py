@@ -34,6 +34,7 @@ from golmodel.casas import PerfilImpuestos, hash_reglas, perfil_activo
 from golmodel.config import cargar_v3
 from golmodel.ingesta.competiciones import compiten, copas_sin_seguir
 from golmodel.integracion import beta as modo_beta
+from golmodel.integracion import mercados_extendidos
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos import devig
 from golmodel.modelos.combinacion import matriz_mercado, p_ajustada, p_ajustada_push
@@ -49,6 +50,7 @@ from golmodel.motor.bankroll import (
     stake_u,
 )
 from golmodel.motor.valor import Umbral, clasificar, ev_neto, p_suficiente, umbral_efectivo, umbral_sin_mercado
+from golmodel.servicios import pronostico_selecciones
 from golmodel.servicios.modelo import alpha_para
 from golmodel import repositorio as repo
 
@@ -314,8 +316,7 @@ def _factores_club(cfg: dict, partido: dict):
             ps._CACHE["sedes"] = fp.cargar_sedes()
         sedes = ps._CACHE["sedes"]
         loc, vis = partido["local"], partido["visitante"]
-        mot = ps.cargar_motivacion().get(f"{loc} vs {vis}")
-        baj = ps.cargar_bajas().get(f"{loc} vs {vis}")
+        mot, baj = ps.a_mano(cfg, loc, vis, partido.get("inicio"))
         if loc not in sedes and vis not in sedes and not mot and not baj:
             return None
         t_sede = t_vis = None
@@ -662,7 +663,9 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
             cfg_v3 = None
     hist = repo.historial(conn, hasta=ahora)
     resumen = {"predicciones": 0, "omitidos": [], "picks_nuevos": 0, "valor_perdido": 0,
-               "cuota_no_vigente": 0, "parlays_registrados": 0, "crs_alta": 0, "avisos": []}
+               "cuota_no_vigente": 0, "parlays_registrados": 0, "crs_alta": 0, "mercados_extra": 0, "avisos": []}
+    resumen["avisos"] += pronostico_selecciones.avisos_a_mano(cfg)
+    sin_extra = 0
     perfil = perfil_activo()
     ch = hash_reglas(cfg, perfil)
     b = cfg["bankroll"]
@@ -692,6 +695,12 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
             ctxs.append(ctx)
             resumen["predicciones"] += 1
             resumen["crs_alta"] += ctx.crs.alerta == "ALTA"
+            try:
+                with conn.transaction():
+                    resumen["mercados_extra"] += mercados_extendidos.registrar(conn, cfg, p, ahora)
+            except Exception:                            # noqa: BLE001 — son un complemento: la predicción ya está guardada
+                log.exception("Recálculo: no se registraron los córners y tarjetas del partido %s", p["id"])
+                sin_extra += 1
         por_partido = {c.partido["id"]: c for c in ctxs}
 
         # 1) Picks existentes: ¿siguen valiendo?
@@ -771,6 +780,8 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
                             WHERE cierres_programados.estado = 'pendiente'""",
                          (pid, inicios[pid] - timedelta(minutes=cfg["cierre"]["minutos_antes"])))
         resumen["avisos"] += [f"{e.id}: {e.nota}" for e in asign.excluidas if e.nota]
+    if sin_extra:
+        resumen["avisos"].append(f"{sin_extra} partido{'s' if sin_extra > 1 else ''} sin registro de córners y tarjetas por un error.")
     return resumen
 
 

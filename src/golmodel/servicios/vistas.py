@@ -15,6 +15,7 @@ from golmodel.modelos.matriz import Matriz, matriz_marcadores
 from golmodel.modelos.mercados import PUSH
 from golmodel.momios import cuota_min_mostrada
 from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, cuota_minima, ev_neto, p_suficiente
+from golmodel.servicios import pronostico_selecciones
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
 from golmodel.servicios.prediccion import (
     EVENTOS_CIERRAN, EVENTOS_LIBERAN, MOTIVO_ERROR, SQL_DECISION, motivo_sin_stake, p_decision, stake_comprometido, vigente,
@@ -144,6 +145,7 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
     if omitidos:
         alertas.append(f"Recálculo incompleto: {len(omitidos)} partido{'s' if len(omitidos) > 1 else ''} sin predicción nueva por "
                        f"un error (id {', '.join(map(str, omitidos[:5]))}{'…' if len(omitidos) > 5 else ''}).")
+    alertas += pronostico_selecciones.avisos_a_mano(cfg)
     # Con un día de margen: el marcador de los de hoy todavía puede llegar en la siguiente actualización.
     if n := len(repo.jugados_sin_resultado(conn, ahora - timedelta(days=1))):
         alertas.append(f"{n} partido{'s jugados' if n > 1 else ' jugado'} sin resultado.")

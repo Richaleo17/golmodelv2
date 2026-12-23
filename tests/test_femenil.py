@@ -68,7 +68,7 @@ def test_config_y_semillas_mxf():
     cfg = cargar()
     assert "MXF" in cfg["ligas_activas"] and "MXF" in cfg["crs"]["objetivos"]
     s = semillas()["MXF"]
-    assert s["chivas femenil"] == s["guadalajara femenil"] == "guadalajara chivas femenil"
+    assert s["chivas femenil"] == s["guadalajara femenil"] == s["guadalajara chivas femenil"] == "guadalajara femenil"
     assert all(k.endswith("femenil") for k in s)       # ninguna semilla une con un nombre varonil
 
 

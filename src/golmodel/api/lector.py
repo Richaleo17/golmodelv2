@@ -38,6 +38,9 @@ FRASES: list[tuple[re.Pattern, str | None]] = [(re.compile(patron, banderas), ve
     (r"Partido \d+ · [\w:.+-]+: cuota o probabilidad no válida; no se evaluó\.", None, 0),
     (r"Modelo con \d+ días sin reajuste", None, 0),
     (r"\d+ partidos? de «solo mercado» ya jugados? siguen? sin resultado\.", None, 0),
+    (r"\d+ partidos? sin registro de córners y tarjetas por un error\.", None, 0),
+    # también en las alertas de /estado (servicios/pronostico_selecciones.py)
+    (r"(Motivación|Bajas) a mano \(config/(motivacion|bajas)\.yaml\), no se aplica( nada)?: .+\.", None, 0),
     # alertas de /estado (servicios/vistas.py)
     (r"\d+ partidos? jugados? sin resultado\.", None, 0),
     (r"\d+ llamadas? a proveedores sin anotar en la base: ya cuentan? en el gasto y se reintenta cada minuto\.", None, 0),

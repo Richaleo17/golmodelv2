@@ -155,29 +155,25 @@ class Pierna:
         self.cuota_min_mostrar, self.momio_min = visible["cuota_min_mostrar"], visible["momio_min"]
 
 
-def _forma(conn, equipo_ids: list[int], antes: datetime) -> dict[int, str]:
-    """Últimos 5 resultados (G/E/P, el más reciente a la derecha) de cada equipo."""
-    filas = conn.execute("""
-        WITH r AS (
-            SELECT local_id AS eq, inicio, CASE WHEN goles_local > goles_visitante THEN 'G'
-                   WHEN goles_local = goles_visitante THEN 'E' ELSE 'P' END AS res
-            FROM partidos WHERE estado = 'finalizado' AND local_id = ANY(%(e)s) AND inicio < %(a)s
-            UNION ALL
-            SELECT visitante_id, inicio, CASE WHEN goles_visitante > goles_local THEN 'G'
-                   WHEN goles_local = goles_visitante THEN 'E' ELSE 'P' END
-            FROM partidos WHERE estado = 'finalizado' AND visitante_id = ANY(%(e)s) AND inicio < %(a)s),
-        o AS (SELECT eq, res, inicio, row_number() OVER (PARTITION BY eq ORDER BY inicio DESC) AS n FROM r)
-        SELECT eq, string_agg(res, '' ORDER BY inicio) AS forma FROM o WHERE n <= 5 GROUP BY eq
-    """, {"e": equipo_ids, "a": antes}).fetchall()
-    return {f["eq"]: f["forma"] for f in filas}
+def _forma(conn, partido_ids: list[int], ahora: datetime) -> dict[int, dict[int, str]]:
+    """{partido: {equipo: sus últimos 5 resultados antes de ese partido}} (G/E/P, el más reciente a la derecha), con lo jugado hasta `ahora`."""
+    forma: dict[int, dict[int, str]] = {}
+    for f in conn.execute("""
+        SELECT p.id, e.eq, (SELECT string_agg(u.res, '' ORDER BY u.inicio) FROM (
+                SELECT r.inicio, CASE WHEN r.goles_local = r.goles_visitante THEN 'E'
+                                      WHEN (r.goles_local > r.goles_visitante) = (r.local_id = e.eq) THEN 'G' ELSE 'P' END AS res
+                FROM partidos r
+                WHERE r.estado = 'finalizado' AND (r.local_id = e.eq OR r.visitante_id = e.eq) AND r.inicio < LEAST(p.inicio, %s)
+                ORDER BY r.inicio DESC LIMIT 5) u) AS forma
+        FROM partidos p CROSS JOIN LATERAL (VALUES (p.local_id), (p.visitante_id)) AS e(eq) WHERE p.id = ANY(%s)""", (ahora, partido_ids)):
+        forma.setdefault(f["id"], {})[f["eq"]] = f["forma"] or ""
+    return forma
 
 
 def _cargar(conn, d: date) -> list[dict]:
-    arbitro = ("(SELECT e.arbitro FROM estadisticas_partido e WHERE e.partido_id = p.id)"
-               if repo.tiene_tabla(conn, "estadisticas_partido") else "NULL::text")
     return conn.execute("""
         SELECT p.id AS partido_id, p.inicio, p.estado, p.goles_local, p.goles_visitante, p.local_id, p.visitante_id,
-               p.liga_id, """ + arbitro + """ AS arbitro, l.codigo AS liga, l.nombre AS liga_nombre, l.solo_mercado, el.nombre AS local, ev.nombre AS visitante,
+               p.liga_id, l.codigo AS liga, l.nombre AS liga_nombre, l.solo_mercado, el.nombre AS local, ev.nombre AS visitante,
                pr.id AS prediccion_id, pr.version_id, pr.matriz, pr.lambda_local, pr.lambda_visitante, pr.rho,
                pr.lambda_mercado_local, pr.lambda_mercado_visitante, pr.ajuste_local, pr.ajuste_visitante,
                pr.crs_total, pr.crs_alerta, pr.crs_veto, pr.crs_completo, pr.crs_selecciones_vetadas, pr.cr_scores
@@ -494,8 +490,7 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
     for r in conn.execute("SELECT version_id, equipo_id, peso_efectivo FROM parametros_equipo WHERE version_id = ANY(%s)",
                           (versiones,)):
         pesos_v.setdefault(r["version_id"], {})[r["equipo_id"]] = r["peso_efectivo"]
-    equipos = list({i for f in filas for i in (f["local_id"], f["visitante_id"])})
-    forma = _forma(conn, equipos, ahora) if equipos else {}
+    formas = _forma(conn, [f["partido_id"] for f in filas], ahora) if filas else {}
     ultimo = conn.execute("SELECT id FROM versiones_modelo WHERE origen = 'produccion' ORDER BY creado_en DESC LIMIT 1").fetchone()
     modelo_equipos = set(pesos_v.get(ultimo["id"], {})) if ultimo else set()
     if ultimo and ultimo["id"] not in pesos_v:
@@ -512,6 +507,7 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
     con_alineaciones = repo.tiene_tabla(conn, "plantilla_jugadores")          # base sin la migración 014
     partidos, piernas_todas, rompe = [], [], []
     for f in filas:
+        forma = formas.get(f["partido_id"], {})
         if not f["prediccion_id"]:
             partidos.append({"partido_id": f["partido_id"], "liga": f["liga"], "local": f["local"],
                              "visitante": f["visitante"], "hora": f["inicio"].astimezone(zona).strftime("%H:%M"),
@@ -536,15 +532,14 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
         if con_alineaciones and f["estado"] == "programado":
             try:
                 with conn.transaction():
-                    alineaciones.aplicar_a_info(info, alineaciones.analizar(conn, f["partido_id"]))
+                    alineaciones.aplicar_a_info(info, alineaciones.analizar(conn, f["partido_id"], ahora))
             except Exception:                                    # noqa: BLE001 — la alineación nunca tumba el panel
                 pass
         if info.get("mercados") is not None and not f["solo_mercado"] and con_estadisticas:
             conn.execute("SAVEPOINT mosaicos_extra")     # córners y tarjetas (modelos paralelos; si fallan, el Diario sigue)
             try:
-                from golmodel.integracion.mercados_extendidos import mosaicos_extra
-                info["mercados"] += mosaicos_extra(conn, cfg, f["liga"], f["liga_id"], f["local_id"], f["visitante_id"],
-                                                   f.get("arbitro"), ahora, perfil=perfil)
+                from golmodel.integracion.mercados_extendidos import mosaicos_partido
+                info["mercados"] += mosaicos_partido(conn, cfg, f, ahora, perfil=perfil)
                 conn.execute("RELEASE SAVEPOINT mosaicos_extra")
             except Exception:                           # noqa: BLE001
                 conn.execute("ROLLBACK TO SAVEPOINT mosaicos_extra")
