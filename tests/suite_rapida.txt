@@ -18,6 +18,7 @@ tests/test_casas.py
 tests/test_config.py
 tests/test_config_v3.py
 tests/test_dependencia.py
+tests/test_deportes_contrato.py
 tests/test_elo_clubes.py
 tests/test_fase4.py
 tests/test_football_data_casas.py

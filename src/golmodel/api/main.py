@@ -8,9 +8,8 @@ import contextlib
 import logging
 import os
 from pathlib import Path
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from datetime import date
-from functools import partial
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -25,7 +24,7 @@ from golmodel import acceso, db, limites, migraciones, repositorio as repo, usua
 from golmodel.api import lector, rutas, seguridad
 from golmodel.config import cargar_v3, config
 from golmodel.ingesta.pipeline import ETAPAS
-from golmodel.jobs import deportes, trabajos
+from golmodel.jobs import trabajos
 from golmodel.jobs.servicio import Servicio as ServicioBase
 from golmodel.modelos.mercados import CONDICIONES
 from golmodel.servicios import boleto, captura, catalogo, sugerencias, vistas
@@ -411,35 +410,6 @@ def get_sonadoras_analiticas(fecha: str, cuota_min: float | None = None, cuota_m
                                            cuota_min=float(cuota_min or lo), cuota_max=float(cuota_max or hi))
     except ValueError as e:
         raise HTTPException(422, str(e))
-
-
-def _lanzar(s: Servicio, tipo: str, trabajo: Callable, nombre: str) -> dict:
-    """El botón de otro deporte: corre en segundo plano y su avance sale en `actualizacion`."""
-    try:
-        trabajos.lanzar(s, tipo, partial(trabajo, s))
-    except db.Ocupado:
-        raise HTTPException(409, f"Ya hay una actualización {nombre} en curso")
-    return {"estado": "en_curso"}
-
-
-@app.post("/nfl/actualizar", status_code=202)
-def post_nfl_actualizar(s: Servicio = Depends(servicio)):
-    """Descarga calendario y marcadores (nflverse), EPA (play-by-play, solo lo que falta) y cuotas (The Odds API, ≈ 3 créditos).
-    Corre en segundo plano; el avance se ve en GET /nfl/semana → actualizacion."""
-    return _lanzar(s, "nfl", deportes.nfl, "NFL")
-
-
-@app.post("/tenis/actualizar", status_code=202)
-def post_tenis_actualizar(s: Servicio = Depends(servicio)):
-    """Descarga resultados y momios de cierre (tennis-data.co.uk, solo lo que falta) y momios de los torneos activos
-    (The Odds API, ≈ 1 crédito por torneo). Corre en segundo plano; el avance se ve en GET /tenis/semana → actualizacion."""
-    return _lanzar(s, "tenis", deportes.tenis, "de tenis")
-
-
-@app.post("/nba/actualizar", status_code=202)
-def post_nba_actualizar(s: Servicio = Depends(servicio)):
-    """Descarga calendario, líneas, resultados, lesiones y promedios (ESPN, gratis). Corre en segundo plano."""
-    return _lanzar(s, "nba", deportes.nba, "de NBA")
 
 
 @app.get("/tickets/{fecha}")

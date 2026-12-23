@@ -9,15 +9,12 @@ el rango (docs/decisiones.md).
 """
 from __future__ import annotations
 
-from math import erf, sqrt
+from golmodel.modelos import lineas
+from golmodel.modelos.lineas import mas_cercana, phi  # noqa: F401 — `servicio.py` usa `mas_cercana` desde aquí
 
 SIGMA_MARGEN = 13.3
 SIGMA_TOTAL = 17.8
 ESTADOS_BAJA = ("Out", "Day-To-Day")
-
-
-def phi(x: float) -> float:
-    return 0.5 * (1 + erf(x / sqrt(2)))
 
 
 def americano_a_decimal(txt) -> float | None:
@@ -76,12 +73,6 @@ def escalera(spread_local: float | None, total: float | None, *, amplitud: int =
     return out
 
 
-def mas_cercana(lista: list[dict], clave: str, objetivo: float, minimo: float = 0.0) -> dict | None:
-    """La línea cuya probabilidad queda más cerca de `objetivo` sin bajar de `minimo`."""
-    ok = [x for x in lista if x[clave] >= minimo]
-    return min(ok, key=lambda x: abs(x[clave] - objetivo)) if ok else None
-
-
 # ---------------------------------------------------------------------------------------------------------------- lesiones
 def jugador_clave(minutos: float | None, puntos: float | None) -> bool:
     return (minutos or 0) >= 25 or (puntos or 0) >= 15
@@ -113,30 +104,6 @@ TRAMOS = {
 SIGMA_EQUIPO = 11.5
 
 
-def _lineas(centro: float, amplitud: int) -> list[float]:
-    c = int(centro) + 0.5
-    return [c + k for k in range(-amplitud, amplitud + 1)]
-
-
 def derivados(spread_local: float, total: float) -> dict:
     """Puntos por equipo, 1.ª mitad y 1.er cuarto (ganador, 1x2 con empate, spreads y totales) desde la línea del partido."""
-    mu = -spread_local
-    out: dict = {"equipos": {}}
-    for lado, media in (("local", (total + mu) / 2), ("visitante", (total - mu) / 2)):
-        out["equipos"][lado] = {"esperado": round(media, 1), "lineas": [
-            {"linea": ln, "p_over": round(1 - phi((ln - media) / SIGMA_EQUIPO), 4), "p_under": round(phi((ln - media) / SIGMA_EQUIPO), 4)}
-            for ln in _lineas(media, 14)]}
-    for clave, t in TRAMOS.items():
-        m, tt = t["k_margen"] * mu, t["k_total"] * total
-        pl = phi(m / t["s_margen"])
-        emp = t["empate"] * pow(2.718281828, -m * m / (2 * t["s_margen"] ** 2))
-        out[clave] = {
-            "nombre": t["nombre"], "margen_esperado": round(m, 1), "total_esperado": round(tt, 1),
-            "gana_local": round(pl, 4), "gana_visitante": round(1 - pl, 4),                              # moneyline del tramo (empate = devolución)
-            "x12": {"local": round(pl * (1 - emp), 4), "empate": round(emp, 4), "visitante": round((1 - pl) * (1 - emp), 4)},
-            "spreads_local": [{"linea": h, "p": round(phi((m + h) / t["s_margen"]), 4)} for h in _lineas(0, 10)],
-            "spreads_visitante": [{"linea": h, "p": round(phi((-m + h) / t["s_margen"]), 4)} for h in _lineas(0, 10)],
-            "totales": [{"linea": ln, "p_over": round(1 - phi((ln - tt) / t["s_total"]), 4), "p_under": round(phi((ln - tt) / t["s_total"]), 4)}
-                        for ln in _lineas(tt, 14)],
-        }
-    return out
+    return lineas.derivados(-spread_local, total, sigma_equipo=SIGMA_EQUIPO, amplitud_equipo=14, tramos=TRAMOS, amplitud_tramo=14)
