@@ -104,11 +104,14 @@ Notas:
   femenil el sufijo se pone antes de buscar. Un equipo de una competición «solo mercado» es el mismo que el de una liga
   solo si coinciden la rama y el país (`ingesta/competiciones.py::puede_jugar`); una competición que no está en
   `PAISES_CLUBES` no se une con ninguna liga.
-- **Fusión de equipos.** `ingesta/normalizacion.py::fusionar_equipo` reasigna un equipo duplicado en una lista fija de
-  tablas y borra el sobrante en `equipos`. Es la única excepción aceptada a «un dueño por tabla» y la prueba no la ve,
-  porque el nombre de la tabla es una variable. Su lista no puede traer una tabla inmutable, y por eso no toca
-  `parametros_equipo`: si el duplicado ya tiene parámetros en alguna versión del modelo, se quedan como están y él no se
-  borra; todo lo demás sí pasa al otro equipo.
+- **Un alias, dos alcances.** Con `fuente` y sin `liga_id`, así llama esa fuente al equipo en cualquier liga. Con `liga_id` y sin
+  `fuente`, el nombre es de ese equipo solo en esa liga, y manda sobre el otro. El segundo se guarda cuando el nombre ya es de un
+  club de otro país. Un nombre no se repite por fuente ni por liga.
+- **Fusión de equipos.** `ingesta/normalizacion.py::fusionar_equipo` reasigna un equipo duplicado en todas las tablas que
+  apuntan a `equipos` (`TABLAS_EQUIPO`) y borra el sobrante. Es la única excepción aceptada a «un dueño por tabla» y la prueba
+  no la ve, porque el nombre de la tabla es una variable. Una tabla nueva con llave hacia `equipos` va en esa lista o, si es
+  inmutable, en `NO_SE_MUEVEN`; `tests/test_normalizacion.py` falla si falta. No se pierde ninguna fila: lo que el otro equipo
+  ya tiene, y los parámetros de una versión del modelo, se quedan en el duplicado, que entonces no se borra.
 - **Tablas sin lector** (se escriben y ningún código las consulta): `parlays_registro`, `evaluaciones_riesgo`. Antes de
   construir sobre una tabla, comprueba que alguien la lee y alguien la escribe.
 - `dashboard_registro` alimenta el Dashboard; la pantalla de aciertos se calcula al leer (`servicios/aciertos.py`).

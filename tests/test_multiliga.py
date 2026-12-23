@@ -9,7 +9,7 @@ import pandas as pd
 import psycopg
 import pytest
 
-from golmodel import db
+from golmodel import db, migraciones
 from golmodel import repositorio as repo
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Pipeline, cargar_historico
@@ -33,6 +33,7 @@ def dsn(admin_dsn):
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")
         c.execute((RAIZ / "db/seed.sql").read_text())
+        migraciones.aplicar(c)
     yield dsn
     admin.execute(f"DROP DATABASE {nombre} WITH (FORCE)")
     admin.close()

@@ -887,3 +887,21 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   proponen partidos empezados, y la combinada de un partido empezado no se calcula.
 * **Datos ya guardados:** no se tocan ni se revisan.
 * **Para quitarla:** otra migración que borre los tres triggers (`trg_cuotas_cierre`, `trg_predicciones_defensa` y `trg_picks_coherencia`).
+
+### 2026-12-22 (k) · Un alias de equipo puede valer solo en una liga
+
+* **Problema:** cada fuente tenía un solo equipo por nombre. «Santos» es Santos Laguna en la Liga MX y otro club en Brasil, y cada liga
+  le cambiaba el alias a la otra en su turno.
+* **Regla:** si la fuente ya llama así a un club de otro país, se guarda otro alias que vale solo en esta liga, para todas las fuentes. El de la otra
+  liga no cambia. Si aquí nadie se llama así, va a «Nombres por revisar», y lo que decide la persona también vale solo en esta liga.
+* **Migración 028:** agrega `equipo_alias.liga_id`. Los alias que ya hay quedan igual. La llave (fuente, nombre) se conserva porque la versión
+  anterior de la app la nombra al guardar; así se puede volver a ella con la migración puesta. Si encuentra alias repetidos, no cambia nada y dice
+  cuáles son.
+* **Fundir dos equipos no pierde filas.** Las tablas de ESPN (`equipos_espn` y `plantilla_jugadores`) se borraban con el duplicado; ahora pasan al otro
+  equipo. Lo que el otro ya tiene se queda en el duplicado, que entonces no se borra.
+* **Resolver un nombre a mano** también funde el duplicado que había creado una copa, si consta que es el mismo club: así la copa conserva su
+  partido y la corrida siguiente no crea otro. Mientras haya una actualización en curso responde que se intente más tarde.
+* **Tabla:** en la Liga MX, «Santos» es Santos Laguna. El Mundial de Clubes entra a `PAISES_CLUBES`.
+* **Datos ya guardados:** un partido que ya está repetido en una copa se queda así, porque sus cuotas y predicciones no se mueven. Un alias que hoy
+  apunta al club de otro país se queda para esa otra liga; la liga afectada recibe el suyo en la corrida siguiente, o lo pide en «Nombres por
+  revisar».

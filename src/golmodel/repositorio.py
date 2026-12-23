@@ -373,13 +373,17 @@ def asegurar_liga_mercado(conn, clave_deporte: str, titulo: str) -> dict:
     return conn.execute("SELECT * FROM ligas WHERE codigo = %s", (codigo,)).fetchone()
 
 
-def _claves_equipos_de_liga(conn) -> dict[int, set[str]]:
+def _claves_equipos_de_liga(conn, competicion: dict | None = None) -> dict[int, set[str]]:
+    """competicion: solo los que pueden jugarla, y con ellos cuentan también los nombres que valen en una sola liga."""
+    from golmodel.ingesta.competiciones import puede_jugar
     from golmodel.ingesta.normalizacion import clave
     d: dict[int, set[str]] = {}
-    for f in conn.execute("""SELECT e.id, e.nombre, a.nombre_externo, a.fuente FROM equipos e LEFT JOIN equipo_alias a ON a.equipo_id = e.id
+    for f in conn.execute("""SELECT e.id, e.nombre, e.pais, a.nombre_externo, a.fuente FROM equipos e LEFT JOIN equipo_alias a ON a.equipo_id = e.id
                              WHERE e.pais <> ''""").fetchall():
+        if competicion and not puede_jugar(f, competicion):
+            continue
         d.setdefault(f["id"], set()).add(clave(f["nombre"]))
-        if f["nombre_externo"] and f["fuente"] != "odds_api":
+        if f["nombre_externo"] and f["fuente"] != "odds_api" and (f["fuente"] or competicion):
             d[f["id"]].add(clave(f["nombre_externo"]))
     return d
 
@@ -404,11 +408,10 @@ def reparar_duplicados_mercado(conn) -> list[tuple[str, int, int]]:
     from golmodel.ingesta.normalizacion import es_el_mismo_club, fusionar_equipo
     claves = _claves_equipos_de_liga(conn)
     hechos = []
-    for d in conn.execute("""SELECT e.id, a.nombre_externo FROM equipos e JOIN equipo_alias a ON a.equipo_id = e.id AND a.fuente = 'odds_api'
-                             WHERE e.pais = '' ORDER BY e.id""").fetchall():
+    for d in conn.execute("""SELECT DISTINCT e.id, a.nombre_externo FROM equipos e JOIN equipo_alias a ON a.equipo_id = e.id
+                             WHERE e.pais = '' AND (a.fuente = 'odds_api' OR a.liga_id IS NOT NULL) ORDER BY e.id""").fetchall():
         eid = equipo_de_liga(conn, d["nombre_externo"], claves)
-        if eid is not None and eid != d["id"] and es_el_mismo_club(conn, d["id"], eid):
-            fusionar_equipo(conn, d["id"], eid)
+        if eid is not None and eid != d["id"] and es_el_mismo_club(conn, d["id"], eid) and fusionar_equipo(conn, d["id"], eid):
             hechos.append((d["nombre_externo"], d["id"], eid))
     return hechos
 
@@ -416,7 +419,8 @@ def reparar_duplicados_mercado(conn) -> list[tuple[str, int, int]]:
 def equipo_mercado(conn, liga_id: int, nombre: str, cache: dict) -> int:
     """Equipo de una competición solo-mercado: se crea al verlo por primera vez (sin histórico, sin modelo).
     The Odds API llama igual al club femenil y al varonil, y a homónimos de otro país. Por eso en una competición femenil el nombre lleva su sufijo
-    antes de buscarlo, y solo es un club de liga si es de la rama y de un país que la juegan (`puede_jugar`). Si no, es otro equipo con ese nombre."""
+    antes de buscarlo, y solo es un club de liga si es de la rama y de un país que la juegan (`puede_jugar`). Si no, es otro equipo con ese nombre,
+    y el alias que se guarda vale solo en esta competición."""
     from golmodel.ingesta.competiciones import es_femenil, puede_jugar
     k = (liga_id, nombre)
     if k in cache:
@@ -424,16 +428,24 @@ def equipo_mercado(conn, liga_id: int, nombre: str, cache: dict) -> int:
     liga = conn.execute("SELECT codigo, pais FROM ligas WHERE id = %s", (liga_id,)).fetchone()
     if es_femenil(liga["codigo"]):
         nombre = nombre_femenil(nombre)
-    r = conn.execute("""SELECT e.id, e.nombre, e.pais FROM equipo_alias a JOIN equipos e ON e.id = a.equipo_id
-                        WHERE a.fuente = 'odds_api' AND a.nombre_externo = %s""", (nombre,)).fetchone()
-    if r is None and (de_liga := equipo_de_liga(conn, nombre)) is not None:         # ¿ya existe como equipo de una liga con modelo? No se duplica
-        r = conn.execute("SELECT id, nombre, pais FROM equipos WHERE id = %s", (de_liga,)).fetchone()
-    if r is None or r["pais"] != "" and not puede_jugar(r, liga):
-        r = conn.execute("""INSERT INTO equipos (nombre, pais) VALUES (%s, '')
-                            ON CONFLICT (nombre, pais) DO UPDATE SET nombre = EXCLUDED.nombre RETURNING id""", (nombre,)).fetchone()
-    eid = r["id"]
-    conn.execute("INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo, automatico) VALUES (%s, 'odds_api', %s, true) "
-                 "ON CONFLICT (fuente, nombre_externo) DO NOTHING", (eid, nombre))          # un alias que ya existe no cambia de equipo
+    r = conn.execute("""SELECT e.id, e.nombre, e.pais, a.liga_id FROM equipo_alias a JOIN equipos e ON e.id = a.equipo_id
+                        WHERE a.nombre_externo = %s AND (a.liga_id = %s OR a.fuente = 'odds_api') ORDER BY a.liga_id NULLS LAST LIMIT 1""",
+                     (nombre, liga_id)).fetchone()
+    de_otra = r is not None and r["liga_id"] is None and r["pais"] != "" and not puede_jugar(r, liga)
+    if r is not None and not de_otra:
+        eid = r["id"]
+    else:
+        eid = equipo_de_liga(conn, nombre, _claves_equipos_de_liga(conn, liga))       # ¿ya existe como equipo de una liga con modelo? No se duplica
+        if eid is None:
+            eid = conn.execute("""INSERT INTO equipos (nombre, pais) VALUES (%s, '')
+                                  ON CONFLICT (nombre, pais) DO UPDATE SET nombre = EXCLUDED.nombre RETURNING id""", (nombre,)).fetchone()["id"]
+        # un alias que ya existe no cambia de equipo
+        if de_otra:
+            conn.execute("INSERT INTO equipo_alias (equipo_id, liga_id, nombre_externo, automatico) VALUES (%s, %s, %s, true) "
+                         "ON CONFLICT (liga_id, nombre_externo) DO NOTHING", (eid, liga_id, nombre))
+        else:
+            conn.execute("INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo, automatico) VALUES (%s, 'odds_api', %s, true) "
+                         "ON CONFLICT (fuente, nombre_externo) DO NOTHING", (eid, nombre))
     conn.execute("INSERT INTO equipo_temporada (equipo_id, liga_id, temporada) VALUES (%s, %s, 'mercado') "
                  "ON CONFLICT DO NOTHING", (eid, liga_id))
     cache[k] = eid

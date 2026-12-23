@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 import pytest
 
-from golmodel import db
+from golmodel import db, migraciones
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Estado, Pipeline, cargar_historico
 from golmodel.ingesta.tipos import CuotaExterna, PartidoExterno
@@ -63,6 +63,7 @@ def corrida(admin_dsn):
         c.execute((RAIZ / "db/schema.sql").read_text())
         c.execute("SET search_path TO golmodel, public")
         c.execute((RAIZ / "db/seed.sql").read_text())
+        migraciones.aplicar(c)
     mundo = Mundo()
     cfg = configuracion(cargar())
     conn = db.conectar(dsn)
