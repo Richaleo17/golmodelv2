@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 import psycopg
 
-from golmodel.ingesta.tipos import PartidoExterno
+from golmodel.ingesta.tipos import PartidoExterno, nombre_femenil
 
 TOLERANCIA_EMPAREJAR = timedelta(hours=36)
 TOLERANCIA_XG = 0.05
@@ -87,6 +87,21 @@ def buscar_partido(conn, liga_id: int, local_id: int, visitante_id: int, inicio:
         ORDER BY abs(extract(epoch FROM inicio - %s)) LIMIT 1
     """, (liga_id, local_id, visitante_id, inicio - TOLERANCIA_EMPAREJAR, inicio + TOLERANCIA_EMPAREJAR,
           inicio)).fetchone()
+
+
+def existe_partido(conn, partido_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM partidos WHERE id = %s", (partido_id,)).fetchone() is not None
+
+
+def programados(conn, ids: Iterable[int]) -> set[int]:
+    """Los de `ids` que existen y siguen en estado `programado`. Si ya empezaron por hora lo dice `ya_empezo`."""
+    return {r["id"] for r in conn.execute("SELECT id FROM partidos WHERE id = ANY(%s) AND estado = 'programado'", (list(ids),))}
+
+
+def ya_empezo(inicio: datetime, cuando: datetime, estado: str = "programado") -> bool:
+    """R31: ¿el partido ya no es previa en `cuando`? Decide la hora que hoy tiene; el `estado` solo puede adelantarlo, porque la fuente tarda en
+    cambiarlo. Uno que se retrasó vuelve a ser previa en cuanto se guarda su nueva hora."""
+    return estado in ("en_juego", "finalizado") or inicio <= cuando
 
 
 def fijar_fase(conn, partido_id: int, fase: str) -> None:
@@ -334,8 +349,8 @@ def sincronizar_ligas(conn, cfg: dict) -> list[str]:
     a la columna `ligas.activa`. Las excluidas dejan de aparecer en el panel, las sugerencias,
     los parlays, el Dashboard y la calibración, y dejan de gastar créditos. NO se borran filas (cuotas, predicciones y picks son
     inmutables por diseño: son la auditoría). Quitar una liga de la lista la reactiva. Devuelve los códigos que quedaron inactivos."""
-    excluidas = [str(x) for x in (cfg.get("ligas_excluidas") or [])]
-    patrones = [str(x).lower() for x in (cfg.get("ligas_excluidas_patrones") or [])]
+    excluidas = [str(x) for x in cfg["ligas_excluidas"]]
+    patrones = [str(x).lower() for x in cfg["ligas_excluidas_patrones"]]
     conn.execute("""UPDATE ligas SET activa = (codigo <> ALL(%(c)s) AND NOT (solo_mercado AND EXISTS (
                         SELECT 1 FROM unnest(%(p)s::text[]) pt WHERE position(pt in lower(coalesce(odds_api_sport_key, ''))) > 0)))""",
                  {"c": excluidas, "p": patrones})
@@ -376,15 +391,15 @@ def equipo_de_liga(conn, nombre: str, claves: dict | None = None) -> int | None:
 
 
 def reparar_duplicados_mercado(conn) -> list[tuple[str, int, int]]:
-    """Funde los equipos duplicados que crearon las competiciones solo-mercado (pais vacío) con su equipo de liga. Idempotente.
-    Devuelve [(nombre_odds, id_duplicado, id_liga)]."""
-    from golmodel.ingesta.normalizacion import fusionar_equipo
+    """Funde los equipos duplicados que crearon las competiciones solo-mercado (pais vacío) con su equipo de liga, si consta que son el mismo club
+    (`es_el_mismo_club`). Idempotente. Devuelve [(nombre_odds, id_duplicado, id_liga)]."""
+    from golmodel.ingesta.normalizacion import es_el_mismo_club, fusionar_equipo
     claves = _claves_equipos_de_liga(conn)
     hechos = []
     for d in conn.execute("""SELECT e.id, a.nombre_externo FROM equipos e JOIN equipo_alias a ON a.equipo_id = e.id AND a.fuente = 'odds_api'
                              WHERE e.pais = '' ORDER BY e.id""").fetchall():
         eid = equipo_de_liga(conn, d["nombre_externo"], claves)
-        if eid is not None and eid != d["id"]:
+        if eid is not None and eid != d["id"] and es_el_mismo_club(conn, d["id"], eid):
             fusionar_equipo(conn, d["id"], eid)
             hechos.append((d["nombre_externo"], d["id"], eid))
     return hechos
@@ -392,25 +407,25 @@ def reparar_duplicados_mercado(conn) -> list[tuple[str, int, int]]:
 
 def equipo_mercado(conn, liga_id: int, nombre: str, cache: dict) -> int:
     """Equipo de una competición solo-mercado: se crea al verlo por primera vez (sin histórico, sin modelo).
-    Un mismo nombre de The Odds API es siempre el mismo equipo (puede jugar en varias competiciones)."""
+    The Odds API llama igual al club femenil y al varonil, y a homónimos de otro país. Por eso en una competición femenil el nombre lleva su sufijo
+    antes de buscarlo, y solo es un club de liga si es de la rama y de un país que la juegan (`puede_jugar`). Si no, es otro equipo con ese nombre."""
+    from golmodel.ingesta.competiciones import es_femenil, puede_jugar
     k = (liga_id, nombre)
     if k in cache:
         return cache[k]
-    r = conn.execute("SELECT equipo_id FROM equipo_alias WHERE fuente = 'odds_api' AND nombre_externo = %s",
-                     (nombre,)).fetchone()
-    de_liga = None if r else equipo_de_liga(conn, nombre)         # ¿ya existe como equipo de una liga con modelo? No se duplica
-    if r:
-        eid = r["equipo_id"]
-    elif de_liga is not None:
-        eid = de_liga
-        conn.execute("INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo, automatico) VALUES (%s, 'odds_api', %s, true) "
-                     "ON CONFLICT (fuente, nombre_externo) DO NOTHING", (eid, nombre))
-    else:
-        eid = conn.execute("""INSERT INTO equipos (nombre, pais) VALUES (%s, '')
-                              ON CONFLICT (nombre, pais) DO UPDATE SET nombre = EXCLUDED.nombre RETURNING id""",
-                           (nombre,)).fetchone()["id"]
-        conn.execute("INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo, automatico) VALUES (%s, 'odds_api', %s, true) "
-                     "ON CONFLICT (fuente, nombre_externo) DO NOTHING", (eid, nombre))
+    liga = conn.execute("SELECT codigo, pais FROM ligas WHERE id = %s", (liga_id,)).fetchone()
+    if es_femenil(liga["codigo"]):
+        nombre = nombre_femenil(nombre)
+    r = conn.execute("""SELECT e.id, e.nombre, e.pais FROM equipo_alias a JOIN equipos e ON e.id = a.equipo_id
+                        WHERE a.fuente = 'odds_api' AND a.nombre_externo = %s""", (nombre,)).fetchone()
+    if r is None and (de_liga := equipo_de_liga(conn, nombre)) is not None:         # ¿ya existe como equipo de una liga con modelo? No se duplica
+        r = conn.execute("SELECT id, nombre, pais FROM equipos WHERE id = %s", (de_liga,)).fetchone()
+    if r is None or r["pais"] != "" and not puede_jugar(r, liga):
+        r = conn.execute("""INSERT INTO equipos (nombre, pais) VALUES (%s, '')
+                            ON CONFLICT (nombre, pais) DO UPDATE SET nombre = EXCLUDED.nombre RETURNING id""", (nombre,)).fetchone()
+    eid = r["id"]
+    conn.execute("INSERT INTO equipo_alias (equipo_id, fuente, nombre_externo, automatico) VALUES (%s, 'odds_api', %s, true) "
+                 "ON CONFLICT (fuente, nombre_externo) DO NOTHING", (eid, nombre))          # un alias que ya existe no cambia de equipo
     conn.execute("INSERT INTO equipo_temporada (equipo_id, liga_id, temporada) VALUES (%s, %s, 'mercado') "
                  "ON CONFLICT DO NOTHING", (eid, liga_id))
     cache[k] = eid
@@ -450,10 +465,14 @@ def insertar_cuotas(conn, partido_id: int, casa: int, filas: list[tuple[str, flo
 
 
 def cuotas_vigentes(conn, partido_id: int) -> pd.DataFrame:
-    """Última cuota por casa y selección (tipos apertura/actual), con la clave de la casa."""
+    """Última cuota de antes del inicio por casa y selección (tipos apertura/actual), con la clave de la casa. `v_cuota_vigente` no sirve
+    aquí: no mira la hora del partido, y hay cuotas guardadas con el partido empezado."""
     filas = conn.execute("""
-        SELECT v.*, c.clave AS casa FROM v_cuota_vigente v JOIN casas_apuestas c ON c.id = v.casa_id
-        WHERE v.partido_id = %s
+        SELECT DISTINCT ON (q.casa_id, q.seleccion) q.id, q.partido_id, q.casa_id, q.seleccion, q.cuota, q.tipo, q.fuente, q.capturada_en,
+               q.lote, c.clave AS casa
+        FROM cuotas q JOIN partidos p ON p.id = q.partido_id JOIN casas_apuestas c ON c.id = q.casa_id
+        WHERE q.partido_id = %s AND q.tipo IN ('apertura','actual') AND q.capturada_en < p.inicio
+        ORDER BY q.casa_id, q.seleccion, q.capturada_en DESC
     """, (partido_id,)).fetchall()
     df = pd.DataFrame(filas)
     if not df.empty:
@@ -473,6 +492,12 @@ def cuotas_cierre(conn, partido_id: int) -> pd.DataFrame:
     if not df.empty:
         df["cuota"] = df["cuota"].astype(float)
     return df
+
+
+def insertar_cuota_sgp(conn, partido_id: int, casa: int, seleccion_a: str, seleccion_b: str, cuota: float, fuente: str, capturada_en: datetime) -> None:
+    """Cuota de dos selecciones del mismo partido. Van en orden alfabético: así las busca `cuotas_sgp_vigentes`."""
+    conn.execute("""INSERT INTO cuotas_sgp (partido_id, casa_id, seleccion_a, seleccion_b, cuota, fuente, capturada_en)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)""", (partido_id, casa, seleccion_a, seleccion_b, cuota, fuente, capturada_en))
 
 
 def cuotas_sgp_vigentes(conn, partido_id: int, casa: int) -> dict[tuple[str, str], tuple[float, int, datetime]]:

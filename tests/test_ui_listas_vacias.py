@@ -34,7 +34,7 @@ SIN_PARTIDOS, SIN_ANALISIS = 1, 2                                               
 def completa(bd, cfg, mundo):  # noqa: F811
     """Llena el día. Es la base de este archivo: nada de esto se puede borrar después."""
     from fastapi.testclient import TestClient
-    momento = pd.Timestamp(JORNADA).to_pydatetime() + timedelta(hours=5)
+    momento = pd.Timestamp(JORNADA).to_pydatetime() - timedelta(hours=3)      # con los partidos por jugar
     hoy = pd.Timestamp(JORNADA).tz_convert("America/Mexico_City").date()
     with pytest.MonkeyPatch.context() as mp, db.conectar(bd) as c:
         for v in ("APP_PASSWORD", "APP_VIEWER_PASSWORD"):

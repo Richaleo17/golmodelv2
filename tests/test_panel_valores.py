@@ -12,10 +12,12 @@ from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import pandas as pd
 import pytest
 
 from golmodel.config import cargar
 from golmodel.modelos.matriz import matriz_marcadores
+from golmodel.servicios import sugerencias
 from golmodel.servicios.parlays_usuario import candidatos_de_panel
 from golmodel.servicios.sugerencias import _calibrar_tarjetas, _puntaje, analizar_partido, texto_panel
 from tests.impuestos import MX, SIN, paga
@@ -338,3 +340,44 @@ def test_el_crs_solo_cambia_el_orden_por_la_confianza():
     assert {x.p for x in por_alerta.values()} == {0.50}
     assert por_alerta["BAJA"].puntaje > por_alerta["MEDIA"].puntaje > por_alerta["ALTA"].puntaje
     assert "factor_credibilidad" not in CFG["crs"]
+
+
+# ------------------------------------------------------------------ un partido que ya empezó no se recomienda (R31)
+
+class _Conn:
+    """Conexión mínima para `sugerencias.panel`: la predicción 7, de la versión 3."""
+    P = {"1X2:1": 0.62, "1X2:X": 0.22, "1X2:2": 0.16, OVER: 0.60}
+
+    def execute(self, sql, params=None):
+        if "FROM predicciones_seleccion" in sql:
+            return _Filas({"prediccion_id": 7, "seleccion": s} | _fila(p) for s, p in self.P.items())
+        return _Filas({"version_id": 3, "equipo_id": e, "peso_efectivo": 30.0} for e in (10, 20) if "SELECT version_id" in sql)
+
+
+class _Filas(list):
+    def fetchall(self):
+        return self
+
+    def fetchone(self):
+        return self[0] if self else None
+
+
+@pytest.mark.parametrize("minutos, estado, jugable", [(1, "programado", True), (0, "programado", False), (-11, "programado", False),
+                                                      (-11, "en_juego", False), (90, "en_juego", False)])
+def test_panel_no_recomienda_partido_iniciado(monkeypatch, minutos, estado, jugable):
+    """El partido empieza a los `minutos` de la consulta. La fuente tarda en cambiar su estado: también decide la hora."""
+    ahora = datetime(2026, 11, 8, 20, 0, tzinfo=timezone.utc)
+    fila = _partido(inicio=ahora + timedelta(minutes=minutos), estado=estado, liga_id=1, arbitro=None, prediccion_id=7, version_id=3)
+    casa = pd.DataFrame([{"casa": "manual", "seleccion": OVER, "cuota": _paga(2.0), "capturada_en": ahora - timedelta(minutes=12)}])
+    monkeypatch.setattr(sugerencias, "_cargar", lambda conn, d: [fila])
+    monkeypatch.setattr(sugerencias, "perfil_activo", lambda: PERFIL)
+    monkeypatch.setattr(sugerencias, "panel_v3", lambda conn, d, zona: None)
+    monkeypatch.setattr(sugerencias, "riesgo_del_favorito", lambda info, cfg: {"partido_id": info["partido_id"]})
+    monkeypatch.setattr(sugerencias.repo, "tiene_tabla", lambda conn, nombre: False)
+    monkeypatch.setattr(sugerencias.repo, "cuotas_vigentes", lambda conn, pid: casa)
+    dia = fila["inicio"].astimezone(ZONA).date()
+    pan = sugerencias.panel(_Conn(), CFG, dia, ahora)
+    (p,) = pan["partidos"]
+    assert p["prediccion"] and p["estado"] == ("programado" if jugable else "en_juego")      # sigue en el Diario, y dice que ya empezó
+    assert [bool(pan[k]) for k in ("mejores", "valor", "rompe")] == [jugable] * 3
+    assert bool(candidatos_de_panel(pan | {"rompe": []}, dia, ahora, CFG, perfil=PERFIL)) is jugable

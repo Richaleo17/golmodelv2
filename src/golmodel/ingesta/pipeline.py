@@ -138,7 +138,7 @@ class Pipeline:
                 cm = self.cfg.get("competiciones_mercado") or {}
                 con_mercado = tipo != "previa_partido" or any(p.get("solo_mercado") for p in partidos)
                 if cm.get("activo") and self._proveedor_mercado() is not None and tipo != "snapshot_cierre" and con_mercado:
-                    total["odds_api"] += int(cm.get("max_creditos_por_actualizacion", 0)) + int(cm.get("max_creditos_resultados", 0))   # cota superior
+                    total["odds_api"] += int(cm["max_creditos_por_actualizacion"]) + int(cm["max_creditos_resultados"])   # cota superior
             return dict(total)
         finally:
             conn.close()
@@ -153,9 +153,7 @@ class Pipeline:
                     ejecucion_id = repo.nueva_ejecucion(conn, tipo, etapas, self.costo_estimado(tipo))
                     conn.commit()
                 repo.EJECUCION_ACTUAL.set(ejecucion_id)
-                st = Estado(conn, self.cfg, self.reloj(), ResolverEquipos(
-                    conn, similitud_min=self.cfg["normalizacion"]["similitud_min"],
-                    margen_min=self.cfg["normalizacion"]["margen_min"]), repo.ligas(conn))
+                st = Estado(conn, self.cfg, self.reloj(), ResolverEquipos(conn), repo.ligas(conn))
                 st.tipo = tipo
                 for nombre in etapas:
                     repo.etapa(conn, ejecucion_id, nombre, "en_curso")
@@ -427,7 +425,7 @@ class Pipeline:
                 _avisar_pendientes(res)
             res["partidos_previa"] = len(proximos)
             return res
-        res = {"cuotas": 0, "sin_partido": 0, "avisos": [], "calidad": {}}
+        res = {"cuotas": 0, "en_vivo": 0, "sin_partido": 0, "avisos": [], "calidad": {}}      # en_vivo: precios de partidos ya empezados, no se guardan
         hoy = st.hoy()
         ligas_obj = {p["liga"] for p in (partidos if partidos is not None else repo.partidos_de_dias(st.conn, st.dias()))
                      if not p.get("solo_mercado")}
@@ -462,6 +460,9 @@ class Pipeline:
                     continue
                 if q.id_partido_externo and r.proveedor == "odds_api" and not p["odds_api_id"]:
                     repo.fijar_id_externo(st.conn, p["id"], "odds_api", q.id_partido_externo)
+                if tipo == "actual" and repo.ya_empezo(p["inicio"], q.capturada_en, p["estado"]):
+                    res["en_vivo"] += 1
+                    continue
                 grupos[(p["id"], q.casa, q.capturada_en)].append((q.seleccion, q.cuota))
             for (pid, casa, capt), filas in grupos.items():
                 repo.insertar_cuotas(st.conn, pid, repo.casa_id(st.conn, casa), filas, tipo, r.proveedor, capt)
@@ -476,7 +477,7 @@ class Pipeline:
         Descubrimiento y calendario son gratis; solo se piden cuotas (2 créditos) de las que tienen partidos."""
         cm = self.cfg.get("competiciones_mercado") or {}
         prov = self._proveedor_mercado()
-        res = {"competiciones": 0, "partidos": 0, "cuotas": 0, "creditos": 0, "avisos": []}
+        res = {"competiciones": 0, "partidos": 0, "cuotas": 0, "en_vivo": 0, "creditos": 0, "avisos": []}
         if not cm.get("activo") or prov is None:
             return res
         try:
@@ -488,7 +489,7 @@ class Pipeline:
         elegidos = elegir_competiciones(deportes, modeladas, cm)          # orden de prioridad = orden de los patrones (Champions primero)
         hasta = st.hoy() + timedelta(days=max(self.cfg["recalculo"]["dias"]))
         costo_por = len(getattr(prov, "regiones", [1])) * len(getattr(prov, "mercados", [1, 2]))
-        tope = int(cm.get("max_creditos_por_actualizacion", 16))
+        tope = int(cm["max_creditos_por_actualizacion"])
         cache: dict = {}
         for d in elegidos:
             try:
@@ -516,7 +517,11 @@ class Pipeline:
                     vistos.add(pid)
                     res["partidos"] += 1
                 grupos[(pid, q.casa, q.capturada_en)].append((q.seleccion, q.cuota))
+            partidos = {p["id"]: p for p in st.conn.execute("SELECT id, inicio, estado FROM partidos WHERE id = ANY(%s)", (list(vistos),))}
             for (pid, casa, capt), filas in grupos.items():
+                if repo.ya_empezo(partidos[pid]["inicio"], capt, partidos[pid]["estado"]):
+                    res["en_vivo"] += len(filas)
+                    continue
                 repo.insertar_cuotas(st.conn, pid, repo.casa_id(st.conn, casa), filas, "actual", "odds_api", capt)
                 res["cuotas"] += len(filas)
         res["resultados"] = self._resultados_selecciones(st, prov, deportes, cm, cache)
@@ -537,7 +542,7 @@ class Pipeline:
         def pendientes() -> list[dict]:
             return repo.jugados_sin_resultado(st.conn, st.ahora - timedelta(hours=2), solo_mercado=True)
 
-        tope = int(cm.get("max_creditos_resultados", 16))
+        tope = int(cm["max_creditos_resultados"])
         titulos = {d["key"]: d.get("title") or d["key"] for d in deportes}
         por_cerrar = {p["clave"] for p in pendientes() if p["clave"] and p["inicio"] > st.ahora - timedelta(days=DIAS_SCORES)}
         relevantes = por_cerrar | {k for k in titulos if de_selecciones(k) and "women" not in k.lower()}
@@ -595,8 +600,9 @@ class Pipeline:
                 raise RuntimeError("No hay versión del modelo: ejecuta 'Actualizar datos' primero")
             st.modelo = cargado
         vid, modelo, hp = st.modelo
-        edad = st.ahora - modelo.datos_hasta
-        r = prediccion.recalcular(st.conn, self.cfg, modelo, vid, hp, st.dias(), st.ahora)
+        ahora = self.reloj()                      # la hora de decidir, no la del arranque: bajar los datos tarda, y un partido puede empezar mientras
+        edad = ahora - modelo.datos_hasta
+        r = prediccion.recalcular(st.conn, self.cfg, modelo, vid, hp, st.dias(), ahora)
         r["dashboard_registrados"] = self._cierre_dashboard(st)
         if edad > timedelta(days=self.cfg["frescura"]["modelo_max_dias"]):
             r["avisos"].append(f"Modelo con {edad.days} días sin reajuste")

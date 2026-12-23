@@ -27,7 +27,7 @@ FUERA_DEL_CONTEO = ("cancelado", "abandonado", "pospuesto")      # los mismos es
 
 def nombre_casa(clave: str | None, cfg: dict) -> str:
     if clave == "manual":
-        return cfg["mercado"].get("casa_manual_nombre", "Tu casa")
+        return cfg["mercado"]["casa_manual_nombre"]
     return (clave or "").capitalize()
 
 
@@ -168,7 +168,7 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None) 
             "xi": v["hiperparametros"].get("xi"), "w_xg": v["hiperparametros"].get("w_xg"),
             "calibrado": v["hiperparametros"].get("calibrado", False)},
         "crs_modo_ajuste": cfg["crs"]["ajuste_favorito"]["modo"],
-        "casa_manual": cfg["mercado"].get("casa_manual_nombre", "Tu casa"),
+        "casa_manual": cfg["mercado"]["casa_manual_nombre"],
         "impuestos": perfil_activo().resumen(),                  # el perfil con el que salen el EV, el stake y la cuota mínima
         "ejecuciones_interrumpidas": interrumpidas,
         "ultima_ejecucion": _ultima_ejecucion(conn),
@@ -196,6 +196,13 @@ def ejecucion(conn, eid: int) -> dict | None:
     e["etapas"] = conn.execute("""SELECT orden, etapa, estado, progreso, iniciada_en, terminada_en, error, resumen
                                   FROM ejecucion_etapas WHERE ejecucion_id = %s ORDER BY orden""", (eid,)).fetchall()
     return e
+
+
+def conflictos(conn) -> list[dict]:
+    """Desacuerdos entre fuentes que siguen sin resolver, con los nombres del partido."""
+    return conn.execute("""SELECT c.*, el.nombre AS local, ev.nombre AS visitante FROM conflictos_datos c
+                           JOIN partidos p ON p.id = c.partido_id JOIN equipos el ON el.id = p.local_id
+                           JOIN equipos ev ON ev.id = p.visitante_id WHERE NOT c.resuelto""").fetchall()
 
 
 def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
@@ -309,11 +316,11 @@ def decision_v3(conn, d: date) -> dict | None:
     """Última decisión V3 del día (tickets.py + Cerebro 2) tal como quedó en `auditoria_decisiones`, o None si no hay.
     Sin la migración 004 devuelve None (la tabla no existe): no se inventa nada."""
     try:
-        fila = conn.execute("""SELECT * FROM auditoria_decisiones WHERE componente = 'tickets'
-                               AND origen IN ('produccion','paper') AND payload ->> 'dia' = %s
-                               ORDER BY id DESC LIMIT 1""", (d.isoformat(),)).fetchone()
+        with conn.transaction():
+            fila = conn.execute("""SELECT * FROM auditoria_decisiones WHERE componente = 'tickets'
+                                   AND origen IN ('produccion','paper') AND payload ->> 'dia' = %s
+                                   ORDER BY id DESC LIMIT 1""", (d.isoformat(),)).fetchone()
     except psycopg.errors.UndefinedTable:
-        conn.rollback()
         return None
     if fila is None:
         return None

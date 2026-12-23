@@ -136,7 +136,7 @@ def gate_cobertura_tickets(cestas: list[CestaHistorica], c: float, cfg: dict, se
     ct = cfg.get("calibracion_tickets", {})
     subcfg = {"incertidumbre": {"q": float(ct.get("q", 0.25)),
                                 "delta_cobertura": float(ct.get("delta_cobertura", 0.10)),
-                                "gate_bins": int(ct.get("gate_bins", 8)),
+                                "gate_bins": int(ct.get("gate_bins", 20)),
                                 "gate_n_min_bin": int(ct.get("gate_n_min_bin", 100))}}
     return inc.gate_cobertura_conservadora(p_cons, y, subcfg)
 

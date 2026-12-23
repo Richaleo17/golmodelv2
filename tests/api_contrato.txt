@@ -20,9 +20,9 @@ MONTADO /app · publica
 GET /auth/estado · publica · - · modo
 POST /auth/login · publica · clave:string! · modo rol nombre dias token
 POST /boleto/analizar · admin · legs:array! legs[].partido_id:integer! legs[].seleccion:string! legs[].cuota:null|number legs[].texto:null|string cuota_total:null|number monto:null|number · piernas conjunta independiente completo avisos calibrado_con n_draws dia
-POST /boleto/leer · admin · imagen_base64:null|string imagenes_base64:array(string)|null media_type:string
+POST /boleto/leer · admin · imagen_base64:null|string imagenes_base64:array(string)|null media_type:string · lectura legs n_ok n_total verificacion monto cobro cuota_total moneda confianza_lectura
 POST /catalogo/alias · admin · equipo_id:integer! alias:string! · equipo_id equipo alias nuevo
-POST /catalogo/competiciones/revisar · admin
+POST /catalogo/competiciones/revisar · admin · - · total_futbol_activo elegidas femeniles_ofrecidas mexico reglas_femeniles
 GET /catalogo/equipos · lector · q:string limite:integer · [].id [].nombre [].pais [].ligas [].alias [].abreviaturas
 GET /clv · lector · - · resumen serie criterio crs_efectividad
 GET /conflictos · lector · - · [].id [].partido_id [].campo [].valor_actual [].valor_nuevo [].fuente_nueva [].creado_en [].resuelto [].local [].visitante
@@ -39,16 +39,16 @@ GET /docs/oauth2-redirect · lector
 GET /ejecuciones/{eid} · lector · eid:integer! · id tipo estado iniciada_en terminada_en costo_estimado disparada_por etapas
 GET /estado · lector · - · ahora_local frescura consumo_api ejecucion_en_curso alias_pendientes conflictos_abiertos modelo crs_modo_ajuste casa_manual ejecuciones_interrumpidas cobertura_ligas calibracion ligas_sin_historico cobertura_xg llaves alertas interruptores ultima_ejecucion
 GET /mercados/{partido_id} · lector · partido_id:integer! · partido_id liga local visitante corners tarjetas jugadores avisos spearman
-POST /nba/actualizar · admin
+POST /nba/actualizar · admin · - · estado
 GET /nba/dashboard · lector · - · n referencia buckets mae_margen mae_total acierto_favorito
 GET /nba/semana · lector · - · juegos actualizado_en metodo nota referencia actualizacion
-POST /nfl/actualizar · admin
+POST /nfl/actualizar · admin · - · estado
 GET /nfl/dashboard · lector · - · temporada desempeno curva delta_semana temporada_pasada nombres version
 GET /nfl/semana · lector · semana:integer|null · juegos semanas semana_sel n_juegos_historico sigma_margen sigma_total version aviso peso_modelo nombres hfa_puntos temporada desempeno por_semana ranking_elo destacados actualizacion
 GET /openapi.json · lector
 GET /pago_boleto · lector · momio:string! p:number! · momio pago_por_unidad ganancia_por_unidad ev_neto llega_al_equilibrio
 GET /panel/{fecha} · lector · fecha:string! · fecha partidos mejores valor rompe v3 resumen texto
-GET /parlays/{fecha} · lector · fecha:string!
+GET /parlays/{fecha} · lector · fecha:string! · [].id [].fuente [].ranking [].n_bloques [].dia [].p_parlay [].p_media [].p_independencia [].lift [].cuota_combinada [].cuota_justa [].ev [].stake_u [].stake_motivo [].es_apuesta_del_dia [].sello [].beta [].estado [].techo_estado [].modo_experimental [].calibrado_con [].advertencia [].bloques [].resultado [].ganancia_u [].ganancia_simples_u
 GET /parlays_usuario/{fecha} · lector · fecha:string! · dias piernas_disponibles piernas_nfl piernas_tenis piernas_nba que_meter sonadoras boletos repiten_partidos avisos aviso_pago cerebro2 nota
 POST /picks/{pick_id}/evento · admin · pick_id:integer! tipo:string! cuota_real:null|number · ok
 GET /redoc · lector
@@ -57,7 +57,7 @@ GET /salud · publica · - · ok
 POST /sgp/probabilidad · admin · partido_id:integer! selecciones:array(string)! · p_conjunta p_conservadora p_independencia lift marginales cuota_justa
 GET /sonadoras/{fecha} · lector · fecha:string! stake_u:null|number · titulo aviso dia estado motivo diagnostico stake_u stake_tipo promovible estado_cerebro2 cerebro2 sonadora
 GET /sonadoras_analiticas/{fecha} · lector · fecha:string! cuota_min:null|number cuota_max:null|number · estado motivo diagnostico ticket alternativas dia stake_u aviso
-POST /tenis/actualizar · admin
+POST /tenis/actualizar · admin · - · estado
 GET /tenis/dashboard · lector · - · temporada desempeno curva delta_semana por_circuito por_nivel temporada_pasada version
 GET /tenis/semana · lector · - · partidos version aviso n_historico peso_modelo ranking desempeno actualizacion
-GET /tickets/{fecha} · lector · fecha:string!
+GET /tickets/{fecha} · lector · fecha:string! · dia estado estado_tickets motivo categoria veredicto modo_experimental techo_estado calibrado_con info_asof ticket_id n_candidatas ticket exposicion advertencia beta sello

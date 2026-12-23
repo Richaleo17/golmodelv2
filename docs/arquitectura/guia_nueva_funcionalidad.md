@@ -13,9 +13,8 @@ de abajo, «ADR» señala los casos que caen en ella.
 3. **Ubica tu cambio** en la tabla «¿Dónde va?». Si no cabe en ninguna fila, es un cambio de arquitectura: ADR.
 4. **Comprueba el punto de partida:** las pruebas del área pasan antes de empezar.
 5. **Revisa si ya existe.** Busca con `grep` la función, la tabla o la clave antes de crear otra.
-6. **Comprueba que lo que vas a usar está vivo.** Hay tablas sin escritor o sin lector ([03_datos.md](03_datos.md)),
-   módulos sin uso ([02](02_capas_y_dependencias.md)) y claves de configuración que nadie lee
-   ([05](05_proveedores_y_configuracion.md)).
+6. **Comprueba que lo que vas a usar está vivo.** Hay tablas sin escritor o sin lector ([03_datos.md](03_datos.md)) y
+   módulos sin uso ([02](02_capas_y_dependencias.md)).
 
 ## ¿Dónde va?
 

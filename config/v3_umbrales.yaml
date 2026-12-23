@@ -32,9 +32,7 @@ cerebro2:
     # por robustez: con 7+ casas, si faltan una o dos en un partido el consenso sigue teniendo >= 3 (n_min no se relaja).
     casas_elegibles: [pinnacle, bet365, williamhill, marathonbet, nordicbet, tipico_de, onexbet, unibet_se, leovegas_se,
                       betway, interwetten, ladbrokes, vcbet]
-    metodo_devig: power
-    agregacion: mediana          # robusta a una casa atípica; sin ponderación por liquidez
-    renormalizar_grupo: true
+    metodo_devig: power          # el consenso es la mediana de las casas, renormalizada por grupo (cerebro2/benchmark_mercado.py)
     n_min: 3                     # <3 casas en el mismo lote → gate de mercado = AVISO (no PASS)
   # Parámetros nuevos de Cerebro 2 — PROVISIONALES, pre-registro §2.9. Sin defaults en el código:
   # si falta uno, el gate falla cerrado (ABSTENCION), nunca se inventa.
@@ -53,15 +51,10 @@ cerebro2:
     bootstrap_semilla: 20260101
     wilson_z: 1.96
 
-# --- Cerebro 1: devig de referencia (distinto al del Cerebro 2) ---
-devig_c1:
-  casa_referencia: pinnacle
-  metodo: shin
-
 # --- Umbrales provisionales (pend. validación OOS; ver pre-registro U1–U11) ---
+# Aquí van los que el código aplica. U1 (cuantil q) es `dependencia.percentil_conservador`; U2 (σ_g), `calibracion_tickets.sigma_g` al
+# ajustar y `version_provisional.sigma_g` mientras no haya ajuste. U10 y U11 no tienen quien los aplique todavía: están solo en el pre-registro.
 umbrales_provisionales:
-  q_conservador: 0.25            # U1  cuantil de p_conservadora
-  sigma_g: 0.0                   # U2  factor global desactivado por defecto
   k_piernas_por_liga: 2          # U3
   lift_max: 1.15                 # U4
   ic_max_rel: 1.0                # U5  ancho relativo IC 95% de p
@@ -69,15 +62,10 @@ umbrales_provisionales:
   d_mm_edge_max_pp: 0.10         # U7  favorable hasta ~10 pp = edge
   d_mm_rechazo_pp: 0.20          # U7  > ~20 pp → RECHAZADO
   js_degradar_bits: 0.15         # U8  divergencia entre modelos (solo con ensemble)
-  tasa_rechazos_correctos_min: 0.60   # U10 (el peor justificado a priori)
-  viabilidad_min_tickets: 1      # U11 generación en vivo
-  viabilidad_por_dias: 15        # U11
 
-# --- Gestión de banca (reusa bankroll.py; valores iguales a config/config.yaml de v2) ---
+# --- Gestión de banca de los parlays (motor/bankroll.py). La unidad es la de config/config.yaml: `cargar_v3` la agrega aquí al cargar ---
 bankroll:
-  kelly_fraccion_simple: 0.25
   kelly_fraccion_parlay: 0.10
-  unidad_pct_banca: 0.01
   stake_max_parlay_u: 0.5
 
 # --- Constructor de tickets (motor/tickets.py) · pre-registro §2.8 · PROVISIONAL ---
@@ -106,10 +94,9 @@ calibracion_tickets:
   gate_bins: 20                      # v0.13: bins de 0.05 (decisión 12). Con 8 bins de 0.125, "≥ 8 buckets poblados" exigiría cestas con p_cons > 0.875: inalcanzable con >= 2 piernas
   gate_n_min_bin: 100                # cestas mínimas por bucket para que cuente
   n_min_cestas_segmento: 200         # para fijar c_seg propio; si no, fallback global
-  n0: 150                            # pooling seg->global
   n_draws: 20000
-  presupuesto_min_por_temporada_liga: 30
-  calibrado_con: "no_calibrado"      # -> "sinteticos" | "oos_real"; solo oos_real desactiva modo_experimental
+  sigma_liga: 0.0                    # factor por liga con el que se ajusta y se evalúa τ (número, o {liga: número})
+  sigma_g: 0.0                       # U2: factor global con el que empieza el ajuste (desactivado); los niveles a probar, en backtest_oos.protocolo_sigma_g
   # Construcción de cestas ex-post (integracion/cestas_historicas.py; diseño v3_incertidumbre dec. 5). Son parámetros de
   # ESFUERZO de muestreo, no umbrales de calidad; provisionales. Los tamaños salen de tickets.tamano_alta_min..max (5-8: los de PRODUCCIÓN; los reducidos 2-4 NO entran al backtest).
   cestas_historicas:
@@ -131,6 +118,16 @@ calibracion_tickets:
     sigma_liga: 0.0
     sigma_g: 0.0
 
+# --- τ por segmento y gate de cobertura (modelos/incertidumbre.py; pre-registro §2.5) ---
+# El backtest OOS arma este gate con los valores de `calibracion_tickets`, no con estos.
+incertidumbre:
+  n0: 150                            # pooling segmento -> global
+  n_min_segmento: 200                # con menos datos, el segmento usa el c global
+  q: 0.25                            # cuantil de la cota (= dependencia.percentil_conservador)
+  delta_cobertura: 0.10
+  gate_bins: 10
+  gate_n_min_bin: 50
+
 # --- "Soñadoras": combinadas de ALTA VARIANZA y EV NEGATIVO por diseño (motor/sonadoras.py) · PROVISIONAL ---
 # NO forman parte de la estrategia de inversión principal: no usan Kelly, nunca son APROBADAS por Cerebro 2 y no entran a la exposición.
 # Los umbrales p_min_pierna, crs_max, n_min/n_max, cuota_objetivo y el stake simbólico los pidió el responsable (2026-11-09).
@@ -142,21 +139,6 @@ sonadoras:
   cuota_objetivo: 100.0              # cuota combinada ESTRICTAMENTE mayor (x)
   stake_pct_banca: 0.001             # stake fijo simbólico: 0.1 % de la banca (sin Kelly)
   stake_max_u: 0.5                   # tope del monto definido por el usuario (mismo tope que un parlay: bankroll.stake_max_parlay_u)
-
-# --- Ligas femeniles (decisión 2026-11-10, ENMENDADA 2026-11-11 por el responsable) ---
-# · UEFA Women's Champions League: SOLO-MERCADO (config.yaml: competiciones_mercado.femeniles). Sin histórico ni modelo: aviso «SOLO MERCADO»,
-#   V3 no genera tickets (omisión `liga_solo_mercado`) y queda fuera del ajuste de calibración.
-# · Liga MX Femenil (MXF): MODELO PROPIO desde 2026-11-11 (PR #3). The Odds API no la ofrece, así que «solo mercado» nunca la mostraría.
-#   Histórico: API-Football 2022–2024 + TheSportsDB. Sin cuotas de casa: sus piernas no tienen consenso de ≥3 casas, así que Cerebro 2
-#   las deja en AVISO (techo CON_RESERVAS) y no entran al backtest OOS (no hay cuotas de cierre que medir).
-ligas_femeniles:
-  nombres: ["UEFA Women's Champions League"]        # las que siguen SOLO MERCADO (deben coincidir con config.yaml)
-  modo: solo_mercado
-  techo_estado: CON_RESERVAS
-  entran_al_backtest: false
-  con_modelo_propio:
-    - {nombre: "Liga MX Femenil", codigo: MXF, desde: "2026-11-11", techo_estado: CON_RESERVAS, entran_al_backtest: false,
-       motivo: "The Odds API no ofrece la liga; histórico por API-Football (2022-2024) y TheSportsDB"}
 
 # --- «Soñadoras analíticas» (motor/sonadoras_analiticas.py) · 2026-11-11 · PROVISIONAL ---
 # Alto riesgo con valor analítico: el usuario pide un rango de cuota y se arma el ticket MÁS PROBABLE dentro de él, mezclando goles,
@@ -182,7 +164,6 @@ backtest_oos:
   n_folds: 4                         # bloques de test consecutivos (expanding window); el primer bloque solo entrena
   embargo_dias: 1                    # una cesta entrena solo si su día de decisión es <= inicio_del_test - embargo (ya resuelta)
   min_cestas_entrenamiento: 500      # menos => el fold se omite (no se ajusta con muestra chica)
-  folds_min_validos: 2               # (v0.14: el gate de cobertura por buckets pasó a INFORMATIVO; ya no decide el veredicto, ver pruebas A y B)
   casa: pinnacle                     # casa de cuotas del histórico (parámetro explícito; sin respaldo a otra)
   min_buckets_poblados: 8            # [decisión 12] solo para el gate de cobertura por buckets, que desde v0.14 es INFORMATIVO (inválido para la cota de un ticket de 5-8 piernas)
   # --- ENMIENDA v0.14 (2026-11-10): las dos pruebas que DECIDEN el veredicto. Umbrales fijados ANTES de implementarlas y de validarlas con simulaciones
@@ -212,16 +193,6 @@ backtest_oos:
     ic_nivel: 0.99                   # [pre-registrado] bootstrap pareado IC 99 % (corregido por Bonferroni sobre el grid: nunca más laxo)
     bootstrap_n: 2000
     folds_estables_min: 2            # [pre-registrado] mejora en >= 2 folds
-
-# --- Muestras de validación (ver pre-registro §2.2) ---
-validacion:
-  cobertura_min_buckets: 8
-  cobertura_min_neff_bucket: 200
-  cobertura_min_neff_total: 3000
-  tickets_min_validacion: 500        # desde backtest ex-post walk-forward (CLV proxy)
-  discriminacion_min_por_lado: 200
-  bootstrap_ic: 0.99
-  wilson_ic: 0.95
 
 # --- Calibrador de NIVEL (modelos/calibracion_mercado.py) ---
 calibracion_mercado:

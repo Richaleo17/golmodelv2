@@ -350,11 +350,11 @@ def test_resolver_subconjunto_unico_y_ambiguo():
     from golmodel.ingesta.normalizacion import ResolverEquipos
     c = _ConnFalsa({1: "Newcastle", 2: "Man United", 3: "Man City", 4: "Parma"})
     r = ResolverEquipos(c)
-    assert r.resolver("football_data_org", "Newcastle United FC", 7) == 1      # 'newcastle' ⊂ nombre
+    assert r.resolver("football_data_org", "Newcastle United FC", 7) is None      # 'newcastle' ⊂ nombre: lo decide una persona
     assert r.resolver("football_data_org", "Parma Calcio 1913", 7) == 4        # año quitado: exacto
     assert r.resolver("football_data_org", "Manchester United FC", 7) == 2     # abreviatura 'man'
     # 'Manchester' a secas encaja en United y City: NO se adivina
-    assert r.resolver("otra", "Manchester", 7) is None and c.pend
+    assert r.resolver("otra", "Manchester", 7) is None and len(c.pend) == 2
 
 
 def test_odds_api_calendario_para_las_cinco_ligas():

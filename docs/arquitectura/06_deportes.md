@@ -17,7 +17,7 @@ Un deporte `<x>` es un paquete `src/golmodel/motor_<x>/` con:
 | Pieza | Qué hace |
 |---|---|
 | `datos.py`, clase `Fuente<X>` | Construye sus `ClienteHTTP` y expone los métodos de descarga. Lo que tiene costo o cupo sigue R17 |
-| `servicio.actualizar(conn, fuente, cfg, ahora)` | Baja datos y los guarda en sus tablas (tenis agrega un parámetro propio) |
+| `servicio.actualizar(conn, fuente, cfg, ahora)` | Baja datos y los guarda en sus tablas, sin confirmar (tenis agrega `momios`; NFL y tenis, `al_terminar_etapa`: [03](03_datos.md), R16) |
 | `servicio.semana(conn, cfg, ahora, …)` | Lo que muestra la pantalla del deporte |
 | `servicio.dashboard(conn, cfg, ahora)` | Aciertos y calibración del deporte |
 | `servicio.piernas_parlay(conn, cfg, ahora, hasta, p_min)` | Piernas candidatas para los parlays del usuario |

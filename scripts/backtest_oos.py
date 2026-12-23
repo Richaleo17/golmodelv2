@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         r, vid = bo.ejecutar(conn, cfg_v2, cfg_v3, desde=a.desde, hasta=a.hasta, casa=a.casa, semilla=a.semilla, datos_reales=a.datos_reales,
                              n_draws=a.n_draws, guardar=not a.sin_guardar, progreso=lambda m: print(f"  · {m}", flush=True))
+        if not a.sin_guardar:
+            conn.commit()
     except ValueError as e:
         conn.rollback()
         print(f"✗ {e}", file=sys.stderr)

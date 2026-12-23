@@ -7,27 +7,64 @@ import re
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
 
 from golmodel import acceso
 from golmodel.api import main
+from golmodel.jobs import deportes
+from golmodel.servicios import boleto
 from tests.test_api_contrato import ARCHIVO, CONTRATO
 from tests.test_api_limites import adm, datos  # noqa: F401
+from tests.test_trabajos import terminar
 from tests.test_usuarios import casos, luis, mundo_admin  # noqa: F401
 from tests.test_usuarios_acceso import ADMIN, LECTOR, _h, api_bd  # noqa: F401
 
 
-CALCULOS = {                                                    # no cambian nada, así que no están en `casos`
+SIN_CUERPO = ("/catalogo/competiciones/revisar", "/nfl/actualizar", "/nba/actualizar", "/tenis/actualizar")
+CALCULOS = {                                                    # las que no dejan bitácora, así que no están en `casos`
+    **dict.fromkeys(SIN_CUERPO, lambda pid: None),
+    "/boleto/leer": lambda pid: {"imagen_base64": "aG9sYQ=="},
     "/sgp/probabilidad": lambda pid: {"partido_id": pid, "selecciones": ["1X2:1"]},
     "/boleto/analizar": lambda pid: {"legs": [{"partido_id": pid, "seleccion": "1X2:1", "cuota": 2.1}]},
 }
 PREGUNTAS = {"/pago_boleto": {"momio": "4.00", "p": 0.25}}          # consultas con parámetros obligatorios
 
 
+class _OddsAPI:
+    ligas_claves = {"EPL": "soccer_epl"}
+
+    def deportes_futbol(self) -> list[dict]:
+        return [{"key": "soccer_epl", "title": "EPL", "active": True}]
+
+
 @pytest.fixture
-def respuestas(api_bd, casos, adm, mundo_admin, monkeypatch):  # noqa: F811
+def sin_red(api_bd, monkeypatch):  # noqa: F811
+    """Lo que esas rutas piden afuera, contestado aquí."""
+    monkeypatch.setattr(main._servicio.pipeline, "_proveedor_mercado", _OddsAPI)
+    monkeypatch.setattr(boleto, "leer_captura", lambda imagenes, tipo: {"partidos": [{"local": "Equipo Uno", "visita": "Equipo Dos", "selecciones": []}]})
+    for deporte in ("nfl", "nba", "tenis"):
+        monkeypatch.setattr(deportes, deporte, lambda s, conn: {})
+    yield
+    for deporte in ("nfl", "nba", "tenis"):
+        terminar(deporte)
+
+
+def _ticket_del_dia(c, dia: str, pid: int) -> None:
+    """El ticket V3 que contestan `/tickets` y `/parlays`."""
+    ticket = {"n": 1, "p_media": 0.5, "p_conservadora": 0.45, "p_independencia": 0.5, "lift": 1.0, "cuota_combinada": 2.4, "ev_cons": 0.08, "stake_u": 1.0,
+              "promovible": True, "piernas": [{"partido_id": pid, "selecciones": ["1X2:1"], "p_calibrada": 0.5, "p_conservadora": 0.45, "cuota": 2.4, "crs_total": 0}]}
+    c.execute("""INSERT INTO auditoria_decisiones (info_asof, origen, componente, estado, modo_experimental, techo_estado, calibrado_con, version_tickets,
+                     version_incertidumbre, version_dependencia, version_calibracion_tickets, config_hash_restricciones, ticket_id, semilla, n_draws, payload)
+                 VALUES (now(), 'paper', 'tickets', 'PROPUESTO', true, 'CON_RESERVAS', 'no_calibrado', 'x', 'x', 'x', 'x', 'x', 't1', 1, 1, %s)""",
+              (Jsonb({"dia": dia, "auditoria": {"n_candidatas": 1}, "ticket": ticket}),))
+
+
+@pytest.fixture
+def respuestas(api_bd, casos, adm, mundo_admin, sin_red, monkeypatch):  # noqa: F811
     """«MÉTODO /ruta» → el JSON, de las que declaran campos de respuesta. Las consultas, con el rol que dice el contrato."""
     _, c = api_bd
     eid = c.execute("INSERT INTO ejecuciones (tipo, estado, terminada_en) VALUES ('recalcular', 'ok', now()) RETURNING id").fetchone()["id"]
+    _ticket_del_dia(c, casos["/cuotas/manual/texto"][1]["fecha"], mundo_admin["partido"])
     c.commit()
     valores = {"fecha": casos["/cuotas/manual/texto"][1]["fecha"], "partido_id": mundo_admin["partido"], "eid": eid, "tipo": "solo_cuotas"}
     secreto = acceso.secreto(ADMIN, LECTOR, {})

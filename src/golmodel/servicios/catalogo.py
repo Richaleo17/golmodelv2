@@ -15,7 +15,10 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from golmodel.ingesta.normalizacion import crear_alias
+import psycopg
+
+from golmodel.ingesta.normalizacion import RamaDistinta, cerrar_pendiente, clave, corregir_alias, crear_alias, crear_equipo
+from golmodel.ingesta.tipos import es_nombre_femenil
 from golmodel.servicios import captura, selecciones
 
 # Palabras que no aportan a una abreviatura («FC», «CF», «AFC»…).
@@ -138,9 +141,46 @@ class ErrorCatalogo(Exception):
         self.codigo = codigo
 
 
+def pendientes(conn) -> list[dict]:
+    """Nombres externos que nadie ha dicho de qué equipo son. `liga_sin_historico`: en esa liga todavía no se puede crear un equipo."""
+    return conn.execute("""SELECT a.*, l.codigo AS liga, e.nombre AS sugerencia,
+                                  NOT EXISTS (SELECT 1 FROM partidos p WHERE p.liga_id = a.liga_id
+                                              AND p.estado = 'finalizado') AS liga_sin_historico
+                           FROM alias_pendientes a
+                           JOIN ligas l ON l.id = a.liga_id LEFT JOIN equipos e ON e.id = a.sugerencia_id
+                           WHERE NOT a.resuelto ORDER BY l.codigo, a.veces DESC""").fetchall()
+
+
+def resolver_alias(conn, pendiente_id: int, equipo_id: int | None, crear_nuevo: bool) -> dict:
+    """Una persona dice de qué equipo es un nombre pendiente: uno que ya existe (`equipo_id`) o uno nuevo (`crear_nuevo`, p. ej. un ascendido).
+    Devuelve cómo estaba (`antes`) y cómo quedó (`despues`)."""
+    a = conn.execute("SELECT a.*, l.pais FROM alias_pendientes a JOIN ligas l ON l.id = a.liga_id WHERE a.id = %s FOR UPDATE OF a",
+                     (pendiente_id,)).fetchone()
+    if a is None:
+        raise ErrorCatalogo("alias no encontrado", 404)
+    if (equipo_id is None) == (not crear_nuevo):
+        raise ErrorCatalogo("indica equipo_id o crear_nuevo, no ambos")
+    if crear_nuevo:
+        if not conn.execute("SELECT 1 FROM partidos WHERE liga_id = %s AND estado = 'finalizado' LIMIT 1", (a["liga_id"],)).fetchone():
+            raise ErrorCatalogo("Esta liga aún no tiene histórico cargado: carga el histórico primero (crear el equipo ahora lo duplicaría).", 409)
+        equipo_id = crear_equipo(conn, a["nombre_externo"], a["pais"])
+        if equipo_id is None:
+            raise ErrorCatalogo(f"Ya existe el equipo «{a['nombre_externo']}» en ese país: elígelo en lugar de crearlo.", 409)
+    try:
+        previo = corregir_alias(conn, equipo_id, a["fuente"], a["nombre_externo"])
+    except psycopg.errors.ForeignKeyViolation:
+        raise ErrorCatalogo("Ese equipo no existe.", 404)
+    except RamaDistinta as e:
+        raise ErrorCatalogo(str(e))
+    cerrar_pendiente(conn, pendiente_id)
+    return {"antes": {**previo, "resuelto": a["resuelto"]},
+            "despues": {"equipo_id": equipo_id, "equipo_nuevo": crear_nuevo, "fuente": a["fuente"], "nombre_externo": a["nombre_externo"]}}
+
+
 def agregar_alias(conn, equipo_id: int, alias: str) -> dict:
     """Alias MANUAL (fuente 'manual') para un equipo: sirve para abreviaturas que no se derivan del nombre («BHA» → Brighton).
-    Un alias solo puede pertenecer a UN equipo: si ya es de otro, se rechaza diciendo de cuál."""
+    Un alias solo puede pertenecer a UN equipo: si ya es de otro, se rechaza diciendo de cuál. Cuentan sus alias de cualquier fuente y su nombre,
+    sin mirar mayúsculas, acentos ni siglas de club (la clave con la que se emparejan los nombres)."""
     alias = " ".join(str(alias or "").split())
     if not (2 <= len(alias) <= 60):
         raise ErrorCatalogo("El alias debe tener entre 2 y 60 caracteres.")
@@ -153,5 +193,14 @@ def agregar_alias(conn, equipo_id: int, alias: str) -> dict:
         if previo["id"] == eq["id"]:
             return {"equipo_id": eq["id"], "equipo": eq["nombre"], "alias": alias, "nuevo": False}
         raise ErrorCatalogo(f"«{alias}» ya es alias de «{previo['nombre']}». Un alias no puede apuntar a dos equipos.", 409)
+    if es_nombre_femenil(alias) and not es_nombre_femenil(eq["nombre"]):
+        raise ErrorCatalogo(f"«{alias}» es un nombre femenil y «{eq['nombre']}» es el club varonil: son dos equipos.")
+    k = clave(alias)
+    iguales = [r for r in conn.execute("""SELECT id, nombre, nombre AS texto FROM equipos UNION ALL
+                                          SELECT e.id, e.nombre, a.nombre_externo FROM equipo_alias a JOIN equipos e ON e.id = a.equipo_id""")
+               if clave(r["texto"]) == k]
+    if iguales and eq["id"] not in {r["id"] for r in iguales}:                     # si ya era suyo no hay nada que quitarle a otro
+        raise ErrorCatalogo(f"«{alias}» ya es de «{iguales[0]['nombre']}» (allí se escribe «{iguales[0]['texto']}»). "
+                            "Un alias no puede apuntar a dos equipos.", 409)
     crear_alias(conn, eq["id"], fuente="manual", nombre=alias)
     return {"equipo_id": eq["id"], "equipo": eq["nombre"], "alias": alias, "nuevo": True}
