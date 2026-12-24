@@ -542,6 +542,25 @@ def test_datos_pinta_los_avisos_del_ultimo_dia():
         assert "últimas 24 horas" not in vista("vDatos", {**ESTADO, **sin})
 
 
+
+def test_la_tarjeta_dice_de_cuando_es():
+    p = _pantalla(_info()) | {"cuota_texto": "cuotas de <hace 3 h>", "cuota_vencida": True, "prediccion_vieja": True, "prediccion_texto": "predicción de <hace 14 h>"}
+    html = app("return tarjetaDiario(datos.p, {});", p=p)
+    assert '<span class="chip viejo">🕑 cuotas de &lt;hace 3 h&gt;</span>' in html and '<span class="chip rojo">⏳ predicción de &lt;hace 14 h&gt;</span>' in html
+    assert '<span class="chip ok">🕑' in app("return tarjetaDiario(datos.p, {});", p=p | {"cuota_vencida": False})
+    ranking = app("S.rkMercado = 'ganador'; return rankingFutbol([datos.p], {});", p=p)
+    assert "predicción de &lt;hace 14 h&gt;" in ranking
+    for sin in ({k: v for k, v in p.items() if not k.startswith(("cuota_", "prediccion_"))}, _pantalla(_info())):      # un servidor anterior no lo manda
+        html = app("return tarjetaDiario(datos.p, {});", p=sin)
+        assert "🕑 " not in html and "⏳" not in html and "undefined" not in html and "null" not in html
+
+
+def test_datos_pinta_vencida_la_fuente_que_dice_el_servidor():
+    fuente = {"utc": "", "local": "28/11 07:10", "minutos": 1500}
+    chip = lambda v: re.search(r'<span class="chip (\w+)">Lesiones: ', vista("vDatos", {**ESTADO, "frescura": {"Lesiones": v}})).group(1)  # noqa: E731
+    assert chip({**fuente, "vencida": False}) == "ok" and chip({**fuente, "minutos": 5, "vencida": True}) == "viejo"
+    assert chip(fuente) == "viejo" and chip({**fuente, "minutos": 5}) == "ok"                 # un servidor anterior no lo dice
+
 # ------------------------------------------------------------------ cambiar una pierna
 
 def test_cambiar_una_pierna_pide_volver_a_analizar_el_boleto():

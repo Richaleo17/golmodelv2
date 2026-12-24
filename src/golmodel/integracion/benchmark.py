@@ -164,10 +164,11 @@ def comparar_ancho(conn, candidatas, mercado: dict, salida: tk.SalidaTickets | N
 
 
 def generar_decision_v3(conn, dia: date, ahora: datetime, cfg_v2: dict, cfg_v3: dict, *, version_cal=None,
-                        semilla: int | None = None, registro_calibradores: dict | None = None, cache=None) -> DecisionV3:
+                        semilla: int | None = None, registro_calibradores: dict | None = None, cache=None,
+                        viejas: set[int] | None = None) -> DecisionV3:
     """Lee la BD as-of `ahora`, genera el ticket del día con probabilidad conjunta real y lo audita (Cerebro 2).
     Determinista: mismo estado de BD + mismos argumentos ⇒ misma decisión."""
-    cands = construir_candidatas(conn, dia, ahora, cfg_v2, cfg_v3, registro_calibradores)
+    cands = construir_candidatas(conn, dia, ahora, cfg_v2, cfg_v3, registro_calibradores, viejas)
     version_cal = version_cal or resolver_version(conn, ahora, cfg_v3)
     semilla = int(dia.strftime("%Y%m%d")) if semilla is None else int(semilla)
     mercado = mercado_de_candidatas(conn, cands.candidatas, ahora, cfg_v2, cfg_v3)

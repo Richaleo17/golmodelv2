@@ -62,6 +62,7 @@ class Estado:
     resumen: dict = field(default_factory=dict)
     tipo: str | None = None                       # tipo de la ejecución en curso (la previa limita las cuotas a los partidos próximos)
     semanal: bool | None = None                   # ¿el reajuste calibra? None: si ya toca
+    sin_cuotas: bool = False                      # la etapa de cuotas de esta corrida falló, o no trajo ninguna y había de qué pedir
     al_guardar: list[Callable[[], None]] = field(default_factory=list)      # lo que se anota fuera de la base cuando la etapa ya quedó guardada
 
     @property
@@ -151,6 +152,11 @@ def _sumar_mercado(res: dict) -> None:
                              f"{n} partidos de «solo mercado» ya jugados siguen sin resultado.")
 
 
+def _fallo_en_cuotas(res: dict) -> bool:
+    """¿Alguna liga o competición se quedó sin sus cuotas por una falla? La de los marcadores es otra consulta."""
+    return any(not clave.startswith("marcadores de ") for clave in res["con_error"])
+
+
 class Pipeline:
     def __init__(self, cfg: dict, cadenas: dict[Capacidad, Cadena], *, dsn: str | None = None,
                  reloj: Callable[[], datetime] = ahora_utc, registrador=None, espn=None, fotmob=None):
@@ -233,9 +239,12 @@ class Pipeline:
                     repo.etapa(conn, ejecucion_id, nombre, "en_curso")
                     conn.commit()
                     st.al_guardar.clear()
+                    st.sin_cuotas |= nombre == "cuotas"           # hasta que traiga alguna
                     try:
                         resumen = getattr(self, f"_etapa_{nombre}")(st) or {}
                         conn.commit()
+                        if nombre == "cuotas":
+                            st.sin_cuotas = not resumen.get("sin_partidos") and not any(r.get(k) for r in (resumen, resumen.get("mercado") or {}) for k in ("cuotas", "en_vivo"))
                         for anotar in st.al_guardar:
                             anotar()
                         if con_error := resumen.get("con_error"):         # a medias no cuenta como hecha, aunque lo que salió bien ya se guardó
@@ -545,6 +554,11 @@ class Pipeline:
         ultima = au.ultima_general_cuotas(conn)
         return ultima is None or ahora - ultima >= au.cadencia_cuotas(conn, a, ahora) - timedelta(minutes=float(adelanto))
 
+    def _ventana(self, st: Estado) -> tuple[date, datetime]:
+        """El último día que se consulta (el último que muestra la app) y el instante en que termina, en la zona de la app."""
+        hasta = st.hoy() + timedelta(days=max(self.cfg["recalculo"]["dias"]))
+        return hasta, datetime.combine(hasta + timedelta(days=1), datetime.min.time(), ZoneInfo(self.cfg["zona_horaria"]))
+
     def _etapa_cuotas(self, st: Estado, *, tipo: str = "actual", cap: Capacidad = Capacidad.CUOTAS,
                       partidos: list[dict] | None = None, _general: bool = False) -> dict:
         if partidos is None and not _general and st.tipo == "previa_partido" and cap is Capacidad.CUOTAS and tipo == "actual":
@@ -558,13 +572,16 @@ class Pipeline:
                 res["mercado"] = self._competiciones_mercado(st)
                 _sumar_mercado(res)
             res["partidos_previa"] = len(proximos)
+            if not proximos and not _fallo_en_cuotas(res) and not repo.hay_por_jugar(st.conn, st.dias(), self.reloj()):
+                res["sin_partidos"] = True
             return res
         res = {"cuotas": 0, "en_vivo": 0, "sin_partido": 0, "avisos": [], "calidad": {}, "con_error": {}}      # en_vivo: precios de partidos ya empezados, no se guardan
         if cap not in self.cadenas and (self.cfg.get("cadenas") or {}).get(cap.value):
             res["con_error"][cap.value] = "ningún proveedor de la lista tiene llave"
-        hoy = st.hoy()
+        hoy, (hasta, fin) = st.hoy(), self._ventana(st)
         ligas_obj = {p["liga"] for p in (partidos if partidos is not None else repo.partidos_de_dias(st.conn, st.dias()))
                      if not p.get("solo_mercado")}
+        quedan = partidos is None and repo.hay_por_jugar(st.conn, st.dias(), self.reloj())
         if not ligas_obj and partidos is None:
             res["avisos"].append("Sin partidos programados en los próximos días: no se consultaron cuotas "
                                  "(así no se gastan créditos).")
@@ -575,7 +592,7 @@ class Pipeline:
             liga = st.ligas[codigo]
             with por_separado(st, res["con_error"], codigo):
                 ids = ",".join(p["odds_api_id"] for p in partidos or [] if p.get("odds_api_id")) or None
-                sol = Solicitud(cap, codigo, temporada=repo.temporada_de(liga, st.ahora), desde=hoy, hasta=hoy + timedelta(days=max(self.cfg["recalculo"]["dias"])),
+                sol = Solicitud(cap, codigo, temporada=repo.temporada_de(liga, st.ahora), desde=hoy, hasta=hasta, fin=fin,
                                 ids_partido={"odds_api": ids} if ids else {}, para_cierre=cap is Capacidad.CUOTAS_CIERRE)
                 r = self._obtener(cap, sol)
                 if r is None:
@@ -617,39 +634,46 @@ class Pipeline:
         if partidos is None and tipo == "actual" and cap is Capacidad.CUOTAS:
             res["mercado"] = self._competiciones_mercado(st)
             _sumar_mercado(res)
+            mk = res["mercado"]
+            if not (quedan or mk["por_jugar"] or mk["avisos"] or _fallo_en_cuotas(res)):
+                res["sin_partidos"] = True                        # ya no quedaba ninguno por empezar: que no haya cuotas nuevas no es un atraso
         if quedan := repo.fijar_ids_externos(st.conn, "odds_api", ids_nuevos, self.cfg["db"]["limites"]["candado_s"]):
             res["ids_pendientes"] = quedan                        # otra sesión tenía ocupado un partido: se fijan en la siguiente
         return res
 
     def _competiciones_mercado(self, st: Estado) -> dict:
         """Competiciones SIN modelo propio (Champions, selecciones…): partidos y cuotas desde The Odds API.
-        Descubrimiento y calendario son gratis; solo se piden cuotas (2 créditos) de las que tienen partidos."""
+        Descubrimiento y calendario son gratis; solo se piden cuotas (2 créditos) de las que tienen partidos. Las que el proveedor no contestó van por
+        su nombre en `sin_respuesta`: no ponen la etapa en error, y la alerta de cuotas las nombra (`servicios/frescura.py`)."""
         cm = self.cfg.get("competiciones_mercado") or {}
         prov = self._proveedor_mercado()
-        res = {"competiciones": 0, "partidos": 0, "cuotas": 0, "en_vivo": 0, "creditos": 0, "avisos": [], "con_error": {}}
+        res = {"competiciones": 0, "partidos": 0, "cuotas": 0, "en_vivo": 0, "creditos": 0, "por_jugar": 0, "avisos": [], "con_error": {}, "sin_respuesta": []}
         if not cm.get("activo") or prov is None:
             return res
         try:
             deportes = prov.deportes_futbol()
         except Exception as e:                                   # noqa: BLE001 — opcional: no tumba la etapa
             res["avisos"].append(f"Competiciones extra: no se pudo listar deportes ({type(e).__name__}).")
+            res["sin_respuesta"].append("todas las competiciones sin modelo propio")
             return res
         modeladas = {v for v in getattr(prov, "ligas_claves", {}).values()}   # tras listar: incluye las descubiertas
         elegidos = elegir_competiciones(deportes, modeladas, cm)          # orden de prioridad = orden de los patrones (Champions primero)
-        hasta = st.hoy() + timedelta(days=max(self.cfg["recalculo"]["dias"]))
+        _, fin = self._ventana(st)
         costo_por = len(getattr(prov, "regiones", [1])) * len(getattr(prov, "mercados", [1, 2]))
         tope = int(cm["max_creditos_por_actualizacion"])
         cache: dict = {}
         for d in elegidos:
             try:
-                if not prov.eventos_deporte(d["key"], hasta):
+                if not (eventos := prov.eventos_deporte(d["key"], fin)):
                     continue                                      # sin partidos en la ventana: no gasta créditos
+                res["por_jugar"] += sum(not repo.ya_empezo(e.inicio, self.reloj()) for e in eventos)
                 if res["creditos"] + costo_por > tope:
                     res["avisos"].append(f"Tope de {tope} créditos: faltan {d.get('title', d['key'])} y siguientes.")
                     break
-                cuotas = prov.cuotas_deporte(d["key"], hasta)
+                cuotas = prov.cuotas_deporte(d["key"], fin)
             except Exception as e:                                # noqa: BLE001 — una competición no tumba las demás
                 res["avisos"].append(f"{d.get('title', d['key'])}: {type(e).__name__}")
+                res["sin_respuesta"].append(d.get("title") or d["key"])
                 continue
             res["creditos"] += costo_por
             suyo = {"competiciones": 1, "partidos": 0, "cuotas": 0, "en_vivo": 0}
@@ -759,6 +783,8 @@ class Pipeline:
         return n
 
     def _etapa_recalculo_modulos(self, st: Estado) -> dict:
+        if st.sin_cuotas and st.tipo in ("solo_cuotas", "previa_partido"):       # solo venían por cuotas: saldrían las mismas predicciones otra vez
+            return {"omitida": "sin cuotas nuevas", "avisos": ["No se recalculó: la consulta no trajo cuotas nuevas y siguen las predicciones anteriores."]}
         if st.modelo is None:
             cargado = svc_modelo.cargar_modelo(st.conn)
             if cargado is None:

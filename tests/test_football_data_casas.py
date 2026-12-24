@@ -16,6 +16,7 @@ from golmodel.ingesta.proveedores import football_data_csv as fdc
 CASAS_REALES = {"pinnacle", "bet365", "betway", "interwetten", "ladbrokes", "williamhill", "vcbet"}
 PREFIJOS = {"PS": "pinnacle", "B365": "bet365", "BW": "betway", "IW": "interwetten", "LB": "ladbrokes", "WH": "williamhill",
             "VC": "vcbet"}
+PREFIJOS_2026_27 = {"BFD": "betfred", "BV": "betvictor", "PP": "paddypower", "SKB": "skybet"}     # las demás del encabezado de 2026/27
 # 1X2 pre-partido por casa (márgenes distintos, para que el devig tenga qué quitar)
 ODDS = {"PS": (2.10, 3.50, 3.60), "B365": (2.05, 3.40, 3.55), "BW": (2.00, 3.40, 3.50), "IW": (1.95, 3.30, 3.45),
         "LB": (2.05, 3.30, 3.50), "WH": (2.00, 3.40, 3.60), "VC": (2.08, 3.45, 3.55)}
@@ -44,7 +45,7 @@ def _cuotas(texto, cierre):
 
 
 def test_catalogo_de_casas_del_cargador_es_el_acordado():
-    assert dict(fdc.CASAS) == {**PREFIJOS, "Avg": "promedio"}
+    assert dict(fdc.CASAS) == {**PREFIJOS, **PREFIJOS_2026_27, "Avg": "promedio"}
     assert "Max" not in dict(fdc.CASAS) and "marathon" not in dict(fdc.CASAS).values()      # agregados/otras: no entran como casa real
 
 

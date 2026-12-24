@@ -25,10 +25,14 @@ base ← cálculo ← datos ← decisión ← integración ← servicios ← ent
 base para un caso de uso, en `servicios`. Si decide o audita un ticket, en la capa 3. Nunca en una ruta de la API, en un
 job ni en una pantalla.
 
-**`casas.py`**, en la capa base, valida y elige el perfil de impuestos. El archivo y la variable de entorno los lee
+**`casas.py`**, en la capa base, valida y elige el perfil de impuestos y la casa del despliegue. El archivo y las variables de entorno los lee
 `config.py`. Cada servicio pide `perfil_activo()` al entrar y lo pasa hacia abajo como parámetro; `motor/` y los paquetes de
-deporte solo lo reciben, salvo `motor_nfl/servicio.py::semana`, que es la entrada de su vista. El catálogo de casas y la casa
-activa también irán ahí (objetivo).
+deporte solo lo reciben, salvo `motor_nfl/servicio.py::semana`, que es la entrada de su vista. También
+tiene el catálogo de casas, y es el único que escribe la clave `manual`, la fila de lo capturado sin casa identificada
+(`FILA_MANUAL`).
+
+**`ingesta/reglas_csv.py`** dice qué filas y cuotas de un CSV de football-data se aceptan. Lo usan la consulta diaria
+(`FootballDataCsv.obtener`) y la carga del histórico (`ingesta/limpieza.py`).
 
 **(objetivo)** Un módulo nuevo: `servicios/actualizacion.py`, donde vivirá el orquestador.
 

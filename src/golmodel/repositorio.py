@@ -4,6 +4,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import logging
+import math
 import threading
 import time
 import uuid
@@ -12,14 +13,15 @@ from collections.abc import Iterable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-import numpy as np
-import pandas as pd
 import psycopg
 
 from golmodel import db
 from golmodel.ingesta.tipos import PartidoExterno, nombre_femenil
+
+if TYPE_CHECKING:                   # pandas se carga en las funciones que dan una tabla: el proceso de cierre no usa ninguna
+    import pandas as pd
 
 log = logging.getLogger(__name__)
 TOLERANCIA_EMPAREJAR = timedelta(hours=36)
@@ -331,6 +333,8 @@ def historial(conn, hasta: datetime | None = None) -> pd.DataFrame:
     # xG: el de Understat si existe; si no, «xG por tiros» (a·tiros a puerta + b·tiros fuera) con las estadísticas de
     # football-data (Understat bloquea a Render desde 2026-11-15). Walk-forward 2024/25, 8 ligas: con w_xg 0.3, log loss 1X2
     # 0.9817 → 0.9800 y O/U 2.5 0.6761 → 0.6747. La calibración semanal decide el peso (0 si no ayuda).
+    import pandas as pd
+
     from golmodel.config import cargar
     xt = (cargar().get("modelo") or {}).get("xg_tiros") or {}
     a, b = (float(xt.get("coef_arco", 0.33)), float(xt.get("coef_fuera", 0.0))) if xt.get("activo", True) else (None, None)
@@ -476,6 +480,12 @@ def partidos_de_dias(conn, dias: list[date]) -> list[dict]:
     """, (dias,)).fetchall()
 
 
+def hay_por_jugar(conn, dias: list[date], ahora: datetime) -> bool:
+    """¿Queda en esos días algún partido que no ha empezado en `ahora` (ver `ya_empezo`)?"""
+    return conn.execute("""SELECT 1 FROM partidos p JOIN ligas l ON l.id = p.liga_id
+                           WHERE l.activa AND dia_mx(p.inicio) = ANY(%s) AND p.estado = 'programado' AND p.inicio > %s LIMIT 1""", (dias, ahora)).fetchone() is not None
+
+
 def nombres_equipos(conn) -> dict[str, str]:
     return {str(r["id"]): r["nombre"] for r in conn.execute("SELECT id, nombre FROM equipos")}
 
@@ -503,6 +513,7 @@ def cuotas_vigentes(conn, partido_id: int, hasta: datetime | None = None) -> pd.
     aquí: no mira la hora del partido, y hay cuotas guardadas con el partido empezado.
 
     hasta: solo las capturadas hasta esa hora. Lo pide quien va a guardar una decisión: una captura puede llegar mientras corre."""
+    import pandas as pd
     filas = conn.execute("""
         SELECT DISTINCT ON (q.casa_id, q.seleccion) q.id, q.partido_id, q.casa_id, q.seleccion, q.cuota, q.tipo, q.fuente, q.capturada_en,
                q.lote, c.clave AS casa
@@ -518,6 +529,7 @@ def cuotas_vigentes(conn, partido_id: int, hasta: datetime | None = None) -> pd.
 
 
 def cuotas_cierre(conn, partido_id: int) -> pd.DataFrame:
+    import pandas as pd
     filas = conn.execute("""
         SELECT DISTINCT ON (q.casa_id, q.seleccion) q.*, c.clave AS casa
         FROM cuotas q JOIN casas_apuestas c ON c.id = q.casa_id
@@ -742,6 +754,20 @@ def ultima_de_futbol(conn) -> dict | None:
     return e
 
 
+def omitidos_ultimo(conn) -> list[dict]:
+    """Los partidos que el último recálculo dejó sin predicción nueva. Uno que se omitió, o que se cayó antes de empezar, no dice nada de ellos."""
+    r = conn.execute("""SELECT resumen -> 'omitidos' AS omitidos FROM ejecucion_etapas WHERE etapa = 'recalculo_modulos' AND estado IN ('ok','error')
+                          AND jsonb_typeof(resumen -> 'omitidos') = 'array' ORDER BY ejecucion_id DESC LIMIT 1""").fetchone()
+    return r["omitidos"] if r else []
+
+
+def con_prediccion_vieja(conn, ahora: datetime) -> set[int]:
+    """La única regla de «predicción vieja»: partidos por jugar en `ahora` con los que no pudo el último recálculo. Si tienen una predicción es la anterior: se
+    muestra con su edad y no se arma ni se recomienda ninguna jugada con ella. La usa todo el que lee la última predicción de un partido por jugar."""
+    ids = [o["partido_id"] for o in omitidos_ultimo(conn)]
+    return programados(conn, ids, ahora) if ids else set()
+
+
 def ultima_ejecucion(conn, tipo: str) -> dict | None:
     """La última corrida de un trabajo que no es del fútbol: cómo va, con qué resumen o error terminó y cuándo empezó."""
     return conn.execute("""SELECT e.estado, t.resumen, t.error, e.iniciada_en AS inicio
@@ -928,7 +954,7 @@ def consumo_actual(conn, registrador: RegistradorApi | None = None) -> dict[str,
 
 
 def a_float(x) -> float | None:
-    return None if x is None or (isinstance(x, float) and np.isnan(x)) else float(x)
+    return None if x is None or (isinstance(x, float) and math.isnan(x)) else float(x)
 
 
 def ahora() -> datetime:

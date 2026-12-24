@@ -17,7 +17,7 @@ import pytest
 
 from golmodel.config import cargar
 from golmodel.modelos.matriz import matriz_marcadores
-from golmodel.servicios import sugerencias
+from golmodel.servicios import frescura, sugerencias
 from golmodel.servicios.parlays_usuario import candidatos_de_panel
 from golmodel.servicios.sugerencias import _calibrar_tarjetas, _puntaje, analizar_partido, texto_panel
 from tests.impuestos import MX, SIN, paga
@@ -381,3 +381,43 @@ def test_panel_no_recomienda_partido_iniciado(monkeypatch, minutos, estado, juga
     assert p["prediccion"] and p["estado"] == ("programado" if jugable else "en_juego")      # sigue en el Diario, y dice que ya empezó
     assert [bool(pan[k]) for k in ("mejores", "valor", "rompe")] == [jugable] * 3
     assert bool(candidatos_de_panel(pan | {"rompe": []}, dia, ahora, CFG, perfil=PERFIL)) is jugable
+
+
+@pytest.fixture
+def tarjeta(monkeypatch):
+    """`tarjeta(hace, inicia, **partido)`: la del panel, con cuotas de esos minutos por casa y el partido a `inicia` minutos."""
+    ahora = datetime(2026, 11, 8, 20, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr(sugerencias, "panel_v3", lambda conn, d, zona: None)
+    monkeypatch.setattr(sugerencias.repo, "tiene_tabla", lambda conn, nombre: False)
+
+    def ver(hace: dict[str, int], inicia: int = 600, **partido):
+        fila = _partido(inicio=ahora + timedelta(minutes=inicia), liga_id=1, arbitro=None, prediccion_id=7, version_id=3) | partido
+        filas = [{"casa": c, "seleccion": s, "cuota": 2.0, "capturada_en": ahora - timedelta(minutes=m)} for c, m in hace.items() for s in ("1X2:1", OVER)]
+        monkeypatch.setattr(sugerencias, "_cargar", lambda conn, d: [fila])
+        monkeypatch.setattr(sugerencias.repo, "cuotas_vigentes", lambda conn, pid: pd.DataFrame(filas))
+        return sugerencias.panel(_Conn(), CFG, fila["inicio"].astimezone(ZONA).date(), ahora)["partidos"][0]
+    return ver
+
+
+@pytest.mark.parametrize("hace, inicia, edad, texto, vencida", [
+    ({"pinnacle": 40, "bet365": 200}, 600, 40, "cuotas de hace 40 min", False),        # la más reciente
+    ({"pinnacle": 40}, 60, 40, "cuotas de hace 40 min", True),                         # cerca del inicio se les pide ser más nuevas
+    ({"pinnacle": 200, "manual": 1}, 600, 200, "cuotas de hace 3 h", True),            # la capturada a mano no es la de la probabilidad
+    ({"manual": 1}, 600, None, None, None), ({}, 600, None, None, None)])
+def test_tarjeta_trae_edad_de_su_cuota(tarjeta, hace, inicia, edad, texto, vencida):
+    p = tarjeta(hace, inicia)
+    assert (p["edad_cuota_min"], p["cuota_texto"], p["cuota_vencida"]) == (edad, texto, vencida)
+    empezado = tarjeta(hace, -5)
+    assert (empezado["edad_cuota_min"], empezado["cuota_texto"], empezado["cuota_vencida"]) == (None, None, None)
+
+
+@pytest.mark.parametrize("fuente, etapa, alerta", [("Cuotas", "cuotas", "Cuotas vencidas: las últimas son de hace 2 h."),
+                                                   ("Resultados", "resultados_xg", "Datos atrasados: Resultados (hace 2 h)."), ("Lesiones", "lesiones", "Datos atrasados: Lesiones (hace 2 h).")])
+def test_alerta_de_cuotas_vencidas_por_fuente(monkeypatch, fuente, etapa, alerta):
+    """Cada fuente vence con su propio límite."""
+    ahora, cfg = datetime(2026, 11, 8, 20, 0, tzinfo=timezone.utc), copy.deepcopy(CFG)
+    monkeypatch.setattr(frescura, "_ultimas", lambda conn: dict.fromkeys(frescura.ETIQUETA_FUENTE, ahora - timedelta(minutes=120)))
+    for minutos, sale in ((119, True), (120, False)):
+        cfg["frescura"]["umbral_min"] = {"resultados_xg": 9999, "lesiones": 9999, "cuotas": 9999} | {etapa: minutos}
+        estado, alertas = frescura.fuentes(_Conn(), cfg, ahora)
+        assert alertas == ([alerta] if sale else []) and [k for k, v in estado.items() if v["vencida"]] == ([fuente] if sale else [])

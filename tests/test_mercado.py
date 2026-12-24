@@ -3,19 +3,24 @@ del mercado sin margen, sin picks, y visibles en el panel con la etiqueta «solo
 import math
 import uuid
 from dataclasses import replace
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
 import psycopg
 import pytest
 
-from golmodel import db, migraciones
+from golmodel import db, migraciones, repositorio as repo
+from golmodel.casas import perfil_activo
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Estado, Pipeline, cargar_historico
-from golmodel.ingesta.tipos import CuotaExterna, PartidoExterno
+from golmodel.ingesta.proveedores.cadena import Cadena, Eslabon, Interruptor
+from golmodel.ingesta.proveedores.odds_api import OddsApi
+from golmodel.ingesta.tipos import Capacidad, CuotaExterna, PartidoExterno, Solicitud
 from golmodel.servicios import sugerencias
 from golmodel.servicios.modelo import cargar_modelo
+from golmodel.servicios.parlays_usuario import candidatos_de_panel
 from golmodel.servicios.prediccion import recalcular
 from tests.mundo_multiliga import LIGAS, Mundo, cadenas, configuracion
 
@@ -189,3 +194,69 @@ def test_los_precios_en_vivo_se_consultan_pero_no_se_guardan(corrida):
     conn.rollback()
     assert (res["creditos"], res["partidos"], res["cuotas"], res["en_vivo"]) == (2, 2, 5, 5)
     assert [(g["nombre"], g["n"]) for g in guardadas] == [("Real Madrid", 5)]
+
+
+@pytest.mark.parametrize("ahora", ["2026-11-18T15:00:00-06:00", "2026-11-18T23:30:00-06:00"])
+def test_ventana_de_cuotas_llega_al_fin_del_dia_local(corrida, monkeypatch, ahora):
+    """La app muestra hoy y tres días más en su hora: el último entra completo, también los partidos de la noche."""
+    conn, cfg, pedidos = corrida[2], cargar(), {}
+
+    def manejar(p):
+        pedidos[p.url.path] = p.url.params.get("commenceTimeTo")
+        ev = {"id": "1", "home_team": "Uno", "away_team": "Dos", "commence_time": "2026-11-22T03:00:00Z", "bookmakers": []}
+        return httpx.Response(200, json=[{"key": UCL, "title": "Champions", "active": True}] if p.url.path.endswith("/sports") else [ev])
+    odds = OddsApi("LLAVE", regiones=["eu"], mercados=["h2h", "totals"], transport=httpx.MockTransport(manejar))
+    pipe = Pipeline(cfg, {Capacidad.CUOTAS: Cadena(Capacidad.CUOTAS, [Eslabon(odds)], interruptor=Interruptor())}, dsn=None)
+    monkeypatch.setattr(pipe, "_resultados_selecciones", lambda *a: {})
+    monkeypatch.setattr(repo, "partidos_de_dias", lambda conn, dias: [{"liga": "EPL"}])
+    try:
+        pipe._etapa_cuotas(Estado(conn, cfg, datetime.fromisoformat(ahora), None, repo.ligas(conn)))
+    finally:
+        conn.rollback()
+    fin = "2026-11-22T06:00:00Z"                                             # la medianoche del día 21 en la Ciudad de México
+    assert pedidos == {"/v4/sports": None, "/v4/sports/soccer_epl/odds": fin, f"/v4/sports/{UCL}/events": fin, f"/v4/sports/{UCL}/odds": fin}
+
+
+def test_la_ventana_del_mercado_sin_hora_sigue_siendo_el_dia_utc():
+    """El calendario de la liga se pide por día, con una semana de sobra."""
+    pedidos = []
+    odds = OddsApi("LLAVE", regiones=["eu"], mercados=["h2h"], transport=httpx.MockTransport(lambda p: pedidos.append(p.url.params) or httpx.Response(200, json=[])))
+    odds.obtener(Solicitud(Capacidad.FIXTURES, "EPL", hasta=date(2026, 11, 21)))
+    assert pedidos[0]["commenceTimeTo"] == "2026-11-22T00:00:00Z"
+
+
+def test_prediccion_congelada_se_marca(corrida):
+    """Si el mercado de ahora no da una predicción usable, la anterior se sigue viendo, pero dice de cuándo es y no se recomienda nada con ella."""
+    mundo, cfg, conn, *_ = corrida
+    vid, modelo, hp = cargar_modelo(conn)
+    dia, luego = mundo.jornada.tz_convert("America/Mexico_City").date(), mundo.ahora + timedelta(hours=3)
+    pid = conn.execute("""SELECT p.id FROM partidos p JOIN ligas l ON l.id = p.liga_id JOIN equipos e ON e.id = p.local_id
+                          WHERE l.solo_mercado AND e.nombre = 'Barcelona FC'""").fetchone()["id"]
+
+    def ver():
+        r = recalcular(conn, cfg, modelo, vid, hp, [dia], luego)
+        eid = repo.nueva_ejecucion(conn, "recalcular", ["recalculo_modulos"], {})
+        repo.etapa(conn, eid, "recalculo_modulos", "ok", resumen=r)
+        repo.cerrar_ejecucion(conn, eid)
+        pan = sugerencias.panel(conn, cfg, dia, luego)
+        return r, pan, next(p for p in pan["partidos"] if p["partido_id"] == pid)
+    try:
+        conn.execute("UPDATE partidos SET estado = 'programado' WHERE id = %s", (pid,))
+        r, pan, tarjeta = ver()
+        assert r["omitidos"] == [] and not tarjeta["prediccion_vieja"] and tarjeta["prediccion_texto"] is None and tarjeta["jugadas"]
+        repo.insertar_cuotas(conn, pid, repo.casa_id(conn, "pinnacle"),
+                             [("1X2:1", 1.02), ("1X2:X", 30.0), ("1X2:2", 60.0), ("OU:2.5:over", 40.0), ("OU:2.5:under", 1.01)], "actual", "odds_api", luego)
+        luego += timedelta(hours=14)
+        conn.execute("UPDATE partidos SET inicio = %s WHERE id = %s", (luego + timedelta(hours=2), pid))
+        dia = (luego + timedelta(hours=2)).astimezone(ZoneInfo(cfg["zona_horaria"])).date()
+        r, pan, tarjeta = ver()
+        assert [o["partido_id"] for o in r["omitidos"]] == [pid] and not r["omitidos"][0]["motivo"].startswith("error")
+        assert tarjeta["prediccion"] and tarjeta["prediccion_vieja"] and tarjeta["prediccion_texto"] == "predicción de hace 14 h"
+        assert tarjeta["jugadas"] == [] and pid not in {x["partido_id"] for x in pan["mejores"] + pan["valor"]}
+        assert pid not in {c["partido_id"] for c in candidatos_de_panel(pan | {"rompe": []}, dia, luego, cfg, perfil=perfil_activo())}
+        # Un recálculo que se omite no la cambia, ni marca las demás
+        eid = repo.nueva_ejecucion(conn, "solo_cuotas", ["recalculo_modulos"], {})
+        repo.etapa(conn, eid, "recalculo_modulos", "omitida", resumen={"omitida": "x"})
+        assert [p["partido_id"] for p in sugerencias.panel(conn, cfg, dia, luego)["partidos"] if p.get("prediccion_vieja")] == [pid]
+    finally:
+        conn.rollback()

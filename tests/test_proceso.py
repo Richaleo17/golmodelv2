@@ -107,3 +107,11 @@ def test_el_job_arquitectura_bloquea_y_las_citas_solo_avisan():
 def test_lo_que_decide_la_arquitectura_lo_revisa_el_dueno():
     con_dueno = {l.split()[0] for l in _entradas(".github/CODEOWNERS")}
     assert {"/tests/test_arquitectura.py", "/tests/arquitectura_linea_base.json", "/docs/arquitectura/", "/.github/"} <= con_dueno
+
+
+def test_worker_de_cierre_no_carga_pandas():
+    """El proceso de cierre vive encendido junto a la app: lo que carga ocupa memoria del mismo contenedor."""
+    codigo = "import sys, golmodel.jobs.cierre; print(sorted({'pandas', 'numpy', 'scipy'} & sys.modules.keys()))"
+    r = subprocess.run([sys.executable, "-c", codigo], cwd=RAIZ, env=os.environ | {"PYTHONPATH": str(RAIZ / "src")}, capture_output=True,
+                       text=True, timeout=120)
+    assert (r.returncode, r.stdout.strip()) == (0, "[]"), r.stderr[-3000:]

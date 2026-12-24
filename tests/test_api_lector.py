@@ -273,6 +273,17 @@ def test_estado_dice_con_que_impuestos_se_calcula_el_valor(ver):
         assert ver(rol, "/estado")["impuestos"] == {"perfil": "mx_cdmx", "tasa": 0.07, "base": "pago_bruto", "base_estado": "sin_resolver"}
 
 
+def test_estado_dice_en_que_casa_se_apuesta_o_que_no_se_sabe(ver, monkeypatch):
+    """Sin GOLMODEL_CASA no se adivina: el nombre de pantalla (`casa_manual`) no es una casa identificada."""
+    monkeypatch.delenv("GOLMODEL_CASA", raising=False)
+    for rol in ("admin", "lector"):
+        e = ver(rol, "/estado")
+        assert (e["casa_activa"], e["casa_identificada"], e["casa_manual"]) == ("casa sin identificar", False, "Caliente")
+    monkeypatch.setenv("GOLMODEL_CASA", "draftea")
+    e = ver("lector", "/estado")
+    assert (e["casa_activa"], e["casa_identificada"], e["casa_manual"]) == ("Draftea", True, "Caliente")
+
+
 @pytest.mark.parametrize("error", [
     ErrorPermanente("api_football", "HTTP 403 en /fixtures"), ErrorPermanente("api_football", "Free plans do not have access to this season"),
     SinPresupuesto("api_football", "You have reached the request limit for the day"), ErrorTransitorio("understat", "Understat está en mantenimiento ('We will come back soon')"),

@@ -36,6 +36,11 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _fin(hasta: date | datetime) -> str:
+    """Hasta cuándo se piden partidos: ese instante o, si solo se sabe el día, el final de ese día UTC."""
+    return _iso(hasta if isinstance(hasta, datetime) else datetime.combine(hasta, datetime.min.time(), timezone.utc) + timedelta(days=1))
+
+
 def _parse_iso(s: str) -> datetime:
     return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(timezone.utc)
 
@@ -150,18 +155,17 @@ class OddsApi(Proveedor):
         self._descubrir(futbol)
         return futbol
 
-    def eventos_deporte(self, clave: str, hasta: date) -> list[PartidoExterno]:
+    def eventos_deporte(self, clave: str, hasta: date | datetime) -> list[PartidoExterno]:
         """Calendario por clave de deporte (/events, sin cuotas)."""
-        params = {"apiKey": self.api_key, "dateFormat": "iso", "commenceTimeTo": _iso(
-            datetime.combine(hasta, datetime.min.time(), timezone.utc) + timedelta(days=1))}
+        params = {"apiKey": self.api_key, "dateFormat": "iso", "commenceTimeTo": _fin(hasta)}
         return parse_calendario(self.http.get_json(f"/v4/sports/{clave}/events", params, costo=self._costo,
                                                    restante=self._restante), clave)
 
-    def cuotas_deporte(self, clave: str, hasta: date) -> list[CuotaExterna]:
+    def cuotas_deporte(self, clave: str, hasta: date | datetime) -> list[CuotaExterna]:
         params: dict[str, Any] = {
             "apiKey": self.api_key, "regions": ",".join(self.regiones), "markets": ",".join(self.mercados),
             "oddsFormat": "decimal", "dateFormat": "iso",
-            "commenceTimeTo": _iso(datetime.combine(hasta, datetime.min.time(), timezone.utc) + timedelta(days=1))}
+            "commenceTimeTo": _fin(hasta)}
         cuerpo = self.http.get_json(f"/v4/sports/{clave}/odds", params, costo=self._costo, restante=self._restante)
         return parse_eventos(cuerpo, "actual", observada_en=datetime.now(timezone.utc))
 
@@ -181,8 +185,7 @@ class OddsApi(Proveedor):
             # Solo partidos por venir; la consulta registra su costo real según el header del proveedor.
             params = {"apiKey": self.api_key, "dateFormat": "iso"}
             if s.hasta:
-                params["commenceTimeTo"] = _iso(datetime.combine(s.hasta, datetime.min.time(), timezone.utc)
-                                                + timedelta(days=1))
+                params["commenceTimeTo"] = _fin(s.fin or s.hasta)
             cuerpo = self.http.get_json(f"/v4/sports/{clave}/events", params,
                                         costo=self._costo, restante=self._restante)
             return parse_calendario(cuerpo, s.liga)
@@ -193,8 +196,7 @@ class OddsApi(Proveedor):
         if s.desde:
             params["commenceTimeFrom"] = _iso(datetime.combine(s.desde, datetime.min.time(), timezone.utc))
         if s.hasta:
-            params["commenceTimeTo"] = _iso(datetime.combine(s.hasta, datetime.min.time(), timezone.utc)
-                                            + timedelta(days=1))
+            params["commenceTimeTo"] = _fin(s.fin or s.hasta)
         if s.ids_partido.get(self.nombre):
             params["eventIds"] = s.ids_partido[self.nombre]
         cuerpo = self.http.get_json(f"/v4/sports/{clave}/odds", params,

@@ -6,6 +6,7 @@ Columnas: https://www.football-data.co.uk/notes.txt  (# VERIFICAR EN DOCUMENTACI
 from __future__ import annotations
 
 import io
+import logging
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -14,8 +15,10 @@ import pandas as pd
 
 from golmodel.ingesta.proveedores.base import ErrorFormato, Proveedor
 from golmodel.ingesta.proveedores.http import ClienteHTTP
+from golmodel.ingesta.reglas_csv import ReporteLimpieza, filtrar_cuotas, filtrar_partidos
 from golmodel.ingesta.tipos import Capacidad, CuotaExterna, PartidoExterno, Solicitud
 
+log = logging.getLogger(__name__)
 BASE_URL = "https://www.football-data.co.uk"
 CODIGOS = {"EPL": ("E0", "principal"), "SA": ("I1", "principal"),
            "MX1": ("MEX", "extra"), "MLS": ("USA", "extra"), "BR1": ("BRA", "extra"),
@@ -29,9 +32,12 @@ ZONA_CSV = ZoneInfo("Europe/London")  # VERIFICAR EN DOCUMENTACIÓN: hora del ca
 # Se cargan TODAS para que el consenso independiente de Cerebro 2 (>= 3 casas) sea posible también en el histórico.
 # Cada archivo solo trae las casas/columnas de su temporada y liga (`cuotas_desde_df` ignora las ausentes): el nº de casas
 # por partido es un DATO, no una suposición — donde haya < 3 el gate de mercado queda en AVISO (techo CON_RESERVAS).
+# BFD, BV, PP y SKB aparecen en los archivos de 2026/27, donde de las anteriores solo quedan B365 y BW. # VERIFICAR EN notes.txt
+# (también BW). No están en `casas_elegibles` de Cerebro 2: agregarlas ahí lo decide el responsable.
 # 'williamhill' es la MISMA clave que entrega The Odds API, para que vivo e histórico hablen de la misma casa.
 CASAS = [("PS", "pinnacle"), ("B365", "bet365"), ("BW", "betway"), ("IW", "interwetten"), ("LB", "ladbrokes"),
-         ("WH", "williamhill"), ("VC", "vcbet"), ("Avg", "promedio")]
+         ("WH", "williamhill"), ("VC", "vcbet"), ("BFD", "betfred"), ("BV", "betvictor"), ("PP", "paddypower"), ("SKB", "skybet"),
+         ("Avg", "promedio")]
 
 
 def _columnas_1x2(pref: str, cierre: bool) -> dict[str, str]:
@@ -54,8 +60,12 @@ def leer_csv(texto: str, liga: str) -> pd.DataFrame:
     df = df.dropna(subset=["HomeTeam", "AwayTeam", "Date"]).copy()
     hora = (df["Time"].fillna("15:00").astype(str) if "Time" in df.columns
             else pd.Series("15:00", index=df.index))
-    local = pd.to_datetime(df["Date"].astype(str) + " " + hora, dayfirst=True, format="mixed")
-    df["inicio"] = local.dt.tz_localize(ZONA_CSV, ambiguous="NaT", nonexistent="shift_forward").dt.tz_convert("UTC")
+    fecha = df["Date"].astype(str).str.strip()
+    iso = fecha.str.match(r"\d{4}\D")                       # año primero: con `dayfirst` se leería con el día y el mes cambiados
+    texto = fecha + " " + hora
+    local = pd.to_datetime(texto.where(~iso), dayfirst=True, format="mixed").fillna(pd.to_datetime(texto.where(iso), format="mixed"))
+    # La hora que se repite al terminar el horario de verano se lee como la segunda (GMT): una hora de duda es mejor que perder el partido.
+    df["inicio"] = local.dt.tz_localize(ZONA_CSV, ambiguous=False, nonexistent="shift_forward").dt.tz_convert("UTC")
     df["liga"] = liga
     return df.dropna(subset=["inicio"])
 
@@ -130,6 +140,13 @@ class FootballDataCsv(Proveedor):
             df = df[df["inicio"].dt.date >= s.desde]
         if s.hasta:
             df = df[df["inicio"].dt.date <= s.hasta]
+        rep = ReporteLimpieza()
+        df = filtrar_partidos(df, rep)
         if s.capacidad is Capacidad.RESULTADOS:
-            return [p for p in partidos_desde_df(df) if p.estado == "finalizado"]
-        return cuotas_desde_df(df, cierre=s.capacidad is Capacidad.CUOTAS_CIERRE)
+            datos: list[Any] = [p for p in partidos_desde_df(df) if p.estado == "finalizado"]
+        else:
+            cuotas = cuotas_desde_df(df, cierre=s.capacidad is Capacidad.CUOTAS_CIERRE)
+            datos = [cuotas[k] for k in filtrar_cuotas(cuotas, rep).index]
+        if rep.descartes:
+            log.warning("football-data %s: descartes %s", s.liga, rep.descartes)
+        return datos

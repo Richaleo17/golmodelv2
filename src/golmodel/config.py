@@ -111,7 +111,8 @@ ESQUEMA: dict[str, Any] = {
         "understat": {"min_segundos_entre_requests": NO_NEG}},
     "cadenas": {c: Lista(TEXTO, 0) for c in ("fixtures", "resultados", "xg", "xg_jugadores", "lesiones", "alineaciones", "cuotas",
                                              "cuotas_cierre", "calendario")},
-    "frescura": {"cuotas_max_min": POSITIVO, "cuotas_max_min_cerca": POSITIVO, "horas_cerca_inicio": NO_NEG, "modelo_max_dias": POSITIVO},
+    "frescura": {"cuotas_max_min": POSITIVO, "cuotas_max_min_cerca": POSITIVO, "horas_cerca_inicio": NO_NEG, "modelo_max_dias": POSITIVO,
+                 "umbral_min": {"resultados_xg": POSITIVO, "lesiones": POSITIVO, "cuotas": POSITIVO}},
     "cierre": {"minutos_antes": POSITIVO, "solo_partidos_con_picks": SINO, "reintentos": CUENTA},
     "elo_clubes": {"activo": SINO, "min_partidos": CUENTA0, "min_partidos_liga": CUENTA0, "frac_validacion": _num(sobre=0, maximo=0.9),
                    "mejora_min": NO_NEG, "parametros": {"k": POSITIVO, "hfa_inicial": NUM, "hfa_memoria": POSITIVO, "inicial": POSITIVO,
@@ -122,7 +123,7 @@ ESQUEMA: dict[str, Any] = {
              "alineaciones_ventana_min": POSITIVO,
              "previa": {"activo": SINO, "minutos_antes": POSITIVO, "minutos_min": NO_NEG, "agrupar_min": NO_NEG, "horizonte_cuotas_min": POSITIVO,
                         "adelantar_general_min": NO_NEG}},
-    "modelo": {"familia_xg": TEXTO, "goles_max": CUENTA, "calibracion_semanal_dias": POSITIVO, "decaimiento_xi_inicial": NO_NEG, "w_xg_inicial": PROB,
+    "modelo": {"familia_xg": TEXTO, "goles_max": CUENTA, "calibracion_semanal_dias": POSITIVO, "densidad_min": NO_NEG, "decaimiento_xi_inicial": NO_NEG, "w_xg_inicial": PROB,
                "xg_tiros": {"activo": SINO, "coef_arco": NUM, "coef_fuera": NUM}, "l2_lambda_inicial": NO_NEG,
                "prior_ascendidos": _uno_de("ninguno", "promedio_historico"), "l2_ascendidos": NO_NEG, "rho_limites": Lista(CAMBIO, 2),
                "rho_prior": {"media": CAMBIO, "desviacion": POSITIVO}, "rejilla_calibracion": {"xi": Lista(NO_NEG), "w_xg": Lista(PROB)}},
@@ -383,7 +384,7 @@ def cargar_v3(ruta: Path | str = RUTA_V3) -> dict[str, Any]:
 
 
 def cargar_casas(ruta: Path | str = RUTA_CASAS) -> dict[str, Any]:
-    """Carga config/casas.yaml. Va aparte de `cargar`: no entra a la huella del modelo. Cada perfil lo valida casas.py."""
+    """Carga config/casas.yaml. Va aparte de `cargar`: no entra a la huella del modelo. Cada perfil y cada casa los valida casas.py."""
     cfg = _leer_yaml(ruta, "casas.yaml")
     if not isinstance(cfg, dict) or not cfg.get("impuestos_por_defecto") or not isinstance(cfg.get("impuestos"), dict):
         raise ValueError("casas.yaml incompleto: debe traer impuestos_por_defecto e impuestos")
@@ -395,6 +396,16 @@ def cargar_casas(ruta: Path | str = RUTA_CASAS) -> dict[str, Any]:
 def impuestos_elegidos() -> str:
     """El perfil de impuestos que pide este despliegue; vacío, el del repo. Lo valida casas.py."""
     return os.environ.get("GOLMODEL_IMPUESTOS", "")
+
+
+def casa_elegida() -> str:
+    """La casa donde apuesta este despliegue; vacío, sin identificar. La valida casas.py."""
+    return os.environ.get("GOLMODEL_CASA", "")
+
+
+def casas_elegidas() -> str:
+    """Las casas que usa este despliegue, separadas por comas; vacío, solo la elegida. Las valida casas.py."""
+    return os.environ.get("GOLMODEL_CASAS", "")
 
 
 def hash_config(cfg: dict[str, Any]) -> str:

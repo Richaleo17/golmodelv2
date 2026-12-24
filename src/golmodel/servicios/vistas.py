@@ -9,26 +9,25 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import psycopg
 
-from golmodel.casas import perfil_activo
+from golmodel.casas import FILA_MANUAL, casa_del_despliegue, perfil_activo
 from golmodel.integracion import beta as modo_beta
 from golmodel.modelos import crs as crs_mod
 from golmodel.modelos.matriz import Matriz, matriz_marcadores
 from golmodel.modelos.mercados import PUSH
 from golmodel.momios import cuota_min_mostrada
 from golmodel.motor.valor import clasificar, cuota_justa, cuota_justa_con_push, cuota_minima, ev_neto, p_suficiente
-from golmodel.servicios import pronostico_selecciones, salud
+from golmodel.servicios import frescura, pronostico_selecciones, salud
 from golmodel.servicios.modelo import MIN_PARTIDOS_CALIBRAR, ultima_version
 from golmodel.servicios.prediccion import (
     EVENTOS_CIERRAN, EVENTOS_LIBERAN, INSUMOS_MERCADO, MOTIVO_ERROR, SQL_DECISION, motivo_sin_stake, p_decision, procedencia, stake_comprometido, vigente,
 )
 from golmodel import db, repositorio as repo
 
-ETIQUETA_FUENTE = {"resultados_xg": "Resultados", "reajuste_modelo": "Modelo", "lesiones": "Lesiones", "cuotas": "Cuotas"}
 FUERA_DEL_CONTEO = ("cancelado", "abandonado", "pospuesto")      # los mismos estados que deja fuera el panel (`sugerencias._cargar`)
 
 
 def nombre_casa(clave: str | None, cfg: dict) -> str:
-    if clave == "manual":
+    if clave == FILA_MANUAL:
         return cfg["mercado"]["casa_manual_nombre"]
     return (clave or "").capitalize()
 
@@ -41,10 +40,7 @@ def _matriz(arr: list[float], lh: float, la: float, rho: float) -> Matriz:
 def _omitidos_por_error(conn) -> list[int]:
     """Partidos que el último recálculo terminado omitió por una excepción (no los que no tienen historial).
     Se busca la última corrida CON recálculo: una de solo alineaciones no borra el aviso."""
-    r = conn.execute("""SELECT resumen FROM ejecucion_etapas WHERE etapa = 'recalculo_modulos' AND estado IN ('ok','error')
-                        ORDER BY ejecucion_id DESC LIMIT 1""").fetchone()
-    omitidos = ((r["resumen"] if r else None) or {}).get("omitidos") or []
-    return [o["partido_id"] for o in omitidos if o["motivo"].startswith(MOTIVO_ERROR)]
+    return [o["partido_id"] for o in repo.omitidos_ultimo(conn) if o["motivo"].startswith(MOTIVO_ERROR)]
 
 
 def avisos_recientes(conn, ahora: datetime, zona: ZoneInfo) -> list[dict]:
@@ -72,9 +68,15 @@ def cobertura_ligas(conn, cfg: dict, ahora: datetime) -> list[dict]:
         FROM ligas l LEFT JOIN partidos p ON p.liga_id = l.id
         WHERE l.codigo = ANY(%(l)s) GROUP BY l.id, l.codigo ORDER BY l.codigo
     """, {"a": ahora, "l": cfg["ligas_activas"]}).fetchall()
+    # Las que dejó fuera el último ajuste, que es el modelo que se está usando
+    modelo = ultima_version(conn)
+    sin_base = (modelo["hiperparametros"].get("sin_base") if modelo else None) or {}
     for f in filas:
         if f["finalizados"] == 0:
             f["problema"] = "Sin histórico: sin él el modelo no puede predecir esta liga. Cárgalo (ver instrucciones abajo)."
+        elif f["codigo"] in sin_base:
+            f["problema"] = (f"Sin base suficiente: {sin_base[f['codigo']]} partidos por equipo en los últimos 12 meses (mínimo "
+                             f"{cfg['modelo']['densidad_min']}). El modelo no la predice; regresa sola cuando junte partidos.")
         elif f["proximos"] == 0 and f["pendientes"]:
             f["problema"] = (f"Hay partidos sin guardar porque {f['pendientes']} nombres de equipo esperan "
                              "revisión (pestaña Datos).")
@@ -116,19 +118,7 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
     """`procesos`: de cuáles se espera señal de vida."""
     zona = ZoneInfo(cfg["zona_horaria"])
     interrumpidas = repo.huerfanas(conn)                                  # aquí solo se cuentan: las cierra el automático o quien actualice
-    fres = {r["etapa"]: r["ultima_ok"] for r in conn.execute("SELECT * FROM v_frescura")}
-    frescura = {}
-    for etapa, etiqueta in ETIQUETA_FUENTE.items():
-        t = fres.get(etapa)
-        frescura[etiqueta] = None if t is None else {"utc": t.isoformat(), "local": t.astimezone(zona).strftime("%d/%m %H:%M"),
-                                                    "minutos": max(0, int((ahora - t).total_seconds() // 60))}
-    cuotas_t = fres.get("cuotas")
-    modelo_t = fres.get("reajuste_modelo")
-    alertas = []
-    if cuotas_t is None or (ahora - cuotas_t) > timedelta(minutes=cfg["frescura"]["cuotas_max_min"]):
-        alertas.append("Cuotas vencidas: los picks se marcan 'Cuota no vigente' y no se generan parlays.")
-    if modelo_t is None or (ahora - modelo_t) > timedelta(days=cfg["frescura"]["modelo_max_dias"]):
-        alertas.append(f"Modelo con más de {cfg['frescura']['modelo_max_dias']} días sin reajuste.")
+    fresco, alertas = frescura.fuentes(conn, cfg, ahora)
     # El motivo vive en la versión semanal (una diaria sin calibrar no lo hereda). Sin α de 1X2 no queda ningún respaldo
     # calibrado para los mercados sin muestra; con él se usa una fracción de ese α (ver modelo.alpha_para) y no se avisa.
     semanal = ultima_version(conn, "semanal")
@@ -164,7 +154,7 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
     v = conn.execute("SELECT id, creado_en, tipo_ajuste, hiperparametros FROM versiones_modelo "
                      "WHERE origen = 'produccion' ORDER BY creado_en DESC LIMIT 1").fetchone()
     return {
-        "ahora_local": ahora.astimezone(zona).strftime("%d/%m/%Y %H:%M"), "frescura": frescura, "alertas": alertas,
+        "ahora_local": ahora.astimezone(zona).strftime("%d/%m/%Y %H:%M"), "frescura": fresco, "alertas": alertas,
         "consumo_api": cons, "interruptores": interruptores or {}, "ejecucion_en_curso": en_curso,
         "alias_pendientes": conn.execute("SELECT count(*) AS n FROM alias_pendientes WHERE NOT resuelto").fetchone()["n"],
         "conflictos_abiertos": conn.execute("SELECT count(*) AS n FROM conflictos_datos WHERE NOT resuelto").fetchone()["n"],
@@ -173,7 +163,8 @@ def estado(conn, cfg: dict, ahora: datetime, interruptores: dict | None = None,
             "xi": v["hiperparametros"].get("xi"), "w_xg": v["hiperparametros"].get("w_xg"),
             "calibrado": v["hiperparametros"].get("calibrado", False)},
         "crs_modo_ajuste": cfg["crs"]["ajuste_favorito"]["modo"],
-        "casa_manual": cfg["mercado"]["casa_manual_nombre"],
+        "casa_manual": cfg["mercado"]["casa_manual_nombre"],     # solo el nombre que se ve; la casa elegida es la siguiente
+        **casa_del_despliegue().resumen(),
         "impuestos": perfil_activo().resumen(),                  # el perfil con el que salen el EV, el stake y la cuota mínima
         "ejecuciones_interrumpidas": len(interrumpidas),
         "trabajos_atrasados": [t for t in vida["trabajos"] if t["atrasado"]], "cierres_atrasados": vida["cierres_atrasados"],
@@ -221,10 +212,11 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
     `fuera_del_conteo` y sin predicción ni mercados: el motor sigue contando su stake. Cada pick dice, con las reglas de
     `prediccion.recalcular`, si se sigue revaluando (`abierto`) y si ocupa su parte del tope diario (`en_tope`), y cuál fue la última
     decisión sobre él (`decision`: apostado, descartado o anulado). `exposicion_dia_u` es el total del día según el motor, con el
-    Ticket V3, y es igual en todos los partidos."""
+    Ticket V3, y es igual en todos los partidos. Con la predicción anterior (`prediccion_vieja`) no hay EV ni `mejor`."""
     zona = ZoneInfo(cfg["zona_horaria"])
     perfil = perfil_activo()
     exposicion = stake_comprometido(conn, d)
+    viejas = repo.con_prediccion_vieja(conn, ahora)
     salida = []
     for p in conn.execute("""
         SELECT p.*, l.codigo AS liga, l.activa AS liga_activa, el.nombre AS local, ev.nombre AS visitante
@@ -237,10 +229,12 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
         fuera = p["estado"] if p["estado"] in FUERA_DEL_CONTEO else (None if p["liga_activa"] else "liga desactivada")
         pr = None if fuera else conn.execute("SELECT * FROM predicciones WHERE partido_id = %s AND origen = 'produccion' "
                                              "ORDER BY creada_en DESC LIMIT 1", (p["id"],)).fetchone()
+        vieja = pr is not None and p["id"] in viejas
         item = {"partido_id": p["id"], "liga": p["liga"], "local": p["local"], "visitante": p["visitante"],
                 "inicio_local": p["inicio"].astimezone(zona).strftime("%H:%M"), "estado": p["estado"],
                 "fuera_del_conteo": fuera, "marcador": None if p["goles_local"] is None else f"{p['goles_local']}-{p['goles_visitante']}",
-                "prediccion": None, "mercados": [], "picks": [], "exposicion_dia_u": exposicion}
+                "prediccion": None, "mercados": [], "picks": [], "exposicion_dia_u": exposicion, "prediccion_vieja": vieja,
+                "prediccion_texto": f"predicción de {frescura.hace(ahora - pr['creada_en'])}" if vieja else None}
         if pr:
             item["prediccion"] = {
                 "id": pr["id"], "creada": pr["creada_en"].astimezone(zona).strftime("%d/%m %H:%M"),
@@ -258,7 +252,7 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
             cuotas = repo.cuotas_vigentes(conn, p["id"])
             ejec = {}
             if not cuotas.empty:
-                for casa in (cfg["mercado"]["casa_ejecucion"], "manual"):
+                for casa in (cfg["mercado"]["casa_ejecucion"], FILA_MANUAL):
                     for r in cuotas[cuotas["casa"] == casa].itertuples():
                         if r.cuota > 1.0:                        # una cuota no válida (NaN) no se muestra
                             ejec[r.seleccion] = (float(r.cuota), r.capturada_en, casa)
@@ -284,7 +278,7 @@ def dia(conn, cfg: dict, d: date, ahora: datetime) -> list[dict]:
                     vig = vigente(q[1], p["inicio"], ahora, cfg)
                     fila.update(cuota_casa=q[0], casa=q[2], casa_nombre=nombre_casa(q[2], cfg), cuota_vigente=vig,
                                 cuota_hace_min=int((ahora - q[1]).total_seconds() // 60))
-                    if s["p_adj"] is not None:
+                    if s["p_adj"] is not None and not vieja:
                         # Mismo umbral y misma p mínima que usa el motor para crear picks (vista y decisión coinciden)
                         e = ev_neto(d_.p, q[0], perfil, p_pierde=p_pierde)
                         fila.update(ev=e, umbral=u.valor, clasificacion=clasificar(e, u, p_ok=p_suficiente(cfg, s["p_adj"])) if vig
@@ -499,6 +493,8 @@ def resumen_texto(conn, cfg: dict, d: date, ahora: datetime) -> str:
                  f" · λ {pr['lambda_local']}–{pr['lambda_visitante']}")
         L.append(f"  CRS {crs['total']} ({crs['alerta']}{', parcial' if not crs['completo'] else ''})"
                  + (f" · vetadas {', '.join(crs['vetadas'])}" if crs["veto"] else ""))
+        if p["prediccion_vieja"]:
+            L.append(f"  Ojo: {p['prediccion_texto']}; el último recálculo no pudo con este partido y no se recomienda nada")
         mj = p.get("mejor")
         if mj:
             L.append(f"  Mejor: {mj['seleccion']} cuota {mj.get('cuota_casa')} ({mj.get('casa_nombre')}) · p {mj['p_adj']:.3f} · "

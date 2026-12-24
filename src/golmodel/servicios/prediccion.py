@@ -30,7 +30,7 @@ from psycopg import IntegrityError
 from psycopg.errors import RaiseException, UndefinedTable
 from psycopg.types.json import Jsonb
 
-from golmodel.casas import PerfilImpuestos, hash_reglas, perfil_activo
+from golmodel.casas import FILA_MANUAL, PerfilImpuestos, hash_reglas, perfil_activo
 from golmodel.config import cargar_v3
 from golmodel.ingesta.competiciones import compiten, copas_sin_seguir
 from golmodel.integracion import beta as modo_beta
@@ -99,7 +99,7 @@ def probs_mercado(cuotas: pd.DataFrame, cfg: dict) -> tuple[dict[str, float], se
             p.update(dict(zip(sels, devig.quitar_margen([r[s] for s in sels], metodo))))
             continue
         por_casa = {}
-        for casa, d in sub[~sub["casa"].isin(AGREGADOS | {"manual"})].groupby("casa"):
+        for casa, d in sub[~sub["casa"].isin(AGREGADOS | {FILA_MANUAL})].groupby("casa"):
             dd = d.set_index("seleccion")["cuota"]
             if set(sels) <= set(dd.index):
                 por_casa[casa] = [dd[s] for s in sels]
@@ -121,7 +121,7 @@ def _lote_referencia(cuotas: pd.DataFrame, selecciones: set[str], sustitutas: se
     if cuotas.empty:
         return None
     casa, sel = cuotas["casa"], cuotas["seleccion"]
-    del_consenso = sel.isin(sustitutas) & ~casa.isin(AGREGADOS | {"manual"})
+    del_consenso = sel.isin(sustitutas) & ~casa.isin(AGREGADOS | {FILA_MANUAL})
     de_referencia = ~sel.isin(sustitutas) & (casa == cfg["mercado"]["casa_referencia"].lower())
     usadas = cuotas[sel.isin(selecciones) & (del_consenso | de_referencia)]
     return None if usadas.empty else usadas.sort_values("capturada_en")["lote"].iloc[-1]
@@ -145,10 +145,12 @@ class Contexto:
 
 def _copas_a_la_vista(conn, cfg: dict, desde: datetime, hasta: datetime, ahora: datetime) -> bool:
     """¿Todo partido de copa entre `desde` y `hasta` lo tuvo a la vista una revisión de The Odds API anterior a él y a `ahora`? Cada una
-    (`Pipeline._competiciones_mercado`) trae los partidos de los próximos `recalculo.dias`; con avisos o a medias pudo dejar alguno fuera."""
+    (`Pipeline._competiciones_mercado`) trae los partidos de los próximos `recalculo.dias`; con avisos o si falló en alguna
+    competición pudo dejar uno fuera. Que falle una liga con modelo no cambia lo que revisó, aunque deje la etapa en `error`."""
     zona, dias = ZoneInfo(cfg["zona_horaria"]), max(cfg["recalculo"]["dias"]) + 1
-    for r in conn.execute("""SELECT iniciada_en FROM ejecucion_etapas WHERE etapa = 'cuotas' AND estado = 'ok' AND iniciada_en BETWEEN %s AND %s
-                               AND resumen -> 'mercado' ? 'resultados' AND resumen -> 'mercado' -> 'avisos' = '[]' ORDER BY iniciada_en""",
+    for r in conn.execute("""SELECT iniciada_en FROM ejecucion_etapas WHERE etapa = 'cuotas' AND estado IN ('ok', 'error') AND iniciada_en BETWEEN %s AND %s
+                               AND resumen -> 'mercado' ? 'resultados' AND resumen -> 'mercado' -> 'avisos' = '[]'
+                               AND coalesce(resumen -> 'mercado' -> 'con_error', '{}') = '{}' ORDER BY iniciada_en""",
                           (desde - timedelta(days=dias), ahora)).fetchall():
         if r["iniciada_en"] > desde:
             return False                                                    # hueco: hasta `desde` alcanzaba la anterior
@@ -293,10 +295,10 @@ def cuotas_ejecucion(cuotas: pd.DataFrame, partido: dict, ahora: datetime, cfg: 
     Fuente única: la usan `construir` (V2) y `integracion/candidatas.py` (V3) para no divergir."""
     ejec: dict[str, dict] = {}
     if not cuotas.empty:
-        for casa in (cfg["mercado"]["casa_ejecucion"], "manual"):
+        for casa in (cfg["mercado"]["casa_ejecucion"], FILA_MANUAL):
             for r in cuotas[cuotas["casa"] == casa].itertuples():
                 vig = vigente(r.capturada_en, partido["inicio"], ahora, cfg)
-                if casa == "manual" and not vig:
+                if casa == FILA_MANUAL and not vig:
                     continue
                 ejec[r.seleccion] = {"cuota": float(r.cuota), "cuota_id": int(r.id), "casa_id": int(r.casa_id),
                                      "capturada_en": r.capturada_en, "vigente": vig, "casa": casa}
@@ -700,6 +702,8 @@ def recalcular(conn, cfg: dict, modelo: ModeloDC, version_id: int, hp: dict, dia
             if solo_mercado:
                 if ctx is not None:
                     resumen["predicciones_mercado"] = resumen.get("predicciones_mercado", 0) + 1
+                elif conn.execute("SELECT 1 FROM predicciones WHERE partido_id = %s AND origen = 'produccion' LIMIT 1", (p["id"],)).fetchone():
+                    resumen["omitidos"].append({"partido_id": p["id"], "motivo": "el mercado de ahora no da una predicción usable; queda la anterior"})
                 continue
             if ctx is None:
                 resumen["omitidos"].append({"partido_id": p["id"], "motivo": "equipo sin historial en el modelo"})
@@ -822,7 +826,8 @@ def _ticket_v3(conn, dia: date, ahora: datetime, cfg: dict, resumen: dict, cfg_v
         return
     try:
         with conn.transaction():
-            d = benchmark.generar_decision_v3(conn, dia, ahora, cfg, cfg_v3)
+            # `omitidos` todavía no está guardado: es el de esta corrida, no el que la base daría por último
+            d = benchmark.generar_decision_v3(conn, dia, ahora, cfg, cfg_v3, viejas={o["partido_id"] for o in resumen.get("omitidos", [])})
             if d.error is not None:
                 resumen["avisos"].append(f"V3: ABSTENCIÓN por error en tickets/dependencia ({d.error}); sin ticket.")
             tickets, lugar = _tickets_del_dia(conn, dia), None

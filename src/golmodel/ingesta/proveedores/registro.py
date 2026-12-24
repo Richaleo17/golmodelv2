@@ -6,6 +6,7 @@ reordenar o quitar proveedores, no marcar como equivalente algo que no lo es.
 """
 from __future__ import annotations
 
+from functools import cached_property
 from typing import Any
 
 from golmodel.ingesta.proveedores.api_football import ApiFootball
@@ -16,13 +17,12 @@ from golmodel.ingesta.proveedores.cadena import (
     Interruptor,
     validador_casa_referencia,
 )
-from golmodel.ingesta.proveedores.football_data_csv import FootballDataCsv
 from golmodel.ingesta.proveedores.football_data_org import FootballDataOrg
 from golmodel.ingesta.proveedores.odds_api import OddsApi
 from golmodel.ingesta.proveedores.presupuesto import Presupuesto
 from golmodel.ingesta.proveedores.thesportsdb import TheSportsDb
 from golmodel.ingesta.proveedores.understat import Understat
-from golmodel.ingesta.tipos import Capacidad
+from golmodel.ingesta.tipos import Capacidad, Solicitud
 
 # (capacidad, proveedor) -> (equivalente, nota). Fuente única de verdad.
 EQUIVALENCIA: dict[tuple[Capacidad, str], tuple[bool, str]] = {
@@ -51,12 +51,36 @@ EQUIVALENCIA: dict[tuple[Capacidad, str], tuple[bool, str]] = {
 CONOCIDOS = frozenset(nombre for _, nombre in EQUIVALENCIA)
 
 
+class _FootballDataCsv(Proveedor):
+    """El proveedor de `football_data_csv.py`, que se carga la primera vez que se le pide algo: trae pandas, y el proceso de cierre lo tiene en su
+    cadena solo como último respaldo. Lo que se sabe de él antes de cargarlo va repetido aquí."""
+
+    nombre = "football_data_csv"
+    capacidades = frozenset({Capacidad.RESULTADOS, Capacidad.CUOTAS_CIERRE, Capacidad.CUOTAS})
+    ligas = frozenset({"EPL", "SA", "MX1", "MLS", "BR1", "LL", "BUN", "L1", "ERE", "BEL", "POR"})
+
+    def __init__(self, **kw: Any):
+        self._kw = kw
+
+    @cached_property
+    def _cargado(self) -> Proveedor:
+        from golmodel.ingesta.proveedores.football_data_csv import FootballDataCsv
+        return FootballDataCsv(**self._kw)
+
+    @property
+    def http(self):
+        return self._cargado.http
+
+    def obtener(self, solicitud: Solicitud) -> list[Any]:
+        return self._cargado.obtener(solicitud)
+
+
 def construir_proveedores(cfg: dict[str, Any], llaves: dict[str, str | None],
                           registrar=None) -> dict[str, Proveedor]:
     kw = {"registrar": registrar} if registrar else {}
     f = cfg["fuentes"]
     p: dict[str, Proveedor] = {
-        "football_data_csv": FootballDataCsv(**kw),
+        "football_data_csv": _FootballDataCsv(**kw),
         "thesportsdb": TheSportsDb(llaves.get("THESPORTSDB_KEY") or "123", **kw),
         "understat": Understat(pausa_s=f["understat"]["min_segundos_entre_requests"], **kw),
     }

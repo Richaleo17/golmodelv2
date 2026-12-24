@@ -187,9 +187,28 @@ def prior_de_ascendidos(conn, cfg: dict, df: pd.DataFrame) -> tuple[dict, set, d
     return priors, set(priors), {"activo": True, **d, "n_ascendidos_vigentes": len(priors)}
 
 
+def sin_base(df: pd.DataFrame, ahora: datetime, densidad_min: float) -> dict[str, float]:
+    """{liga: partidos por equipo jugados en los últimos 12 meses} de las que no llegan a `densidad_min`. Doce meses son una temporada en
+    cualquier formato (año calendario, agosto-mayo o dos torneos cortos). El total guardado no dice nada: puede ser de hace años."""
+    corte = pd.Timestamp(ahora)
+    jugados = df[(df["inicio"] < corte) & df["goles_local"].notna()]
+    recientes = jugados[jugados["inicio"] >= corte - timedelta(days=365)]
+    salida = {}
+    for liga in sorted(jugados["liga"].unique()):
+        d = recientes[recientes["liga"] == liga]
+        densidad = 2 * len(d) / max(len(set(d["local"]) | set(d["visitante"])), 1)
+        if densidad < densidad_min:
+            salida[liga] = round(densidad, 1)
+    return salida
+
+
 def reajustar(conn, cfg: dict, ahora: datetime, *, semanal: bool,
               cuotas_pre: pd.DataFrame | None = None) -> tuple[int, ModeloDC, dict]:
     df = historial(conn, hasta=ahora)
+    fuera = sin_base(df, ahora, cfg["modelo"]["densidad_min"])
+    df = df[~df["liga"].isin(fuera)]
+    if fuera and df.empty:
+        raise ValueError(f"Ninguna liga tiene base suficiente para ajustar el modelo (partidos por equipo en 12 meses: {fuera})")
     hp = calibrar(df, cfg, ahora, cuotas_pre if cuotas_pre is not None else pd.DataFrame()) if semanal \
         else hiperparametros_vigentes(conn, cfg)
     m = cfg["modelo"]
@@ -198,7 +217,8 @@ def reajustar(conn, cfg: dict, ahora: datetime, *, semanal: bool,
                      rho_limites=tuple(m["rho_limites"]), rho_prior=_rho_prior(cfg), priors=priors or None,
                      l2_prior=m.get("l2_ascendidos") if priors else None)
     hp_guardar = {**hp, "globales": {"rho": modelo.rho, "mu_global": modelo.mu_global,
-                                     "ventaja_global": modelo.ventaja_global}, "prior_ascendidos": diag_prior}
+                                     "ventaja_global": modelo.ventaja_global}, "prior_ascendidos": diag_prior,
+                  "sin_base": fuera}
     vid = conn.execute("""
         INSERT INTO versiones_modelo (origen, tipo_ajuste, datos_hasta, n_partidos, hiperparametros, config,
                                       config_hash, codigo_version, convergencia)

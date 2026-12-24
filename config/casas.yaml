@@ -1,7 +1,65 @@
 # golmodelv2 · datos de las casas y de los impuestos de cada despliegue. Lo lee config.py::cargar_casas.
 # No entra a la huella del modelo: no cambia ninguna probabilidad.
-# Con este perfil se calculan el valor, el stake de los picks y la cuota mínima (ADR 0016). Las cuotas se guardan y se muestran como las
-# publica la casa.
+
+# Casas donde se puede apostar (rol: ejecucion) y la que da el precio de referencia (rol: referencia), donde no se apuesta (ADR 0009). El
+# despliegue elige la suya con la variable GOLMODEL_CASA; las claves son esas. Las reglas son las de fútbol que publica cada casa, leídas el
+# 2026-11-21 en la página que se cita. null: no se encontró en lo que publica la casa. No se completa con lo que haga otra ni de memoria: quien
+# pide un dato en null recibe un error (casas.py::reglas).
+#   formato_momio:    americano · decimal
+#   prorroga_cuenta:  si los mercados de partido cuentan la prórroga · true, false
+#   aplazado_horas:   horas de espera desde el inicio programado; si no se juega antes, la apuesta se anula
+#   abandonado_horas: horas de espera para que se reanude un partido suspendido
+#   abandonado_anula: qué se anula al pasar ese plazo · todas · no_decididas: lo que ya estaba decidido se respeta
+#   handicap_exacto:  el hándicap de goles enteros queda justo en la línea · devolucion
+#   total_exacto:     el total de goles queda justo en la línea · devolucion
+#   cuartos_de_gol:   líneas de ±0.25 y ±0.75 · mitades: dos apuestas iguales, una en cada línea vecina
+#   pierna_anulada:   qué pasa con el parlay · momio_1: esa selección cuenta con momio 1.00
+casas:
+  caliente:                         # https://www.caliente.mx/mas/ayuda/reglas-de-apuestas/futbol/ y los términos del mismo sitio
+    nombre: Caliente
+    rol: ejecucion
+    formato_momio: null
+    reglas:
+      prorroga_cuenta: false
+      aplazado_horas: 24
+      abandonado_horas: 24
+      abandonado_anula: null
+      handicap_exacto: devolucion
+      total_exacto: null
+      cuartos_de_gol: mitades
+      pierna_anulada: momio_1
+  draftea:                          # https://www.draftea.mx/page/reglas-de-apuestas-futbol
+    nombre: Draftea
+    rol: ejecucion
+    formato_momio: null
+    reglas:
+      prorroga_cuenta: false
+      aplazado_horas: 48
+      abandonado_horas: 48
+      abandonado_anula: no_decididas
+      handicap_exacto: devolucion
+      total_exacto: devolucion
+      cuartos_de_gol: null
+      pierna_anulada: null
+  codere_mx:                        # sus reglas todavía no se han leído en su propio sitio
+    nombre: Codere
+    rol: ejecucion
+    formato_momio: null
+    reglas:
+      prorroga_cuenta: null
+      aplazado_horas: null
+      abandonado_horas: null
+      abandonado_anula: null
+      handicap_exacto: null
+      total_exacto: null
+      cuartos_de_gol: null
+      pierna_anulada: null
+  pinnacle:
+    nombre: Pinnacle
+    rol: referencia
+
+# Con el perfil de impuestos se calculan el valor, el stake de los picks y la cuota mínima (ADR 0016). Las cuotas se guardan y se muestran como
+# las publica la casa.
 
 impuestos_por_defecto: mx_cdmx      # el que vale si el despliegue no elige otro con la variable GOLMODEL_IMPUESTOS
 

@@ -12,8 +12,9 @@ ligas_activas: [EPL, LL, SA, L1, MX1, MXF, MLS, BR1, POR]
 # históricas NO se borran (cuotas, predicciones y picks son inmutables = auditoría). Quitar un código de aquí la reactiva.
 ligas_excluidas: [BUN, ERE, BEL, "MK:soccer_japan_j_league"]
 # Competiciones solo-mercado MENORES fuera (2026-11-20): se desactivan las que ya existen cuyo `odds_api_sport_key` contenga cualquiera de
-# estos textos. Quedan: Champions, Europa, Conference, selecciones, copas (Copa del Rey…), Libertadores, Sudamericana y Concacaf.
-ligas_excluidas_patrones: [efl_champ, bundesliga2, ligue_two, serie_b, segunda, spl, turkey, argentina, saudi, japan]
+# estos textos. Quedan: Champions, Europa, Conference, selecciones, copas (Copa del Rey…), Libertadores, Sudamericana y Concacaf. El 2026-12-23
+# regresaron por decisión del responsable Arabia Saudí, Championship, Turquía y Argentina (docs/operacion.md §16: cómo sumar otra).
+ligas_excluidas_patrones: [bundesliga2, ligue_two, serie_b, segunda, spl, japan]
 historico:
   temporadas: 5            # + la temporada en curso
   # EPL y SA: xG de Understat (goles + xG). MX1, MLS, BR1: solo goles.
@@ -50,6 +51,11 @@ frescura:
   cuotas_max_min_cerca: 15
   horas_cerca_inicio: 3
   modelo_max_dias: 3
+  umbral_min:                     # minutos sin datos nuevos para que la pantalla los dé por vencidos (el del modelo es modelo_max_dias)
+    resultados_xg: 1560           # 26 h: van una vez al día, con la actualización completa
+    lesiones: 1560
+    cuotas: 375                   # de la consulta de todas las ligas: lo más que pasa entre dos (auto.cuotas_cada_min) y lo que tarda en repetirse
+                                  # una que falló. El límite de los picks es otro: cuotas_max_min
 
 cierre:
   minutos_antes: 5
@@ -99,6 +105,7 @@ modelo:
   familia_xg: understat             # cambiarla exige reingerir histórico y recalibrar
   goles_max: 10
   calibracion_semanal_dias: 7       # días de calendario; la hora, en auto.semanal_hora
+  densidad_min: 15                  # partidos por equipo en 12 meses; con menos, la liga no entra al modelo (una temporada completa: 29 a 38)
   decaimiento_xi_inicial: 0.0019    # por día (vida media ≈ 365 d); se recalibra
   w_xg_inicial: 0.5                 # se recalibra en EPL/SA; 0 donde no hay xG
   xg_tiros:                         # respaldo de xG cuando Understat no da (bloquea a Render): xG ≈ a·tiros a puerta + b·tiros fuera
@@ -237,7 +244,7 @@ sugerencias:
   # RETIRADOS (2026-11-09): `perfiles`, `mas_seguros`, `ticket` y `top_piernas` configuraban parlays por producto de probabilidades
   # (independencia). Se rediseñarán sobre tickets.py tras validar V3 con datos reales (están en el historial de git).
 
-# Competiciones SIN histórico ni modelo propio (Champions, Europa League, selecciones, ligas menores…).
+# Competiciones SIN histórico ni modelo propio (Champions, Europa League, selecciones, ligas de Arabia Saudí, Turquía, Argentina y Championship).
 # La probabilidad es la del mercado sin margen (Pinnacle o consenso); el panel las marca «SOLO MERCADO».
 # Se descubren en The Odds API con GET /v4/sports (gratis) y solo se consultan las que tienen partidos en la ventana.
 competiciones_mercado:
@@ -245,8 +252,10 @@ competiciones_mercado:
   max_creditos_por_actualizacion: 60     # tope de créditos (2 por competición con partidos); era 16 con el plan gratis
   max_creditos_resultados: 40            # resultados (/scores, 2 créditos c/u) de TODAS las competiciones solo-mercado con partidos pendientes de cerrar + selecciones
   patrones: [uefa_champs, uefa_europa, uefa_conf, nations_league, friendl, qualif, world_cup, euro,
-             libertadores, sudamericana, concacaf, copa]
-  excluir: [winner, outright, women, womens, japan]
+             libertadores, sudamericana, concacaf, copa,
+             # Ligas nacionales, con la clave completa: el país solo dejaría entrar otras divisiones y copas. Van al final: si se llega al tope, ceden ellas.
+             efl_champ, saudi_arabia_pro_league, turkey_super_league, argentina_primera_division]
+  excluir: [winner, outright, women, womens, japan, argentina_copa, copa_argentina, argentina_supercopa]     # de Argentina, solo la liga
   # Femeniles INCLUIDAS por decisión del responsable (2026-11-10) aunque `excluir` tenga women/womens. Reglas de TOKENS sobre la clave del deporte de
   # The Odds API (cada grupo = alternativas; deben aparecer los 3 grupos/2 grupos). Las claves exactas NO están verificadas (sin acceso a GET /v4/sports):
   # si la API no ofrece la competición, no aparece. Sin histórico ni modelo: solo mercado, sin picks ni tickets V3, fuera de la calibración.

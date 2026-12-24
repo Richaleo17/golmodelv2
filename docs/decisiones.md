@@ -220,6 +220,7 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
   Falta el dato crítico de lesiones: no está en esta fuente y es donde un modelo podría adelantarse a la línea.
 
 ### 2026-11-20 (b) · Ligas menores fuera, alineaciones con ESPN, correcciones del PSG/Espanyol, NBA «mercado primero»
+> Cambiada en parte el 2026-12-23 (e): Championship, Turquía, Argentina y Arabia Saudí regresaron.
 * **Ligas menores fuera**: `ligas_excluidas_patrones` (config) desactiva las competiciones solo-mercado cuya clave de The Odds API contenga
   efl_champ, bundesliga2, ligue_two, serie_b, segunda, spl, turkey, argentina, saudi o japan, y salen de `competiciones_mercado.patrones`
   (ya no se descubren ni gastan créditos). Quedan Champions, Europa, Conference, selecciones, copas, Libertadores, Sudamericana y Concacaf.
@@ -1059,3 +1060,70 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Avisos de las actualizaciones:** `/estado` trae en `avisos_24h` los distintos del último día, con su etapa, en cuántas corridas salieron y la hora de la
   última vez. Antes solo se veían los de la última corrida, y hay decenas al día.
 * **La API solo agrega campos** y un valor de estado; una app anterior sigue mostrando números correctos.
+
+### 2026-12-23 (c) · Datos históricos: la hora que se perdía y las ligas sin partidos recientes
+
+* **Hora repetida:** los partidos de la hora que se repite al terminar el horario de verano británico (la noche del sábado en América) se descartaban.
+  Ahora se guardan con la segunda de las dos horas. Los que faltan entran con la siguiente carga del histórico (`scripts/cargar_historico.py`).
+* **Fechas con el año primero** se leen como tales. Hoy el archivo no las trae.
+* **La consulta diaria del CSV usa las reglas de la carga del histórico** (`ingesta/reglas_csv.py`): sin marcadores imposibles, filas repetidas ni
+  mercados incompletos o con un margen imposible. Lo descartado queda en el registro.
+* **Casas de 2026/27:** se leen cuatro más (Betfred, BetVictor, Paddy Power y Sky Bet), porque de las anteriores solo quedan dos. No son elegibles para
+  el consenso de Cerebro 2. Los nombres de los prefijos, también el de `BW`, están por confirmar en `notes.txt`.
+* **Liga sin base suficiente:** el total de partidos guardados no dice si son recientes. La Liga MX Femenil tiene más de mil y casi ninguno en el
+  último año. Una liga entra al modelo si en los últimos 12 meses jugó al menos 15 partidos por equipo (`modelo.densidad_min`). Una temporada completa
+  da de 29 a 38 y la Femenil tiene unos 2: 15 es la mitad de una temporada y no lo eligió ninguna rejilla.
+* **Qué se ve:** esa liga deja de tener predicciones nuevas y la cobertura por liga dice por qué. No se reintenta su histórico cada día.
+
+### 2026-12-23 (d) · «Al día» quiere decir que llegaron datos
+
+* **Frescura:** una consulta que terminó bien sin traer cuotas ya no cuenta como reciente, y una liga caída ya no pone «Cuotas vencidas» a todas: la alerta
+  dice cuál falló, y también nombra a las copas que no contestaron. La previa de un partido solo pide lo suyo, así que tampoco renueva la general. Si ya no
+  quedaba ningún partido por empezar, no hay alerta hasta que toca la siguiente consulta; cuenta la hora del partido, no su estado.
+* **Sin cuotas nuevas no se recalcula** en «solo cuotas» ni en la previa: saldrían las mismas predicciones otra vez. Las guardadas siguen a la vista. Si la
+  consulta salió bien y no quedaba nada por empezar, sí: es lo que retira un ticket ya jugado.
+* **El último día entra completo:** las cuotas se pedían hasta las 18:00 de la Ciudad de México y los partidos de esa noche quedaban fuera.
+  Una liga cuesta lo mismo. Una copa cuyo único partido cae después de esa hora del último día se consulta un día antes que hasta hoy: 2 créditos más por
+  consulta general.
+* **Cada tarjeta dice de cuándo son sus cuotas.** El ámbar usa el mismo límite con el que un pick deja de usar su cuota.
+* **Predicción anterior:** si el último recálculo no pudo con un partido, su tarjeta y su detalle lo dicen y no recomiendan nada. Tampoco entra
+  a los parlays, al Ticket V3, a las soñadoras ni a las combinadas. En «Analizar mi boleto» se ve con su cuota y el motivo, y el cálculo es del resto. Es una
+  sola regla para todos: `repo.con_prediccion_vieja`.
+* **Límites por fuente** en `frescura.umbral_min`: 26 horas para resultados y lesiones, que van una vez al día, y 375 minutos para las cuotas:
+  la consulta general más espaciada es cada 6 horas, más lo que tarda en repetirse una que falló. Con 60 la alerta salía varias horas al día aunque nada
+  estuviera mal. El límite con el que un pick deja de usar su cuota sigue en 60.
+* **La API solo agrega campos;** la app anterior y un servidor anterior siguen funcionando.
+
+### 2026-12-23 (e) · Cada despliegue puede decir en qué casa apuesta
+
+* **Catálogo:** `config/casas.yaml` trae Caliente, Draftea y Codere, donde se apuesta, y Pinnacle, que es la referencia y no se puede elegir (ADR 0009). De
+  cada casa guarda las reglas de fútbol que ella publica. Lo que no se encontró va en `null`, y pedirlo es un error: no se supone. Las de Codere
+  y el formato de los momios de las tres todavía no están.
+* **`GOLMODEL_CASA` y `GOLMODEL_CASAS`:** la casa del despliegue y, si son varias, las que usa. Una que no existe detiene el arranque y el mensaje dice cuáles
+  hay. Sin ellas la app arranca igual y `/estado` dice «casa sin identificar».
+* **Nada cambia todavía:** ni probabilidades, ni picks, ni montos, ni liquidación, ni CLV, tampoco al elegir casa. Lo capturado sigue en la fila `manual` y el
+  nombre en pantalla sigue siendo `mercado.casa_manual_nombre`.
+* **Un solo lugar:** la clave `manual` como casa solo se escribe en `casas.py`, y `tests/test_arquitectura.py` lo comprueba sin excepciones.
+* **La API solo agrega campos** a `/estado`: `casa_activa` y `casa_identificada`.
+
+### 2026-12-23 (f) · Regresan cuatro ligas, solo con el mercado
+
+Decisión del responsable, para abrir el panorama. Cambia la del 2026-11-20 (b) solo para Arabia Saudí, Championship, Turquía y Argentina; las demás ligas
+menores siguen fuera.
+
+* **Solo mercado:** la probabilidad es la de las casas sin margen y llevan su etiqueta. No generan picks, montos ni Ticket V3, y no cambian los de las otras
+  ligas. Sí pueden entrar a «Qué meter», las soñadoras y los boletos del día, que mezclan todas: ahí la selección del día puede ser otra.
+* **Resultados y alineaciones:** ESPN (`ksa.1`, `eng.2`, `tur.1`, `arg.1`), comprobado con lo jugado desde agosto. Bajas: FotMob (536, 48, 71 y 112),
+  comprobado en la página de cada liga.
+* **Clubes:** nadie se une por parecido. Cada liga declara su país. Los de la Championship que estaban en la base por la Premier con otro nombre van en
+  `config/alias_equipos.yaml`: Norwich, West Ham y Wolves. Si en noviembre quedaron repetidos, se unen solos al arrancar; es la misma unión que hace
+  `scripts/corregir_catalogo.py`, que después ya no los lista.
+* **«Argentina» no se agrega a los países de la Libertadores y la Sudamericana:** ese dato sirve para unir con clubes de una liga con modelo, y no hay
+  ninguna argentina. Entre competiciones solo mercado, un club es el mismo si las casas lo escriben idéntico, así que un homónimo de otro país en una copa
+  compartiría nombre y escudo. No cambia ninguna probabilidad: cada partido usa sus propias cuotas.
+* **Partidos del 20 al 23 de noviembre:** vuelven a contar. Los que siguen sin marcador no gastan créditos y salen en una sola alerta, «partidos jugados sin
+  resultado», hasta correr `scripts/cerrar_pendientes_solo_mercado.py`. Los que ya tenían marcador regresan al Dashboard.
+* **Gasto,** simulado con las reglas de actualización y el calendario de enero: +2,200 créditos en el mes (Championship 380, Arabia 700, Turquía 540 y
+  Argentina 310 por separado; dos de ellas juegan solo parte del mes) y +800 en una semana con las cuatro completas, unos 3,200 en un mes así. Una cuarta
+  parte es indirecta: hay más horas con un partido cerca y todas las ligas se consultan más seguido. Los topes no cambian.
+* **Límite conocido:** ESPN marca distinto los partidos que terminan en prórroga o penales (liguilla argentina) y ese marcador no se toma de ahí.
