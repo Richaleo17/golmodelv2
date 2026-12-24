@@ -160,7 +160,7 @@ ESQUEMA: dict[str, Any] = {
                  "min_partidos_arbitro": CUENTA0, "min_partidos_liga": CUENTA0, "lineas_total": Lista(POSITIVO)},
     "props": {"ligas": Lista(TEXTO, 0), "minutos_min_temporada": NO_NEG, "minutos_titular": _num(0, 90), "minutos_suplente": _num(0, 90),
               "tasa_al_arco": PROB, "factor_rival_limites": Lista(POSITIVO, 2), "max_jugadores_por_equipo": CUENTA, "tiros_minimos": Lista(CUENTA)},
-    "mercados_extendidos": {"sorteos_parametros": CUENTA, "sorteos_partido": CUENTA, "spearman_goles_corners": CAMBIO, "rho_tiros_goles": CAMBIO},
+    "mercados_extendidos": {"sorteos_parametros": CUENTA, "sorteos_partido": CUENTA, "spearman_goles_corners": CAMBIO},
     "nfl": {
         "activo": SINO, "temporadas_historico": CUENTA, "peso_modelo": PROB, "umbral_edge": _num(sobre=0, maximo=1),
         "casas_preferidas": Lista(CASA), "aviso": TEXTO,

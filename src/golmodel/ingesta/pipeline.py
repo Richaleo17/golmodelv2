@@ -441,25 +441,58 @@ class Pipeline:
     def _etapa_lesiones(self, st: Estado) -> dict:
         res = {"bajas": 0, "partidos": 0, "sin_datos": 0, "produccion_jugadores": 0, "avisos": [], "con_error": {},
                "hechas": sorted(self._hechas_hoy(st, "lesiones"))}
-        prod = {}
-        for codigo in self.cfg["contexto"]["ligas_con_ajuste"]:
-            if codigo not in self.cfg["ligas_activas"]:
-                continue
-            liga = st.ligas[codigo]
-            temporada = repo.temporada_de(liga, st.ahora)
+        prod, c = {}, self.cfg["contexto"]
+        # Understat da el total de la temporada por liga: quien cambió de liga sigue en la lista de la que dejó, con los mismos minutos. Lo leído se
+        # recuerda en el resumen, aparte del club que se muestra; si se pierde, es como la primera carga. Por liga y jugador: su club como viene escrito,
+        # sus minutos, `desde` (la corrida a partir de la que pudo sumarlos; 0 si no se sabe) y `hasta` (la primera que los vio). Con minutos en dos
+        # ligas, la suya es donde los sumó después: su `desde` no es anterior al `hasta` de la otra.
+        temporadas = {x: repo.temporada_de(st.ligas[x], st.ahora) for x in c["ligas_con_ajuste"] if x in self.cfg["ligas_activas"]}
+        previa = st.conn.execute("""
+            SELECT t.resumen -> 'xg_leidas' AS xg, (SELECT count(*) FROM ejecucion_etapas x WHERE x.etapa = 'lesiones' AND x.id > t.id) AS despues
+            FROM ejecucion_etapas t WHERE t.etapa = 'lesiones' AND t.resumen #> '{xg_leidas,ligas}' IS NOT NULL ORDER BY t.id DESC LIMIT 1""").fetchone()
+        xg = previa["xg"] if previa else {"corrida": 0, "ligas": {}, "liga_de": {}}
+        corrida = xg["corrida"] + max(1, previa["despues"] if previa else 1)     # también cuentan las que se cayeron sin guardar lo leído
+        ligas: dict[str, dict] = {}
+        for codigo, temporada in temporadas.items():
+            m = xg["ligas"].get(codigo)
+            if m is None or m["temporada"] != temporada:          # sin memoria de la liga: lo guardado dice quién tiene minutos en ella, no desde cuándo
+                filas = st.conn.execute("""
+                    SELECT j.understat_id, e.nombre, p.minutos FROM jugador_produccion p JOIN jugadores j ON j.id = p.jugador_id
+                    JOIN equipos e ON e.id = p.equipo_id JOIN equipo_temporada t ON t.equipo_id = p.equipo_id AND t.temporada = p.temporada
+                    WHERE p.fuente = 'understat' AND p.temporada = %s AND t.liga_id = %s ORDER BY p.minutos""", (temporada, st.ligas[codigo]["id"]))
+                m = {"temporada": temporada, "corrida": 0, "filas": {f["understat_id"]: [f["nombre"], f["minutos"], 0, corrida] for f in filas}}
+            ligas[codigo] = m
+        # liga_de: jugador -> la suya, si está en más de una y se sabe. No sirve la de otra temporada ni la de una liga que ya no se lee.
+        liga_de = {u: x for u, x in xg["liga_de"].items() if x in ligas and u in ligas[x]["filas"]}
+        res["xg_leidas"] = {"corrida": corrida, "ligas": ligas, "liga_de": liga_de}
+        todas = all(m["corrida"] for m in ligas.values())         # si alguna nunca se ha leído, estar en una sola no dice que sea la suya
+        antes: dict[str, str | None] = {}                         # jugador -> la liga que se le conocía
+        for codigo, m in ligas.items():
+            for u in m["filas"]:
+                antes[u] = liga_de.get(u) if u in antes else codigo if todas else None
+        clubes_hoy: dict[str, dict[str, int | None]] = {}         # liga que sí se leyó -> jugador -> club (None: no se reconoce)
+
+        for codigo, temporada in temporadas.items():
             suya: dict = {}
+            m, filas, clubes = ligas[codigo], {}, {}
             with _xg_aparte(st, res["avisos"], f"xG de jugadores {codigo}"):
                 r = self._obtener(Capacidad.XG_JUGADORES, Solicitud(Capacidad.XG_JUGADORES, codigo, temporada=temporada))
                 if intentos := _avisar_xg(res["avisos"], r):
                     res.setdefault("intentos_xg", {})[codigo] = intentos
                 for j in (r.datos if r else []):
-                    eid = st.resolver.resolver(r.proveedor, j.equipo.split(",")[-1].strip(), liga["id"])
+                    u = j.id_externo
+                    if (fila := m["filas"].get(u)) is None:       # aparece: si la liga ya se había leído, viene de la otra. Entre dos corridas nadie va y vuelve
+                        visto = [m["corrida"] and m["corrida"] + 1, corrida]
+                    else:
+                        visto = [m["corrida"], corrida] if j.minutos > fila[1] else fila[2:]
+                    filas[u] = [j.equipo, j.minutos, *visto]
+                    clubes[u] = eid = st.resolver.resolver(r.proveedor, j.equipo.split(",")[-1].strip(), st.ligas[codigo]["id"])
                     if eid is None:
                         continue
                     jid = st.conn.execute("""
-                        INSERT INTO jugadores (nombre, equipo_id, understat_id) VALUES (%s, %s, %s)
-                        ON CONFLICT (understat_id) DO UPDATE SET equipo_id = EXCLUDED.equipo_id, nombre = EXCLUDED.nombre
-                        RETURNING id""", (j.jugador, eid, j.id_externo)).fetchone()["id"]
+                        INSERT INTO jugadores (nombre, understat_id) VALUES (%s, %s)
+                        ON CONFLICT (understat_id) DO UPDATE SET nombre = EXCLUDED.nombre
+                        RETURNING id""", (j.jugador, u)).fetchone()["id"]
                     st.conn.execute("""
                         INSERT INTO jugador_produccion (jugador_id, equipo_id, temporada, fuente, minutos, xg, xa, partidos, tiros)
                         VALUES (%s, %s, %s, 'understat', %s, %s, %s, %s, %s)
@@ -471,7 +504,29 @@ class Pipeline:
                     suya.setdefault((eid, temporada), []).append((j.jugador, j.minutos, j.xg, j.xa))
                 prod.update(suya)
                 res["produccion_jugadores"] += sum(len(x) for x in suya.values())
-        c = self.cfg["contexto"]
+                if filas:                                         # una lista vacía no dice quién falta: es como no haberla leído
+                    m["filas"].update(filas)                      # quien hoy no viene se sigue recordando
+                    m["corrida"], clubes_hoy[codigo] = corrida, clubes
+        with _xg_aparte(st, res["avisos"], "club actual de los jugadores"):
+            club_de: dict[str, int | None] = {}
+            for u in dict.fromkeys(u for clubes in clubes_hoy.values() for u in clubes):
+                en = {x: m["filas"][u] for x, m in ligas.items() if u in m["filas"]}
+                if len(en) == 1:
+                    if (eid := clubes_hoy[next(iter(en))][u]) is not None:
+                        club_de[u] = eid
+                    continue
+                liga = antes.get(u)                               # si hoy no se leyó una de las suyas, sigue en la que se le conocía
+                if en.keys() <= clubes_hoy.keys():
+                    despues = [x for x in en if all(en[x][2] >= en[y][3] for y in en if y != x)]
+                    liga = despues[0] if len(despues) == 1 else None
+                liga_de.pop(u, None)
+                club_de[u] = None
+                if liga:
+                    liga_de[u] = liga
+                    club_de[u] = (clubes_hoy[liga][u] if u in clubes_hoy.get(liga, {}) else
+                                  st.resolver.resolver("understat", en[liga][0].split(",")[-1].strip(), st.ligas[liga]["id"]))
+            st.conn.execute("""UPDATE jugadores j SET equipo_id = x.club FROM unnest(%s::text[], %s::int[]) AS x(u, club)
+                               WHERE j.understat_id = x.u AND j.equipo_id IS DISTINCT FROM x.club""", (list(club_de), list(club_de.values())))
         for p, clave in _por_pedir(res, repo.partidos_de_dias(st.conn, st.dias())):
             r = n = None
             with por_separado(st, res["con_error"], clave):

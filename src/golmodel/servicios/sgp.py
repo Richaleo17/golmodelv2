@@ -34,6 +34,9 @@ def probabilidad(conn, cfg: dict, partido_id: int, selecciones: list[str], ahora
     try:
         r, marg = dm.probabilidad_conjunta([m["partido_ext"]], [dm.PiernaExt(partido_id, x) for x in selecciones],
                                            FactorSamplerJerarquico(), cfg_v3, semilla=partido_id)
+    except dm.SinDependenciaMedida:
+        raise ErrorSGP("El resultado y los córners de un equipo no se pueden combinar en el mismo partido: todavía no se mide cuánto se afectan. "
+                       "Con los córners totales sí se puede.")
     except ValueError:
         raise ErrorSGP("No se puede calcular esa combinación: revisa que cada selección sea del catálogo, tenga datos en este partido y no se repita.")
     return {"p_conjunta": r.p_media, "p_conservadora": r.p_conservadora, "p_independencia": r.p_independencia, "lift": r.lift if math.isfinite(r.lift) else None,

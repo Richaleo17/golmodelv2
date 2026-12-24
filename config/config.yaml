@@ -269,7 +269,8 @@ competiciones_mercado:
 corners:
   ligas: [EPL, LL, SA, L1, POR]   # las que traen córners en los CSV de football-data (HC/AC). Árbitro: solo EPL.
   decaimiento_xi: 0.002            # mismo orden que el modelo de goles (vida media ≈ 1 año)
-  l2: 2.0                          # encogimiento de ataque/concede hacia el promedio
+  l2: 15.0                         # encogimiento de ataque/concede hacia el promedio. Era 2: exageraba lo que se aparta de la liga
+                                   # (medido fuera de muestra: docs/prerregistro_corners_tarjetas.md)
   l2_arbitro: 20.0                 # el efecto árbitro se encoge mucho (es pequeño y ruidoso)
   min_partidos_arbitro: 15
   min_partidos_liga: 200           # con menos, la liga no ofrece córners
@@ -280,7 +281,7 @@ tarjetas:                          # amarillas por equipo (mismo modelo NB que c
   activo: true
   ligas: [EPL, LL, SA, L1, POR]
   decaimiento_xi: 0.002
-  l2: 3.0
+  l2: 3.0                          # 20 mejora, pero no pasó completa su prueba (docs/prerregistro_corners_tarjetas.md)
   l2_arbitro: 5.0                  # en tarjetas el árbitro pesa mucho más que en córners: se encoge menos
   min_partidos_arbitro: 15
   min_partidos_liga: 200
@@ -300,7 +301,6 @@ mercados_extendidos:               # probabilidad conjunta con córners y props 
   sorteos_parametros: 400          # sorteos de parámetros (incertidumbre)
   sorteos_partido: 300             # partidos simulados por sorteo
   spearman_goles_corners: 0.0      # se SOBREESCRIBE con la correlación medida en el histórico al calcular (0 = sin dato)
-  rho_tiros_goles: 0.30            # tiros al arco del jugador vs goles de su equipo (cópula). PROVISIONAL: sin dato por jugador y partido
 
 # ---------------------------------------------------------------------------------------------------------------------------------
 # NFL (motor_nfl/): paquete separado, no usa nada del modelo de fútbol.

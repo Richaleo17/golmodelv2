@@ -1051,7 +1051,9 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Parlays:** la comparación con varias casas se llama así, «mismo mercado». Una jugada que las casas no cotizan ya no sale «confirmada», sino
   «derivada»; el veto y las reservas no cambian. El registro distingue la regla nueva por su versión (`cerebro2-parlays-v2`).
 * **Confianza:** en pantalla es «DATOS x/10» y «Muy probable» sustituye a «Segura». En «solo mercado» ya no depende del historial de los equipos, que no
-  entra en esa probabilidad: por eso pueden entrar a los parlays partidos que antes quedaban fuera. Ninguno queda fuera por este cambio.
+  entra en esa probabilidad: por eso pueden entrar a los parlays partidos que antes quedaban fuera. También puede quedar fuera alguno que antes entraba
+  porque el modelo conocía a sus equipos: sin Pinnacle, la confianza de «solo mercado» es ahora 3.8 y, si faltan titulares habituales, baja 0.5 o 1. Con
+  3.3 o 2.8 no llega al mínimo de los parlays (3.5). Con Pinnacle es 5.0 y las bajas no bastan para dejarlo fuera.
 * **Otros deportes y boleto leído:** NFL, NBA y tenis lo dicen en cada partido, y «Analizar mi boleto» en cada pierna y en cada cambio que propone. Los
   pies que describían una sola mezcla para toda la lista se quitan: hay partidos con solo el modelo, con solo el mercado o con el momio de otra casa.
 * **Dashboard y Datos:** se quitan «vs ayer» y «días aprendiendo», que eran azar de un día a otro, y «calibrado: sí» cambia por el peso del modelo propio.
@@ -1149,3 +1151,27 @@ menores siguen fuera.
 * **Lo que el proveedor dijo ayer que quedaba no frena hoy** (o el mes pasado, en The Odds API).
 * **El proceso de cierre ya no consulta el CSV de football-data:** sale días después del partido. Las cuotas de cierre que falten las sigue llenando la
   liquidación.
+
+### 2026-12-23 (h) · Córners menos exagerados y boletos con lo confirmado primero
+
+* **Córners:** `corners.l2` pasa de 2 a 15. Con 2, el modelo se alejaba de más del promedio de la liga. Pasó su prueba prerregistrada
+  (`docs/prerregistro_corners_tarjetas.md`). Una misma jugada se mueve alrededor de 1 punto y cerca de una de cada seis cambia de línea o de lado. 1X2,
+  goles, ambos anotan, picks y montos no usan este modelo.
+* **Tarjetas:** no cambian. `tarjetas.l2` = 20, la tendencia y la dispersión del total mejoran, pero ninguna cumplió todo lo que se había fijado.
+  Sus filas del registro conservan la versión que tenían.
+* **Boletos de 7:** dentro de cada banda van primero las piernas que confirman varias casas y luego las de mayor probabilidad conservadora. Antes mandaba el
+  porcentaje de la app, y una pierna sin comparar podía ocupar el lugar de una confirmada. A cambio, la probabilidad del boleto entero sale más baja: las
+  confirmadas suelen ser menos probables que «Más de 1.5». Las bandas, el veto y «Qué meter» no cambian.
+* **Rótulo «provisional»** en córners y tarjetas, junto a su cuota mínima: ninguna casa que se lea da su precio. Las tarjetas de Portugal llevan su propia
+  advertencia, porque se cumplen menos de lo que dice el modelo.
+* **NFL en los parlays** ya dice de dónde sale su probabilidad y con qué peso.
+* **Combinada de un partido y soñadoras analíticas** (rutas sin pantalla): sin incertidumbre en los parámetros, la probabilidad conservadora ya no lleva el
+  azar de la simulación y los mercados de goles se suman exactos. «Anota» implica al menos un tiro al arco. El resultado con los córners de un equipo se
+  rechaza mientras no se mida cuánto se afectan. La etiqueta «De Valor» no cuenta la ventaja de las piernas ligadas, porque la casa la descuenta. Se
+  quita `mercados_extendidos.rho_tiros_goles`, que ya no usa nadie.
+* **Jugadores:** cada uno sale solo con su club actual. Lo que se lee de cada liga se recuerda aparte del club que se muestra. Con minutos en las dos
+  ligas, su club es el de la liga donde los sumó después; si las lecturas no lo dicen, no sale en ninguno hasta que vuelva a jugar. El día que falla una de
+  sus ligas conserva el club que ya se le conocía. Quien no cambia de liga queda igual que antes. Límites: quien pasa, dentro de su liga, a un club cuyo
+  nombre no se reconoce sigue en el anterior hasta que se corrija. Solo se leen la Premier y la Serie A: quien se va a otra liga sigue saliendo con su
+  equipo anterior, y el cambio de temporada no lo quita
+  (`docs/operacion.md` §17).

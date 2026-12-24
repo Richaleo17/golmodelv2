@@ -218,6 +218,9 @@ def test_servicio_nfl_carga_y_predice_con_cuotas(bd):
     kc = [x for x in legs if x["partido_id"] == "nfl:2026_11_BUF_KC"][0]
     assert kc["jugada"] in ("Gana Kansas City Chiefs", "Gana Buffalo Bills") and kc["p"] >= 0.5 and kc["liga"] == "🏈 NFL"
     assert kc["cuota"] is not None and kc["fuente"] == "modelo NFL + Las Vegas"
+    assert (kc["origen"], kc["origen_texto"]) == ("mercado", f"mercado {1 - a:.0%} · modelo {a:.0%}")
+    assert {(x["origen"], x["origen_texto"]) for x in legs if x["tipo"] != "nfl_gana"} == {("derivada", "derivada de la línea de Las Vegas")}
+    assert {(x["origen"], x["origen_texto"]) for x in legs if x["tipo"] == "nfl_gana" and x["cuota"] is None} == {("modelo", "modelo propio")}
     assert nfl.piernas_parlay(bd, CFG, ahora, ahora + timedelta(days=12), 0.99) == []
     assert nfl.piernas_parlay(bd, CFG, ahora, ahora + timedelta(days=2), 0.0) == []     # fuera de la ventana de días
 

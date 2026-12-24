@@ -2,6 +2,7 @@
 Ninguno toca Dixon-Coles: se comprueba que los mercados de goles salen igual que la matriz exacta."""
 from __future__ import annotations
 
+import dataclasses
 import math
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -21,7 +22,7 @@ from golmodel.motor import sonadoras_analiticas as sa
 from tests.impuestos import MX, paga
 
 AHORA = datetime(2026, 11, 11, 12, tzinfo=timezone.utc)
-CFG = {"mercados_extendidos": {"sorteos_parametros": 300, "sorteos_partido": 300, "spearman_goles_corners": 0.0, "rho_tiros_goles": 0.3},
+CFG = {"mercados_extendidos": {"sorteos_parametros": 300, "sorteos_partido": 300, "spearman_goles_corners": 0.0},
        "dependencia": {"percentil_conservador": 0.25, "ic": [0.025, 0.975]},
        "props": {"minutos_titular": 85, "minutos_suplente": 15, "tasa_al_arco": 0.33, "factor_rival_limites": [0.6, 1.6]}}
 SAMPLER = FactorSamplerJerarquico()
@@ -183,6 +184,74 @@ def test_validaciones_y_determinismo():
     assert a.p_media == b.p_media
 
 
+def _sorteos(s_ext, s_int, spearman=0.0):
+    c = _cfg(spearman)
+    return {**c, "mercados_extendidos": {**c["mercados_extendidos"], "sorteos_parametros": s_ext, "sorteos_partido": s_int}}
+
+
+def test_conservadora_no_depende_de_sorteos_partido():
+    """Sin incertidumbre en los parámetros no hay nada que rebajar: la conservadora y el intervalo son la probabilidad, con pocos sorteos o con muchos."""
+    goles = [dm.PiernaExt(1, "1X2:1"), dm.PiernaExt(1, "OU:1.5:over"), dm.PiernaExt(2, "BTTS:si")]
+    partidos = [_partido(), dm.PartidoExt(2, "LL", 1.2, 1.1, -0.05)]
+    exacta = probabilidad(matriz_marcadores(partidos[0].lambda_local, partidos[0].lambda_visitante, partidos[0].rho), "1X2:1", "OU:1.5:over") \
+        * probabilidad(matriz_marcadores(1.2, 1.1, -0.05), "BTTS:si")
+    for s_int in (20, 2000):
+        r, marg = dm.probabilidad_conjunta(partidos, goles, SAMPLER, _sorteos(200, s_int), 5)
+        assert r.p_media == r.p_conservadora == r.ic[0] == r.ic[1] == pytest.approx(exacta, abs=1e-9) and r.error_mc == 0       # suma de celdas
+        assert marg["2|BTTS:si"] == pytest.approx(probabilidad(matriz_marcadores(1.2, 1.1, -0.05), "BTTS:si"), abs=1e-9)
+        mixta, _ = dm.probabilidad_conjunta(partidos, [*goles, dm.PiernaExt(1, "CORNERS:total:over:8.5")], SAMPLER, _sorteos(200, s_int), 5)
+        assert mixta.p_media == mixta.p_conservadora == mixta.ic[0] == mixta.ic[1] and mixta.error_mc > 0
+
+
+def test_el_error_de_simulacion_no_se_cuenta_dos_veces():
+    """El error declarado es el que se ve al repetir la cuenta con otras semillas, con incertidumbre y sin ella."""
+    piernas = [dm.PiernaExt(1, "CORNERS:total:over:8.5"), dm.PiernaExt(1, "OU:2.5:over")]
+    for sampler in (SAMPLER, FactorSamplerJerarquico(sigma_liga=0.15)):
+        rs = [dm.probabilidad_conjunta([_partido()], piernas, sampler, _sorteos(60, 40), semilla)[0] for semilla in range(300)]
+        assert np.mean([r.error_mc for r in rs]) == pytest.approx(np.std([r.p_media for r in rs], ddof=1), rel=0.15)
+
+
+def test_con_incertidumbre_la_conservadora_sigue_por_debajo():
+    r, _ = dm.probabilidad_conjunta([_partido()], [dm.PiernaExt(1, "1X2:1")], FactorSamplerJerarquico(sigma_liga=0.2), _sorteos(300, 300), 5)
+    assert r.ic[0] < r.p_conservadora < r.p_media < r.ic[1]
+    con_tau = dataclasses.replace(_partido(), tau_local=0.2, tau_visit=0.2)
+    r, _ = dm.probabilidad_conjunta([con_tau], [dm.PiernaExt(1, "1X2:1")], SAMPLER, _sorteos(300, 300), 5)
+    assert r.p_conservadora < r.p_media
+
+
+@pytest.mark.parametrize("resultado", ["1X2:1", "1X2:X", "DC:X2", "AH:local:-1.5"])
+def test_resultado_y_corners_de_un_equipo_no_se_combinan_en_el_mismo_partido(resultado):
+    otro = dataclasses.replace(_partido(), partido_id=2)
+    with pytest.raises(dm.SinDependenciaMedida):
+        dm.probabilidad_conjunta([_partido()], [dm.PiernaExt(1, "CORNERS:local:over:4.5"), dm.PiernaExt(1, resultado)], SAMPLER, _cfg(), 1)
+    for piernas in ([dm.PiernaExt(1, resultado), dm.PiernaExt(1, "CORNERS:total:over:8.5")],                    # el total del partido sí
+                    [dm.PiernaExt(1, "OU:2.5:over"), dm.PiernaExt(1, "CORNERS:visitante:over:3.5")],              # los goles sí
+                    [dm.PiernaExt(1, resultado), dm.PiernaExt(2, "CORNERS:local:over:4.5")]):                   # en otro partido sí
+        assert 0 < dm.probabilidad_conjunta([_partido(), otro], piernas, SAMPLER, _cfg(), 1)[0].p_media < 1
+
+
+def test_el_sgp_dice_por_que_no_combina_resultado_con_corners_de_un_equipo(monkeypatch):
+    from golmodel.servicios import sgp
+    monkeypatch.setattr(sgp.mercados_extendidos, "mercados_partido", lambda *a: {"partido_ext": _partido(), "avisos": [], "spearman": 0.1})
+    monkeypatch.setattr(sgp.repo, "inicio_y_estado", lambda conn, pid: {"inicio": AHORA + timedelta(hours=5), "estado": "programado"})
+    with pytest.raises(sgp.ErrorSGP, match="Con los córners totales sí"):
+        sgp.probabilidad(None, CFG, 1, ["1X2:1", "CORNERS:local:over:4.5"], AHORA)
+    with pytest.raises(sgp.ErrorSGP, match="revisa que cada selección"):
+        sgp.probabilidad(None, CFG, 1, ["1X2:1", "CORNERS:local:over:x"], AHORA)
+    r = sgp.probabilidad(None, CFG, 1, ["1X2:1", "CORNERS:total:over:8.5"], AHORA)
+    assert 0 < r["p_conservadora"] == r["p_conjunta"] < 1
+
+
+def test_anota_implica_tiro():
+    """Quien anota tiró al arco: pedir las dos cosas vale lo mismo que pedir el gol, y la media de sus tiros es su tasa."""
+    p = [_partido()]
+    gol, un_tiro = dm.PiernaExt(1, "JUG:7:anota"), dm.PiernaExt(1, "JUG:7:tiros_arco:1")
+    juntas, marg = dm.probabilidad_conjunta(p, [gol, un_tiro], SAMPLER, _cfg(), 11)
+    assert juntas.p_media == marg["1|JUG:7:anota"] < marg["1|JUG:7:tiros_arco:1"]
+    media = sum(dm.probabilidad_conjunta(p, [dm.PiernaExt(1, f"JUG:7:tiros_arco:{n}")], SAMPLER, _sorteos(300, 600), 11)[0].p_media for n in range(1, 12))
+    assert media == pytest.approx(p[0].jugadores[7].tiros_arco, abs=0.03)
+
+
 # ------------------------------------------------------------------ Soñadoras analíticas
 CFG_SA = {**_cfg(0.3), "sonadoras_analiticas": {"p_min_pierna": 0.55, "cuota_min_pierna": 1.10, "n_max_piernas": 8, "max_por_partido": 3,
                                                  "ancho_haz": 30, "max_evaluadas": 12, "sorteos_cribado": [80, 100], "alternativas": 2,
@@ -224,6 +293,17 @@ def test_soñadora_analitica_de_valor_solo_con_cuotas_reales_generosas():
     caras, _ = _dia(cuota_casa=lambda q: 0.9 / q)
     s2 = sa.construir([c for c in caras if c.mercado == "goles"], partidos, SAMPLER, CFG_SA, cuota_min=8, cuota_max=15, semilla=3)
     assert s2.ticket.etiqueta == sa.ENTRETENIMIENTO and "ventaja" in s2.ticket.motivo_etiqueta and "antes de impuestos" in s2.ticket.motivo_etiqueta
+
+
+def test_la_ventaja_de_las_piernas_ligadas_no_es_valor():
+    """Gana el local y más de 2.5 en el mismo partido, con 5% en contra en cada pierna: juntas se cumplen más de lo que dice el producto y, a la cuota
+    teórica, eso solo bastaría para salir con ventaja. La casa lo descuenta, así que no es «De Valor»."""
+    p = dm.PartidoExt(1, "LL", 2.3, 0.8, -0.05)
+    M = matriz_marcadores(2.3, 0.8, -0.05)
+    cands = [sa.CandidataExt(1, s, probabilidad(M, s), 0.95 / probabilidad(M, s), s, "goles") for s in ("1X2:1", "OU:2.5:over")]
+    t = sa.construir(cands, [p], SAMPLER, CFG_SA, cuota_min=2, cuota_max=4, semilla=3).ticket
+    assert len(t.piernas) == 2 and t.p_conservadora * t.cuota_combinada > 1.0       # sin el descuento saldría con ventaja
+    assert t.etiqueta == sa.ENTRETENIMIENTO and t.ev_cons == pytest.approx(0.95 ** 2 - 1, abs=1e-6)
 
 
 def test_soñadora_analitica_inalcanzable_y_rango_invalido():

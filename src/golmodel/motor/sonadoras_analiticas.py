@@ -145,7 +145,8 @@ def construir(cands: list[CandidataExt], partidos: list[dm.PartidoExt], sampler:
     for _, combo in evaluados[: int(sc["alternativas"]) + 1]:
         r, _ = dm.probabilidad_conjunta(partidos, [dm.PiernaExt(c.partido_id, c.seleccion) for c in combo], sampler, cfg, semilla)
         C = math.prod(c.cuota_usada for c in combo)
-        ev_c, ev_m = r.p_conservadora * C - 1.0, r.p_media * C - 1.0
+        # La cuota combinada es teórica: por piernas ligadas del mismo partido la casa paga menos, así que esa ventaja no cuenta como valor.
+        ev_c, ev_m = min(r.p_conservadora, r.p_independencia) * C - 1.0, r.p_media * C - 1.0
         todas_reales = all(c.con_cuota_real for c in combo)
         if todas_reales and ev_c > float(sc["umbral_ev_valor"]):
             etq, mot = VALOR, f"EV conservador antes de impuestos {ev_c:+.1%} con cuotas reales de casa"

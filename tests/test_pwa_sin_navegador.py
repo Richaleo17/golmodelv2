@@ -190,3 +190,49 @@ def test_la_cuota_justa_se_pinta_como_llega(funcion, respuesta, textos):
     anterior = pinta(_sin_dinero(respuesta))
     assert "justa —" in anterior or "<td>—</td>" in anterior
     assert not re.search(r"NaN|undefined|Infinity|7\.\d\d", anterior)
+
+
+# ------------------------------------------------------------------ córners y tarjetas van rotulados
+def _tarjeta(clave: str) -> dict:
+    return {"clave": clave, "titulo": clave, "pick": "Más de 3.5", "p": 0.72, "nivel": "MEDIA", "cuota_min_mostrar": 1.62, "momio_min": -161,
+            "origen_texto": "modelo propio"}
+
+
+def _partido(liga: str = "EPL", *claves: str) -> dict:
+    return {"partido_id": 1, "liga": liga, "local": "Local", "visitante": "Visita", "hora": "15:00", "estado": "programado", "prediccion": True, "fuente": "",
+            "confianza": 6, "gana": {"favorito": "Local", "rival": "Visita", "p": 0.5, "empate": 0.3, "margen": 0.3, "lado": "local"},
+            "primer_gol": {"equipo": "Local", "p": 0.5}, "otro_anota": {"equipo": "Visita", "p": 0.6}, "mercados": [_tarjeta(c) for c in claves]}
+
+
+def test_el_diario_y_el_ranking_rotulan_corners_y_tarjetas():
+    for clave, veces in (("corners", 1), ("tarjetas", 1), ("mas15", 0)):
+        html = app("return tarjetaDiario(datos.p, {});", p=_partido("EPL", clave))
+        assert html.count("provisional") == veces and "CUOTA MÍN. 1.62×" in html and "Portugal" not in html          # la cuota mínima se conserva
+        fila = app("S.rkMercado = datos.k; return rankingFutbol([datos.p], {});", k=clave, p=_partido("EPL", clave)).split("rk-pie")[0]
+        assert ("provisional" in fila) is bool(veces)
+
+
+def test_las_tarjetas_de_portugal_se_rotulan_aparte():
+    diario = "return tarjetaDiario(datos.p, {});"
+    assert "en Portugal acierta menos" in app(diario, p=_partido("POR", "tarjetas")) and "en Portugal" not in app(diario, p=_partido("POR", "corners"))
+    ranking = "S.rkMercado = 'tarjetas'; return rankingFutbol([datos.p], {});"
+    assert "en Portugal acierta menos" in app(ranking, p=_partido("POR", "tarjetas"))
+
+
+def test_el_detalle_de_corners_y_jugadores_va_rotulado():
+    html = app("return htmlMercadosExt(datos.r);", r=CORNERS)
+    assert html.count("Provisional") == 1
+    assert "rovisional" not in app("return htmlMercadosExt(datos.r);", r={**CORNERS, "corners": None, "jugadores": [], "avisos": ["Córners: la fuente no publica esta liga."]})
+
+
+def test_el_boleto_dice_que_pierna_es_provisional():
+    x = _boleto()
+    x["piernas"] = [{**x["piernas"][0], "provisional": "provisional: <x>", "alternativas": [{"jugada": "Córners: Más de 8.5", "p": 0.7, "provisional": "provisional: y"}]},
+                    {**x["piernas"][0], "provisional": None, "alternativas": [{"jugada": "Más de 1.5", "p": 0.7}]}]
+    html = app("return htmlParlay(datos.x);", x=x)
+    assert html.count("provisional: &lt;x&gt;") == 1 and html.count("provisional") == 2 and html.count("mete si paga") == 2
+
+
+def test_la_pestana_de_boletos_dice_que_trae_corners_y_tarjetas():
+    html = vista("vBoletos", {"boletos": [], "piernas_disponibles": 0, "nota": "", "dias": []})
+    assert "córners y tarjetas" in html and "provisionales" in html

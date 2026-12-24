@@ -10,10 +10,14 @@ matriz. Aquí se simula el partido completo y cada pierna es una función del re
     córners total            ← NB local ⊛ NB visitante, ligado a los goles por una cópula gaussiana (ρ medido en el histórico)
     córners local/visitante  ← reparto exacto P(L = i | T = t) ∝ pmf_L(i)·pmf_V(t − i)
     goles del jugador        ← reparto multinomial de los goles de SU equipo según su cuota del xG (estructural: «anota Yamal» ⊂ «anota el Barça»)
-    tiros al arco            ← Poisson ligada a los goles de su equipo por cópula (ρ provisional en config)
+    tiros al arco            ← sus goles + Poisson de lo que falta hasta su tasa (estructural: «anota» implica al menos un tiro al arco)
 
 Dos niveles: S_ext sorteos de parámetros (factores + ruido) × S_int partidos simulados por sorteo. p por sorteo = media interna; la
 media de esas p es la probabilidad central y su cuantil q la conservadora (mismo significado que en dependencia.py).
+Sin incertidumbre (τ = 0 y ningún factor activo) los sorteos solo difieren por azar de la simulación: la conservadora y el intervalo son la propia
+probabilidad, y un partido con puros mercados de goles se suma exacto en la matriz, sin simular.
+
+Los córners por equipo no se combinan con el resultado del mismo partido: esa dependencia no está medida (`SinDependenciaMedida`).
 """
 from __future__ import annotations
 
@@ -22,15 +26,14 @@ import re
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.special import ndtr, ndtri
-from scipy.stats import poisson
+from scipy.special import ndtr
 
 from golmodel.modelos import corners as mc
 from golmodel.modelos.incertidumbre import FactorSampler
 from golmodel.modelos.mercados import CONDICIONES
 from golmodel.motor import dependencia as dep
 
-VERSION = "dependencia-mercados-v1"
+VERSION = "dependencia-mercados-v2"
 G = dep.GMAX + 1
 _I, _J = np.indices((G, G))
 _ORDEN = np.lexsort((_I.ravel(), (_I + _J).ravel()))          # celdas ordenadas por goles totales (cópula monótona)
@@ -38,6 +41,11 @@ _TOT_ORD = (_I + _J).ravel()[_ORDEN]
 _RE_CORNERS = re.compile(r"^CORNERS:(total|local|visitante):(over|under):(\d+(?:\.5)?)$")
 _RE_ANOTA = re.compile(r"^JUG:(\d+):anota$")
 _RE_TIROS = re.compile(r"^JUG:(\d+):tiros_arco:(\d+)$")
+_RESULTADO = ("1X2:", "DC:", "AH:")
+
+
+class SinDependenciaMedida(ValueError):
+    """Dos selecciones del mismo partido cuya relación no está medida: su conjunta no se calcula."""
 
 
 @dataclass(frozen=True)
@@ -89,6 +97,11 @@ def validar_seleccion(sel: str, p: PartidoExt) -> None:
     raise ValueError(f"selección fuera de catálogo: {sel}")
 
 
+def _validar_partido(sels: list[str]) -> None:
+    if any(s.startswith(_RESULTADO) for s in sels) and any(s.startswith(("CORNERS:local:", "CORNERS:visitante:")) for s in sels):
+        raise SinDependenciaMedida("resultado y córners de un equipo en el mismo partido: dependencia sin medir")
+
+
 def _rho_copula(spearman: float) -> float:
     """ρ de la cópula gaussiana a partir de la correlación de Spearman medida."""
     return float(2.0 * math.sin(math.pi * spearman / 6.0))
@@ -109,6 +122,15 @@ def _joint(lam_l: np.ndarray, lam_v: np.ndarray, rho: float) -> np.ndarray:
     m = np.clip(m, 0, None)
     m /= m.sum(1, keepdims=True)
     return m[:, _ORDEN]
+
+
+def _exacta(p: PartidoExt, sels: list[str]) -> tuple[float, dict[str, float]]:
+    """(conjunta, marginales) de selecciones de goles de un partido: suma de celdas de la matriz."""
+    lam = [np.clip([x], dep.LAMBDA_MIN, dep.LAMBDA_MAX) for x in (p.lambda_local, p.lambda_visitante)]
+    m = _joint(*lam, p.rho)[0]
+    gl, gv = _ORDEN // G, _ORDEN % G
+    mascaras = {s: CONDICIONES[s](gl, gv) for s in sels}
+    return float(m[np.logical_and.reduce(list(mascaras.values()))].sum()), {s: float(m[x].sum()) for s, x in mascaras.items()}
 
 
 def _simular_partido(p: PartidoExt, sels: list[str], f: dep.Factores, s_int: int, cfg: dict, semilla: int) -> dict[str, np.ndarray]:
@@ -163,7 +185,7 @@ def _simular_partido(p: PartidoExt, sels: list[str], f: dep.Factores, s_int: int
                 x = T if quien == "total" else (L if quien == "local" else V)
                 out[s] = (x > linea) if lado == "over" else (x < linea)
 
-    # --- jugadores: goles por reparto multinomial dentro de cada equipo; tiros al arco por cópula con los goles del equipo
+    # --- jugadores: goles por reparto multinomial dentro de cada equipo; cada gol es un tiro al arco y el resto de su tasa va aparte
     jug_pedidos = sorted({int(m.group(1)) for s in sels for m in [(_RE_ANOTA.match(s) or _RE_TIROS.match(s))] if m})
     if jug_pedidos:
         goles_j: dict[int, np.ndarray] = {}
@@ -177,7 +199,12 @@ def _simular_partido(p: PartidoExt, sels: list[str], f: dep.Factores, s_int: int
                 goles_j[jp.jugador_id] = x
                 restante = restante - x
                 masa -= jp.cuota_gol
-        rt = float(mc_cfg.get("rho_tiros_goles", 0.3))
+        tiros_j: dict[int, np.ndarray] = {}
+        for j in sorted({int(m.group(1)) for s in sels for m in [_RE_TIROS.match(s)] if m}):
+            jp = p.jugadores[j]
+            media_eq = M @ (_ORDEN // G if jp.lado == "local" else _ORDEN % G)                        # goles esperados del equipo en cada sorteo
+            sin_gol = np.maximum(jp.tiros_arco - jp.cuota_gol * media_eq, 0.0)
+            tiros_j[j] = goles_j[j] + rng.poisson(sin_gol[:, None], (s_ext, s_int))
         for s in sels:
             m = _RE_ANOTA.match(s)
             if m:
@@ -185,22 +212,34 @@ def _simular_partido(p: PartidoExt, sels: list[str], f: dep.Factores, s_int: int
                 continue
             m = _RE_TIROS.match(s)
             if m:
-                jp = p.jugadores[int(m.group(1))]
-                k_eq = _goles_eq(jp.lado)
-                # PIT aleatorizado de los goles del equipo bajo su marginal del sorteo → z del equipo
-                marg = (M.reshape(s_ext, -1)[:, np.argsort(_ORDEN)].reshape(s_ext, G, G)).sum(2 if jp.lado == "local" else 1)
-                cdf = np.cumsum(marg, axis=1)
-                prev = np.take_along_axis(np.concatenate([np.zeros((s_ext, 1)), cdf], 1), k_eq, 1)
-                act = np.take_along_axis(cdf, np.minimum(k_eq, G - 1), 1)
-                u_eq = np.clip(prev + rng.random((s_ext, s_int)) * (act - prev), 1e-9, 1 - 1e-9)
-                z_t = rt * ndtri(u_eq) + math.sqrt(1 - rt * rt) * rng.standard_normal((s_ext, s_int))
-                tiros = poisson.ppf(ndtr(z_t), jp.tiros_arco)
-                out[s] = tiros >= int(m.group(2))
+                out[s] = tiros_j[int(m.group(1))] >= int(m.group(2))
 
     for s in sels:                                                 # mercados de goles clásicos
         if s in CONDICIONES:
             out[s] = CONDICIONES[s](gl, gv)
     return out
+
+
+def _sin_incertidumbre(por_id: dict[int, PartidoExt], sels: dict[int, list[str]], f: dep.Factores, s_int: int, cfg: dict,
+                       semilla: int) -> tuple[dep.ResultadoConjunta, dict[str, float]]:
+    """La conjunta cuando los parámetros no varían: los partidos son independientes y cada uno se suma exacto o se simula una sola vez."""
+    p, var_rel, simulados = 1.0, 0.0, 0
+    marginales: dict[str, float] = {}
+    for pid in sorted(sels):
+        if any(es_mercado_nuevo(s) for s in sels[pid]):
+            ind = _simular_partido(por_id[pid], sels[pid], f, s_int, cfg, semilla)
+            todas = np.logical_and.reduce(list(ind.values()))
+            p_i, marg = float(todas.mean()), {s: float(x.mean()) for s, x in ind.items()}
+            simulados = todas.size
+            var_rel += (1 - p_i) / (p_i * simulados) if p_i > 0 else 0.0
+        else:
+            p_i, marg = _exacta(por_id[pid], sels[pid])
+        p *= p_i
+        marginales.update({f"{pid}|{s}": x for s, x in marg.items()})
+    p_ind = float(np.prod(list(marginales.values())))
+    lift = p / p_ind if p_ind > 0 else float("inf")
+    return dep.ResultadoConjunta(p, p, p_ind, (p, p), lift, p * math.sqrt(var_rel), "montecarlo_mercados" if simulados else "exacta",
+                                 int(semilla), simulados), marginales
 
 
 def probabilidad_conjunta(partidos: list[PartidoExt], piernas: list[PiernaExt], sampler: FactorSampler, cfg: dict,
@@ -218,9 +257,13 @@ def probabilidad_conjunta(partidos: list[PartidoExt], piernas: list[PiernaExt], 
         if pi.seleccion in sels[pi.partido_id]:
             raise ValueError(f"selección repetida: {pi.seleccion}")
         sels[pi.partido_id].append(pi.seleccion)
+    for del_partido in sels.values():
+        _validar_partido(del_partido)
     mcfg = cfg.get("mercados_extendidos", {})
     s_ext, s_int = int(mcfg.get("sorteos_parametros", 400)), int(mcfg.get("sorteos_partido", 300))
     f = dep.factores_compartidos(sampler, [por_id[i].liga for i in sels], s_ext, semilla)
+    if not f.actua_en([por_id[i].liga for i in sels]) and all(por_id[i].tau_local == por_id[i].tau_visit == 0 for i in sels):
+        return _sin_incertidumbre(por_id, sels, f, s_int, cfg, semilla)
     acum = np.ones((s_ext, s_int), dtype=bool)
     marginales: dict[str, float] = {}
     for pid in sorted(sels):
@@ -234,8 +277,7 @@ def probabilidad_conjunta(partidos: list[PartidoExt], piernas: list[PiernaExt], 
     lo, hi = dcfg.get("ic", [0.025, 0.975])
     p_ind = float(np.prod(list(marginales.values())))
     res = dep._resumir(p_por_sorteo, p_ind, q, (lo, hi), semilla)
-    # error MC de dos niveles (varianza entre sorteos + binomial interna)
-    var = p_por_sorteo.var(ddof=1) / s_ext + float(p_por_sorteo.mean() * (1 - p_por_sorteo.mean())) / (s_ext * s_int)
-    res = dep.ResultadoConjunta(res.p_media, res.p_conservadora, res.p_independencia, res.ic, res.lift, float(math.sqrt(var)),
+    # `error_mc` = desviación entre sorteos / √S_ext: ya trae dentro el azar de los partidos simulados
+    res = dep.ResultadoConjunta(res.p_media, res.p_conservadora, res.p_independencia, res.ic, res.lift, res.error_mc,
                                 "montecarlo_mercados", res.semilla, s_ext * s_int)
     return res, marginales

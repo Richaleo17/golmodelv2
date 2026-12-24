@@ -9,6 +9,12 @@
 * `árbitro`: efecto multiplicativo pequeño (solo donde la fuente trae árbitro; con pocos partidos se encoge a 0).
 * Var = μ + μ²/k (sobredispersión estimada por momentos). Con k → ∞ es Poisson.
 
+Las tarjetas usan el mismo modelo. Podrían usar además dos piezas, que se piden al ajustar y hoy están apagadas:
+* `tendencia`: el promedio de amarillas de la liga cambia de una temporada a otra. El nivel (`c`) se lleva al de los partidos recientes, que se
+  olvidan a este ritmo por día, más rápido que `xi`. Los efectos de equipo y de árbitro no cambian.
+* `dispersion_total`: las tarjetas de los dos lados van juntas, así que el total lleva su propia dispersión `k_total` en vez de sumar dos lados
+  independientes.
+
 Ajuste: máxima verosimilitud Poisson ponderada por decaimiento exp(−ξ·días) con penalización L2 (pooling hacia el promedio),
 resuelta con L-BFGS; k por momentos sobre los residuos. Barato (≈ 2 000 partidos en < 1 s) y determinista.
 """
@@ -23,7 +29,8 @@ import pandas as pd
 from scipy.optimize import minimize
 from scipy.stats import nbinom
 
-VERSION = "corners-nb-v1"
+VERSION = "corners-nb-v2"              # v2: corners.l2 pasó de 2 a 15
+VERSION_TARJETAS = "corners-nb-v1"     # su ajuste no ha cambiado
 MAX_CORNERS = 30
 
 
@@ -38,6 +45,8 @@ class ModeloCorners:
     n_partidos: int = 0
     media_liga: float = 10.0             # córners totales promedio (para mostrar)
     version: str = VERSION
+    ajuste_nivel: float = 0.0            # lo que la tendencia movió a `c` (ya incluido en `c`)
+    k_total: float | None = None         # dispersión del total; None = local y visitante independientes
 
     def mu(self, local, visitante, arbitro=None) -> tuple[float, float]:
         r = self.arbitro.get(arbitro, 0.0) if arbitro else 0.0
@@ -58,10 +67,10 @@ def pmf(mu: float, k: float, n: int = MAX_CORNERS) -> np.ndarray:
 
 
 def distribucion(m: ModeloCorners, local, visitante, arbitro=None) -> dict:
-    """PMFs de córners local, visitante y total (convolución; independencia condicional a μ)."""
+    """PMFs de córners local, visitante y total (con la dispersión del total si el modelo la trae; si no, convolución)."""
     ml, mv = m.mu(local, visitante, arbitro)
     pl, pv = pmf(ml, m.k), pmf(mv, m.k)
-    total = np.convolve(pl, pv)[: 2 * MAX_CORNERS + 1]
+    total = np.convolve(pl, pv)[: 2 * MAX_CORNERS + 1] if m.k_total is None else pmf(ml + mv, m.k_total, 2 * MAX_CORNERS)
     return {"mu_local": ml, "mu_visitante": mv, "local": pl, "visitante": pv, "total": total}
 
 
@@ -70,8 +79,15 @@ def prob_mas_de(pmf_arr: np.ndarray, linea: float) -> float:
     return float(pmf_arr[int(math.floor(linea)) + 1:].sum())
 
 
+def _dispersion(y: np.ndarray, mu: np.ndarray, w: np.ndarray) -> float:
+    """k de la NB2 por momentos: Var = μ + μ²/k  ⇒  k = Σμ² / Σ((y−μ)² − μ). Sin exceso de varianza, casi Poisson."""
+    exceso = float((w * ((y - mu) ** 2 - mu)).sum())
+    k = float((w * mu ** 2).sum() / exceso) if exceso > 1e-9 else 1e6
+    return float(min(max(k, 1.0), 1e6))
+
+
 def ajustar(df: pd.DataFrame, ahora: datetime, *, xi: float = 0.002, l2: float = 2.0, l2_arbitro: float = 20.0,
-            min_partidos_arbitro: int = 15) -> ModeloCorners:
+            min_partidos_arbitro: int = 15, tendencia: float | None = None, dispersion_total: bool = False) -> ModeloCorners:
     """df: columnas local, visitante, corners_local, corners_visitante, inicio (tz-aware) y opcional arbitro."""
     d = df.dropna(subset=["corners_local", "corners_visitante"]).copy()
     if len(d) < 30:
@@ -119,19 +135,18 @@ def ajustar(df: pd.DataFrame, ahora: datetime, *, xi: float = 0.002, l2: float =
     x0[0] = math.log(max(0.5, (np.average(yl, weights=w) + np.average(yv, weights=w)) / 2))
     res = minimize(f, x0, jac=True, method="L-BFGS-B")
     c, h, at, co, ar = unpack(res.x)
-    # dispersión por momentos (NB2): Var = μ + μ²/k  ⇒  k = Σμ² / Σ((y−μ)² − μ)
     r = np.where(con_arb, ar[np.clip(ai, 0, None)] if A else 0.0, 0.0)
     ml = np.exp(c + h + at[li] + co[vi] + r)
     mv = np.exp(c + at[vi] + co[li] + r)
-    mu = np.concatenate([ml, mv])
-    y = np.concatenate([yl, yv])
-    ww = np.concatenate([w, w])
-    exceso = float((ww * ((y - mu) ** 2 - mu)).sum())
-    k = float((ww * mu ** 2).sum() / exceso) if exceso > 1e-9 else 1e6
-    k = float(min(max(k, 1.0), 1e6))
-    return ModeloCorners(c=float(c), ventaja=float(h), ataque={e: float(at[i]) for e, i in ie.items()},
+    k = _dispersion(np.concatenate([yl, yv]), np.concatenate([ml, mv]), np.concatenate([w, w]))
+    nivel = 0.0
+    if tendencia is not None:
+        reciente = np.exp(-tendencia * np.clip(dias, 0, None))
+        nivel = math.log(max((reciente * (yl + yv)).sum(), 1e-9) / (reciente * (ml + mv)).sum())
+    return ModeloCorners(c=float(c) + nivel, ventaja=float(h), ataque={e: float(at[i]) for e, i in ie.items()},
                          concede={e: float(co[i]) for e, i in ie.items()}, arbitro={a: float(ar[i]) for a, i in ia.items()},
-                         k=k, n_partidos=int(len(d)), media_liga=float(np.average(yl + yv, weights=w)))
+                         k=k, n_partidos=int(len(d)), media_liga=float(np.average(yl + yv, weights=w)), ajuste_nivel=nivel,
+                         k_total=_dispersion(yl + yv, ml + mv, w) if dispersion_total else None)
 
 
 def correlacion_goles_corners(df: pd.DataFrame) -> float:

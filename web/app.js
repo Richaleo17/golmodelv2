@@ -198,6 +198,9 @@ const nombreLiga = (p, nombres) => LIGAS[p.liga] || (nombres || {})[p.liga] || p
 
 /* De dónde sale un porcentaje, como lo manda el servidor. Un servidor anterior no lo trae: no se pinta nada. */
 const deDonde = (x) => (x && x.origen_texto ? ` (${esc(x.origen_texto)})` : "");
+/* Córners y tarjetas: ninguna casa que leamos da su precio. Se dice en cada una, con su cuota mínima; en las piernas el rótulo llega del servidor. */
+const provisional = (m, liga) => m.provisional || (m.clave !== "corners" && m.clave !== "tarjetas" ? "" :
+  "provisional: sin precio de casas con qué compararla" + (m.clave === "tarjetas" && liga === "POR" ? "; en Portugal acierta menos de lo que dice" : ""));
 const UNIDAD = "«u» son unidades de tu banca, no son pesos.";
 const RIESGO = { ALTA: "alto", MEDIA: "medio", BAJA: "bajo" };
 
@@ -210,11 +213,11 @@ const htmlForma = (f) => ((f || "").split("").map((c) => `<span class="${esc(c)}
 const nombreDia = (d) => new Date(d + "T12:00:00").toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "short" });
 
 /* Tarjeta de un mercado (como en el v1): lo más probable, su probabilidad, el nivel y la cuota mínima para tener valor. */
-function mosaico(m) {
-  const col = colorP(m.p);
+function mosaico(m, liga) {
+  const col = colorP(m.p), prov = provisional(m, liga);
   return `<div class="tile${m.clave === "primer_gol" ? " ancho" : ""}"><div class="tt">${esc(m.titulo)}${m.aprox ? " <small>(aprox.)</small>" : ""}${m.calibrado ? `<span class="cal" title="ajustado por la subrama de su KPI (antes ${pct(m.p_original)})">🧪 ${esc(m.calibrado)}</span>` : ""}</div><div class="tp">${esc(m.pick)}</div>` +
     `<div class="tv"><b style="color:${col}">${pct(m.p)}</b><span class="nv ${esc(m.nivel)}">prob. ${esc(String(m.nivel).toLowerCase())}</span></div>` +
-    (m.origen_texto ? `<div class="to">${esc(m.origen_texto)}</div>` : "") +
+    (m.origen_texto ? `<div class="to">${esc(m.origen_texto)}</div>` : "") + (prov ? `<div class="to">${esc(prov)}</div>` : "") +
     `<div class="barra"><i style="width:${Math.max(2, Math.min(100, 100 * m.p)).toFixed(0)}%;background:${col}"></i></div><div class="tm">CUOTA MÍN. ${num(m.cuota_min_mostrar)}× · ${momioMin(m)}${m.cuota_min_estimada ? " · ESTIMADA" : ""}</div></div>`;
 }
 
@@ -239,7 +242,7 @@ function tarjetaDiario(p, nombres) {
   let h = `<div class="mc">${cab}<div class="mc-top"><span>${punto}${esc(nombreLiga(p, nombres)).toUpperCase()}</span><span>${esc(p.hora)}${final} · DATOS ${esc(p.confianza)}/10</span></div>` +
     `<div class="mc-eq">${escudoFut(p, "local")}${esc(p.local)} vs ${escudoFut(p, "visitante")}${esc(p.visitante)}</div><div class="mc-badges">${badges}</div>`;
   if (p.mercados && p.mercados.length) {
-    h += `<div class="tiles">${p.mercados.map(mosaico).join("")}</div>`;
+    h += `<div class="tiles">${p.mercados.map((m) => mosaico(m, p.liga)).join("")}</div>`;
     h += filaInd("PA(1) · PRIMER GOL", `${esc(pg.equipo)} <small>anota el primer gol del partido${deDonde(pg)}</small>`, pg.p);
     h += filaInd("EL OTRO ANOTA", `${esc(ot.equipo)} <small>aunque pierda, ≥1 gol${deDonde(ot)}</small>`, ot.p);
   } else {
@@ -292,6 +295,7 @@ function htmlMercadosExt(m) {
       (j.tiros_arco ? " · tiros al arco " + j.tiros_arco.map((t) => `${esc(t.minimo)}+ <b>${pct(t.p)}</b>`).join(" · ") : " · sin dato de tiros") + "</div>").join("");
   }
   if (m.avisos && m.avisos.length) h += m.avisos.map((a) => `<div class="meta">ℹ ${esc(a)}</div>`).join("");
+  if (c || t || (m.jugadores || []).length) h = `<div class="meta">Provisional: sin precio de casas con qué comparar estos porcentajes.${t && m.liga === "POR" ? " En Portugal las tarjetas aciertan menos de lo que dicen." : ""}</div>` + h;
   if (h && m.origen_texto) h = `<div class="meta">De dónde salen estos porcentajes: ${esc(m.origen_texto)}.</div>` + h;
   return h || '<div class="meta">Sin mercados extra para este partido.</div>';
 }
@@ -365,7 +369,7 @@ function rankingFutbol(lista, nombres) {
         ico: p.gana.lado === "local" ? icoFut(p, "visitante") : p.gana.lado === "visitante" ? icoFut(p, "local") : null });
     } else if (k === "corners" || k === "tarjetas") {
       if (!tile) return;
-      filas.push({ eq: `${p.local} – ${p.visitante}`, rival: "", lugar: tile.pick, p: tile.p, sub: cuando + de(tile) });
+      filas.push({ eq: `${p.local} – ${p.visitante}`, rival: "", lugar: tile.pick, p: tile.p, sub: cuando + de(tile) + " · " + provisional(tile, p.liga) });
     } else {
       const pr = tile ? (tile.pick === "No" ? 1 - tile.p : tile.p) : (k === "ambos" ? p.btts : k === "mas25" ? p.over25 : null);
       if (pr == null) return;
@@ -523,14 +527,14 @@ function c2Pierna(p) {
 function htmlPiernaDraftea(p) {
   const { m, chips, sel } = mercadoDe(p);
   const alts = (p.alternativas || []).length
-    ? `<div class="dtk-alt">Si no la encuentras: ${p.alternativas.map((a) => `${esc(a.jugada)} ${pct(a.p)}${deDonde(a)}`).join(" · ")}</div>` : "";
+    ? `<div class="dtk-alt">Si no la encuentras: ${p.alternativas.map((a) => `${esc(a.jugada)} ${pct(a.p)}${deDonde(a)}${a.provisional ? ` [${esc(a.provisional)}]` : ""}`).join(" · ")}</div>` : "";
   const [loc, vis] = String(p.partido || "").split(" vs ");
   const eq = (nombre, lado) => `<div class="dtk-eq">${escudoFut(p, lado)}<span>${esc(nombre || "")}</span></div>`;
   return `<div class="dtk-p"><div class="dtk-est">${esc(p.dia_texto)} · ${esc(p.hora)} · ${esc(p.liga)}</div>` +
     `<div class="dtk-mer"><span class="dtk-m">${esc(m)}</span>${chips.map((c) => `<span class="dtk-chip">${esc(c)}</span>`).join("")}` +
     `<b class="dtk-sel">${esc(sel)}</b><span class="dtk-x">justo ${num(p.cuota_justa)}x</span></div>` +
     (vis ? eq(loc, "local") + eq(vis, "visitante") : eq(p.partido, "local")) +
-    `<div class="meta">${pct(p.p)}${deDonde(p)} · mete si paga ≥ ${cuotaMin(p)}</div>` + c2Pierna(p) + alts + `</div>`;
+    `<div class="meta">${pct(p.p)}${deDonde(p)} · mete si paga ≥ ${cuotaMin(p)}</div>` + (p.provisional ? `<div class="meta">${esc(p.provisional)}</div>` : "") + c2Pierna(p) + alts + `</div>`;
 }
 
 function htmlParlay(x) {
@@ -1022,8 +1026,9 @@ async function vBoletos() {
   const { d, error } = await parlaysUsuario();
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🏆</b> Boletos de 7</h2>` +
     `<p class="lead">Tres boletos de 7 partidos: <b>más probable</b> (piernas de 75% o más), <b>balanceado</b> (66-85%) y ` +
-    `<b>el que paga más</b> (58-75%). Cada pierna es la jugada más probable de su partido dentro de ese rango (gana, primer gol, goles, ambos anotan…), ` +
-    `hasta 3 días y todos los deportes. Los tres no comparten partidos.</p>`;
+    `<b>el que paga más</b> (58-75%). De cada partido va una pierna de ese rango (gana, primer gol, goles, ambos anotan, córners y tarjetas…): ` +
+    `primero las que confirman varias casas y luego las más probables. Córners y tarjetas son provisionales, y NFL, NBA y tenis no se comparan con otras casas. ` +
+    `Hasta 3 días y todos los deportes. Los tres no comparten partidos.</p>`;
   if (error) return fallo("Boletos", "No se pudieron armar los boletos: " + error);
   return { html: cab + htmlSeccionParlays(d, "boletos", "Todavía no hay 7 partidos con piernas en el rango"), boletos: d.boletos };
 }
