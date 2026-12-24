@@ -1127,3 +1127,25 @@ menores siguen fuera.
   Argentina 310 por separado; dos de ellas juegan solo parte del mes) y +800 en una semana con las cuatro completas, unos 3,200 en un mes así. Una cuarta
   parte es indirecta: hay más horas con un partido cerca y todas las ligas se consultan más seguido. Los topes no cambian.
 * **Límite conocido:** ESPN marca distinto los partidos que terminan en prórroga o penales (liguilla argentina) y ese marcador no se toma de ahí.
+
+### 2026-12-23 (g) · Una sola cuenta de lo que se gasta
+
+* **La cuenta es la de la base** y la comparten todos los procesos, también el de cierre. Cada petición con costo aparta el suyo antes de salir y lo corrige con
+  lo que cobró el proveedor. Los reintentos cuentan: si a API-Football le falla un punto, se detienen en la reserva del día.
+* **Sin base no se gasta:** si no se puede ver cuánto queda, la petición no se hace y se dice «sin presupuesto». No pausa al proveedor.
+* **Un cierre no se pierde por la cuenta:** con la base viva y la cuenta ocupada, sale contra su reserva y se anota después; lo general espera. Lo más que
+  puede gastar sin verla es la reserva (1,500 créditos en The Odds API, 10 peticiones en API-Football), que nadie más toca.
+* **Límite aceptado:** lo que un cierre gastó sin ver la cuenta se pierde de ella si el proceso muere antes de anotarlo (por ejemplo, con la tabla
+  ocupada y el contenedor apagado de golpe). La cuenta queda corta, a lo más por una reserva cada vez, hasta que el proveedor dice cuánto queda.
+* **Lo que salió y no contestó cuenta lo previsto** hasta que el proveedor vuelve a contestar, traiga o no su contador; si lo trae, manda el contador. Con
+  API-Football muda, las consultas del día se detienen al llegar a la reserva y desde ahí cada corrida hace una sola petición de prueba, con costo 0 mientras no
+  traiga respuesta, para que los cierres conserven su reserva. En cuanto contesta, sigue lo demás en esa misma corrida. Si lo que se acabó es el plan
+  (peticiones contestadas o el contador), no hay pruebas.
+* **Un proveedor que contesta una de cada tres:** con API-Football salen a lo más 270 peticiones en un día, 90 contestadas. Si cobra también las que no contesta,
+  se detiene al llegar a 100 y en cuanto dice que ya no hay cupo (2 rechazadas en la medición). Con The Odds API son 2 de más por consulta contestada y su contador
+  viene en cada respuesta: lo general se detiene en la reserva. Lo único que puede pasarla es la prueba de cada corrida, si la cobra sin contestar (2 o 3 créditos).
+* **NFL, tenis y las competiciones sin modelo usan la misma cuenta** que las ligas y tampoco tocan la reserva de los cierres. Si no les alcanza, se guarda lo que
+  sí llegó (el calendario y los resultados gratis siguen) y la corrida lo dice en vez de terminar «ok». La alerta de cuotas nombra a la competición que faltó.
+* **Lo que el proveedor dijo ayer que quedaba no frena hoy** (o el mes pasado, en The Odds API).
+* **El proceso de cierre ya no consulta el CSV de football-data:** sale días después del partido. Las cuotas de cierre que falten las sigue llenando la
+  liquidación.

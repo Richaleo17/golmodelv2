@@ -43,7 +43,7 @@ cadenas:
   lesiones:      [api_football]       # sin respaldo gratis -> captura manual / aviso
   alineaciones:  [api_football]
   cuotas:        [odds_api, api_football]
-  cuotas_cierre: [odds_api, api_football, football_data_csv]
+  cuotas_cierre: [odds_api, api_football]                # el CSV no: sale días después, y de ahí lo toma la liquidación
   calendario:    [api_football]       # copas que no están en `partidos`; sin él, la fatiga del CRS depende de `crs.copas`
 
 frescura:

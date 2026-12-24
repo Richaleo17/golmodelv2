@@ -316,7 +316,7 @@ def test_registro_desde_config_real():
     provs = construir_proveedores(cfg, {"API_FOOTBALL_KEY": "a", "ODDS_API_KEY": "b"})
     cadenas = construir_cadenas(cfg, provs, construir_presupuestos(cfg))
     assert [e.proveedor.nombre for e in cadenas[Capacidad.CUOTAS_CIERRE].eslabones] == \
-        ["odds_api", "api_football", "football_data_csv"]
+        ["odds_api", "api_football"]
     # sin llave de football-data.org, se omite de la cadena
     assert [e.proveedor.nombre for e in cadenas[Capacidad.FIXTURES].eslabones] == \
         ["api_football", "odds_api", "thesportsdb"]

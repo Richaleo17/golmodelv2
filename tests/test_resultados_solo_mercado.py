@@ -101,6 +101,18 @@ def test_pendiente_con_clave_inactiva_se_consulta(bd):  # noqa: F811
     assert r["mercado"]["resultados"] == {"guardados": 1, "pendientes": 0, "sin_consultar": [], "errores": []} and r["avisos"] == []
 
 
+def test_los_marcadores_de_una_liga_con_modelo_no_se_pagan_aqui(bd):  # noqa: F811
+    """Tiene su propia cadena de resultados: aquí solo se pagan los de las competiciones sin modelo."""
+    liga = repo.ligas(bd)["EPL"]
+    eq = [bd.execute("INSERT INTO equipos (nombre, pais) VALUES (%s, 'Inglaterra') RETURNING id", (n,)).fetchone()["id"] for n in ("Uno T54", "Dos T54")]
+    bd.execute("UPDATE ligas SET activa = true, odds_api_sport_key = 'soccer_epl' WHERE id = %s", (liga["id"],))
+    bd.execute("""INSERT INTO partidos (liga_id, temporada, inicio, local_id, visitante_id, estado) VALUES (%s, '2026', %s, %s, %s, 'programado')""",
+               (liga["id"], AHORA - 20 * H, *eq))
+    prov = _Odds()
+    r = _etapa(bd, prov)["mercado"]["resultados"]
+    assert prov.pedidas == [] and (r["pendientes"], r["sin_consultar"]) == (0, [])
+
+
 def test_resultados_pendientes_se_reportan(bd):  # noqa: F811
     pid = _partido(bd, SERIE_B, 20 * H)
     r = _etapa(bd, _Odds([SERIE_B], {SERIE_B: TimeoutError("x")}))

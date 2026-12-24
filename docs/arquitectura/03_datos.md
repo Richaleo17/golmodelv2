@@ -155,9 +155,10 @@ Reglas:
    (`db.limites` en `config/config.yaml`; `db.py::conectar` los recibe como `sentencia_s` y `candado_s`). Si la base ni
    siquiera contesta para cortarla, se deja de esperar 2 s después. Al pasarse, la persona recibe un 503 que dice qué pasó
    (`limites.py::error_de_espera`) y en el registro del servidor queda «la base tardó de más», con la ruta.
-   - **El pipeline, los trabajos, las migraciones y los scripts no llevan límite por sentencia**, ni nadie lleva
-     `idle_in_transaction_session_timeout`: el reajuste calibra varios minutos dentro de una transacción.
-   - Un trabajo que solo necesita no quedarse esperando una fila usa `db.py::espera_corta`. Así fija la etapa de cuotas el
+   - **El pipeline, los trabajos, las migraciones y los scripts no llevan límite por sentencia**, ni llevan
+     `idle_in_transaction_session_timeout`: el reajuste calibra varios minutos dentro de una transacción. Lo lleva solo la
+     transacción que aparta el costo de una petición (`repositorio.py::RegistradorApi.apartar`), que dura milisegundos.
+   - Un trabajo que solo necesita no quedarse esperando una fila, o una consulta, usa `db.py::espera_corta`. Así fija la etapa de cuotas el
      id que el proveedor da a cada partido, al terminar de consultar: fijarlo aparta el partido hasta que la etapa confirma.
      Si está ocupado, o si las dos sesiones se esperan entre sí, queda para la siguiente corrida (`ids_pendientes` en el
      resumen).

@@ -76,6 +76,19 @@ clientes de su propia `Fuente<X>`. Los demás los reciben ya hechos. **Se cumple
    su día de reinicio son datos del despliegue: van en variables de entorno.
 6. No se compran cuotas de «Ambos anotan» al cierre (decisión del dueño, 21-dic-2026).
 
+**Cómo se hace:** `ingesta/proveedores/registro.py::armar` construye primero los presupuestos y se los da a las cadenas
+y a los clientes. `ClienteHTTP` aparta el costo de cada intento, también de los reintentos, antes de que salga
+(`ingesta/proveedores/presupuesto.py::Presupuesto`). Lo aparta en `llamadas_api` y de uno en uno entre todos los
+procesos, así que dos no gastan el mismo crédito. Lo que el proveedor dijo que quedaba solo cuenta dentro de su periodo.
+Una petición que salió y no contestó queda con `http_status` 0 y cuenta lo previsto hasta que el proveedor vuelva a
+contestar o a decir cuánto queda; la que no salió no cuenta. Si lo general se detuvo solo por eso, cada corrida hace una
+petición de prueba (`Presupuesto.puede_gastar`), que no le quita nada a la reserva: se anota con costo 0 si no trae
+respuesta. Contestar es cualquier 2xx o 4xx salvo 401, 403 y 429 (`repositorio.py::contesto`). Si API-Football dice que se
+acabaron las peticiones del día, vale como su contador en 0: no sale nada más hasta las 00:00 UTC, tampoco pruebas.
+Qué pasa con un cierre si la cuenta no contesta: [04_procesos.md](04_procesos.md).
+El cliente sale de `ingesta/proveedores/registro.py::cliente_de_pago`, el mismo para el fútbol, la NFL y el tenis. Una
+etapa o un trabajo que no pudo pagar alguna consulta guarda lo que sí llegó y termina en `error`, no en `ok`.
+
 Estado: reservado. Cómo se vigila: [reglas reservadas en la prueba](09_proceso_de_cambio.md#reglas-reservadas-en-la-prueba).
 
 ### Reglas para agregar o cambiar un proveedor

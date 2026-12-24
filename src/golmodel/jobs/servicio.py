@@ -14,7 +14,8 @@ from golmodel.ingesta.pipeline import Pipeline
 from golmodel.ingesta.proveedores.cadena import Interruptor
 from golmodel.ingesta.proveedores.espn import FuenteESPN
 from golmodel.ingesta.proveedores.fotmob import FuenteFotMob
-from golmodel.ingesta.proveedores.registro import construir_cadenas, construir_presupuestos, construir_proveedores
+from golmodel.ingesta.proveedores.presupuesto import sincronizar
+from golmodel.ingesta.proveedores.registro import armar
 
 
 class Servicio:
@@ -29,9 +30,7 @@ class Servicio:
         self.registrador = None
         if cadenas is None:
             self.registrador = repo.registrador_api(dsn)
-            provs = construir_proveedores(self.cfg, dict(os.environ), registrar=self.registrador)
-            self.presupuestos = construir_presupuestos(self.cfg)
-            cadenas = construir_cadenas(self.cfg, provs, self.presupuestos, self.interruptor)
+            cadenas, self.presupuestos = armar(self.cfg, dict(os.environ), self.registrador, self.interruptor)
         espn = fotmob = None
         if self.registrador is not None:                          # construcción real; las pruebas inyectan proveedores simulados y no usan la red
             espn = FuenteESPN(registrar=self.registrador)
@@ -52,11 +51,4 @@ class Servicio:
             log.warning("No se pudieron sincronizar las ligas ni fundir los equipos duplicados: %s", e)
 
     def sincronizar_presupuestos(self, conn) -> None:
-        """El presupuesto en memoria arranca con lo ya gastado hoy/este mes (llamadas_api, y lo que el registrador tiene sin escribir)."""
-        registrador = getattr(self, "registrador", None)
-        consumo = repo.consumo_actual(conn, registrador) if registrador else repo.consumo_actual(conn)
-        for prov, c in consumo.items():
-            p = getattr(self, "presupuestos", {}).get(prov)
-            if p:
-                p.usado = int((c["hoy_utc"] if p.periodo == "dia" else c["mes_utc"]) or 0)      # NULL (sin consumo hoy/este mes) = 0; antes `or 0` solo cubría el mes
-                p.restante_reportado = c["restante_reportado"]
+        sincronizar(getattr(self, "presupuestos", {}), conn, getattr(self, "registrador", None))

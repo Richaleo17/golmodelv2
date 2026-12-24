@@ -244,14 +244,13 @@ def parse_eventos(sport: dict, cuerpo, capturada: datetime, casas: list[str]) ->
 
 
 class FuenteTenis:
-    def __init__(self, odds_key: str | None, cfg: dict, **kw):
-        self.cfg = cfg
+    def __init__(self, odds, cfg: dict, **kw):
+        """`odds`: el cliente de The Odds API (`registro.py::cliente_de_pago`); None si no hay llave o no se van a pedir momios."""
+        self.cfg, self.odds = cfg, odds
         self.td = ClienteHTTP("tennis_data", BASE_TD, timeout_s=90.0, **kw)
         self.gh = ClienteHTTP("sackmann", BASE_SACKMANN, timeout_s=90.0, **kw)
         self.espn_http = ClienteHTTP("espn", BASE_ESPN, timeout_s=45.0, **kw)
         self.ls_http = ClienteHTTP("livescore", BASE_LIVESCORE, timeout_s=30.0, headers={"User-Agent": "Mozilla/5.0"}, **kw)
-        self.odds = ClienteHTTP("odds_api", "https://api.the-odds-api.com", **kw) if odds_key else None
-        self.odds_key = odds_key
 
     def temporada(self, anio: int, tour: str) -> list[dict]:
         """Histórico de una temporada. Por defecto Sackmann (GitHub); con `tenis.fuente_historico: tennis_data` se usa tennis-data.co.uk
@@ -278,18 +277,15 @@ class FuenteTenis:
                                                         {"dates": fecha.strftime("%Y%m%d")}, costo=0))
 
     def torneos_activos(self) -> list[dict]:
+        """La lista es gratis, pero solo se pide si alcanza para los momios de alguno."""
         if self.odds is None:
             return []
-        lista = self.odds.get_json("/v4/sports", {"apiKey": self.odds_key}, costo=0)
+        self.odds.exigir(len(self.cfg["tenis"]["cuotas"]["regiones"]))
+        lista = self.odds.consultar("/v4/sports", {}, previsto=0)
         return [s for s in lista or [] if s.get("group") == "Tennis" and s.get("active") and not s.get("has_outrights")]
 
     def eventos(self, sport: dict) -> list[dict]:
         t = self.cfg["tenis"]["cuotas"]
-
-        def _costo(r):
-            v = r.headers.get("x-requests-last")
-            return int(v) if v and v.isdigit() else 1
-        cuerpo = self.odds.get_json(f"/v4/sports/{sport['key']}/odds",
-                                    {"apiKey": self.odds_key, "regions": ",".join(t["regiones"]), "markets": "h2h",
-                                     "oddsFormat": "decimal", "dateFormat": "iso"}, costo=_costo)
+        params = {"regions": ",".join(t["regiones"]), "markets": "h2h", "oddsFormat": "decimal", "dateFormat": "iso"}
+        cuerpo = self.odds.consultar(f"/v4/sports/{sport['key']}/odds", params, previsto=len(t["regiones"]))
         return parse_eventos(sport, cuerpo, datetime.now(timezone.utc), list(t["casas_preferidas"]))

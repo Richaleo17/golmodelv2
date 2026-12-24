@@ -114,6 +114,7 @@ le diría «ocupado» al trabajo que empieza en ese momento.
 | 727112 | Tenis, incluido su calendario | `tenis`, `tenis_calendario` | en uso |
 | 727113 | Registro de parlays | `parlays_registro` | en uso |
 | 727120 | Cuotas de cierre (`db.py::CLAVE_CIERRE`) | — | en uso |
+| 727130 | Apartar el costo de una petición (`db.py::CLAVE_GASTO`); dura solo esa transacción y los demás esperan su turno | — | en uso |
 
 La base acepta esos tipos desde `db/migraciones/026_ejecuciones_trabajos.sql`. El índice `ux_una_ejecucion_manual` admite un
 solo botón en curso **por grupo**, y cada grupo es un candado: el de la NFL no bloquea el del fútbol. `snapshot_cierre` y
@@ -189,7 +190,7 @@ Lo que vive en la memoria de un proceso se pierde en cada despliegue. Por eso:
 | `_CACHE` | `motor_tenis/servicio.py` | caché |
 | `config()`, `semillas()` | `config.py`, `ingesta/normalizacion.py` | caché del YAML |
 | Respuestas de proveedor | `ingesta/proveedores/thesportsdb.py`, `understat.py`, `clima.py` | caché |
-| `Presupuesto` | `ingesta/proveedores/presupuesto.py` | caché: la cuenta que vale es la de la base (R17) |
+| `Presupuesto` | `ingesta/proveedores/presupuesto.py` | caché: la cuenta que vale es la de la base (R17); se pone al día al empezar cada corrida y en cada petición con costo |
 | `_REGISTRADORES` | `repositorio.py` | conexión y cola de espera de las llamadas sin anotar; ver abajo |
 
 **La cola de llamadas sin anotar** (`repositorio.py::RegistradorApi`) es una excepción a esta regla: ni es caché ni es freno,
@@ -204,6 +205,17 @@ en el momento. Si la base no está, espera en memoria, y solo por eso:
   base.
 - **El gasto:** `consumo_actual` suma la cola a lo que dice la base; de ahí lo toman el presupuesto y `/estado`, que avisa
   cuántas esperan.
+- **Lo que cuesta se aparta antes:** `RegistradorApi.apartar` escribe la fila con el costo previsto antes de hacer la petición, si cabe en el
+  presupuesto. Al contestar el proveedor, esa misma fila queda con el costo real. Un proceso que muere a la mitad la deja con lo previsto (una petición
+  de prueba, con 0: [05](05_proveedores_y_configuracion.md)). Sin base no se aparta y la petición no se hace. Si quien aparta pierde la red, la base
+  termina su sesión a los 2 s (`SUELTA_S`) y entra el que sigue.
+- **Un cierre no espera a la cuenta:** si la base contesta y la cuenta no (3 s), el cierre sale contra su reserva y se anota después; lo general se
+  queda para otra corrida. Entre una mirada a la cuenta y la siguiente, los cierres gastan así a lo más su reserva y nunca más de lo que quedaba en la
+  última mirada: cabe en el plan porque nadie más la toca y los cierres los toma un proceso a la vez. En un proceso recién arrancado, que no la ha
+  visto, el tope es la reserva hasta que el proveedor diga cuánto queda en su primera respuesta.
+- **Límite aceptado: lo que un cierre gastó sin ver la cuenta se pierde si el proceso muere antes de anotarlo.** No tiene fila apartada: solo está en
+  la cola. La cuenta queda corta por ese gasto, a lo más una reserva por cada proceso que muera así, hasta que el proveedor diga cuánto queda. Se
+  supone que el proveedor rechaza, sin cobrar, lo que ya no cabe en el plan. Si el proceso alcanzó a escribirlo, queda en el registro del servidor.
 - **El tope** es de 500. Al llenarse, se juntan en una fila por proveedor y día UTC: se pierde el detalle, no el costo.
 - **Si el proceso muere con filas en la cola, se pierden** de la base. Las que tenían costo quedan en el registro del
   servidor: al fallar un intento se anotan todas las que esperan, una vez cada una. El de cierre escribe ahí las que no

@@ -23,6 +23,7 @@ from golmodel import db, repositorio as repo
 from golmodel.ingesta import estadisticas as est_partido
 from golmodel.ingesta import historico_api
 from golmodel.ingesta.normalizacion import ResolverEquipos
+from golmodel.ingesta.proveedores.base import SinPresupuesto
 from golmodel.ingesta.proveedores.cadena import Cadena, ResultadoCadena
 from golmodel.ingesta.tipos import PartidoExterno, Calidad, Capacidad, Solicitud
 from golmodel.modelos.contexto import emparejar_jugador
@@ -45,6 +46,7 @@ ETAPAS = {
 
 
 DIAS_SCORES = 3                                   # lo más atrás que llega /scores de The Odds API
+SIN_CREDITOS = "sin presupuesto"                  # por qué no se consultó una competición
 
 
 def ahora_utc() -> datetime:
@@ -180,6 +182,12 @@ class Pipeline:
                 if hasattr(e.proveedor, "deportes_futbol"):
                     return e.proveedor
         return None
+
+    def _exigir_creditos(self, costo: int) -> None:
+        """`SinPresupuesto` si otra consulta de The Odds API ya no cabe fuera de la reserva de los cierres."""
+        for cad in self.cadenas.values():
+            if pres := (getattr(cad, "presupuestos", None) or {}).get("odds_api"):
+                return pres.exigir(costo)
 
     # -------------------------------------------------------------- costo
     def costo_estimado(self, tipo: str, etapas: list[str] | None = None) -> dict[str, int]:
@@ -644,7 +652,8 @@ class Pipeline:
     def _competiciones_mercado(self, st: Estado) -> dict:
         """Competiciones SIN modelo propio (Champions, selecciones…): partidos y cuotas desde The Odds API.
         Descubrimiento y calendario son gratis; solo se piden cuotas (2 créditos) de las que tienen partidos. Las que el proveedor no contestó van por
-        su nombre en `sin_respuesta`: no ponen la etapa en error, y la alerta de cuotas las nombra (`servicios/frescura.py`)."""
+        su nombre en `sin_respuesta`: no ponen la etapa en error, y la alerta de cuotas las nombra (`servicios/frescura.py`). Las que no se pudieron pagar
+        van en `con_error`, que sí la pone."""
         cm = self.cfg.get("competiciones_mercado") or {}
         prov = self._proveedor_mercado()
         res = {"competiciones": 0, "partidos": 0, "cuotas": 0, "en_vivo": 0, "creditos": 0, "por_jugar": 0, "avisos": [], "con_error": {}, "sin_respuesta": []}
@@ -670,7 +679,11 @@ class Pipeline:
                 if res["creditos"] + costo_por > tope:
                     res["avisos"].append(f"Tope de {tope} créditos: faltan {d.get('title', d['key'])} y siguientes.")
                     break
+                self._exigir_creditos(costo_por)
                 cuotas = prov.cuotas_deporte(d["key"], fin)
+            except SinPresupuesto:
+                res["con_error"][d.get("title") or d["key"]] = SIN_CREDITOS
+                continue
             except Exception as e:                                # noqa: BLE001 — una competición no tumba las demás
                 res["avisos"].append(f"{d.get('title', d['key'])}: {type(e).__name__}")
                 res["sin_respuesta"].append(d.get("title") or d["key"])
@@ -716,7 +729,7 @@ class Pipeline:
         consulta igual. /scores solo trae los últimos `DIAS_SCORES` días: lo más viejo no se paga aquí, lo busca `calendario_espn` donde ESPN
         cubre la competición.
 
-        sin_consultar: claves con pendientes por las que no se preguntó (por viejos o por el tope)."""
+        sin_consultar: claves con pendientes por las que no se preguntó (por viejos, por el tope o por presupuesto)."""
         from golmodel.servicios.pronostico_selecciones import PATRONES_SELECCIONES
 
         def de_selecciones(clave: str) -> bool:
@@ -737,7 +750,12 @@ class Pipeline:
             gastado += 2                                          # también si falla: el proveedor pudo cobrarla
             consultadas.add(k)
             try:
+                self._exigir_creditos(2)
                 partidos = prov.resultados_deporte(k, DIAS_SCORES)
+            except SinPresupuesto:                                # las que faltan tampoco se van a poder pagar
+                consultadas.discard(k)
+                con_error[f"marcadores de {k}"] = SIN_CREDITOS
+                break
             except Exception as e:                                # noqa: BLE001 — opcional: una competición no tumba las demás
                 res["errores"].append(f"{k}: {type(e).__name__}")
                 continue
