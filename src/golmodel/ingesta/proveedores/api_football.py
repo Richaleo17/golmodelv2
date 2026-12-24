@@ -5,6 +5,7 @@ Todo nombre de campo/endpoint no confirmado está marcado # VERIFICAR EN DOCUMEN
 """
 from __future__ import annotations
 
+import contextlib
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -83,20 +84,29 @@ ERRORES = frozenset({"ratelimit", "requests", "plan", "token", "access", "subscr
                      "league", "season", "date", "from", "to", "timezone", "fixture"})
 
 
+def _errores(cuerpo: dict) -> dict[str, Any]:
+    errores = cuerpo.get("errors") or {}
+    return {str(i): e for i, e in enumerate(errores)} if isinstance(errores, list) else errores
+
+
+def _sin_cupo(errores: dict[str, Any]) -> bool:
+    """¿Dice que se acabaron las peticiones del día?"""
+    claves = {k.lower() for k in errores}
+    return "requests" in claves or "ratelimit" in claves and any("day" in f"{k}: {v}".lower() for k, v in errores.items())
+
+
 def revisar_errores(nombre: str, cuerpo: Any) -> None:
     """API-Football responde 200 con un campo 'errors' cuando algo falla. Se dice cuál; el texto que manda no se copia (R28)."""
     if not isinstance(cuerpo, dict) or "response" not in cuerpo:
         raise ErrorFormato(nombre, "respuesta sin campo 'response'")
-    errores = cuerpo.get("errors") or {}
-    if isinstance(errores, list):
-        errores = {str(i): e for i, e in enumerate(errores)}
+    errores = _errores(cuerpo)
     if not errores:
         return
     claves = {k.lower() for k in errores}
     texto = "respondió con errores: " + ", ".join(sorted({k if k in ERRORES else "otro" for k in claves}))
-    if claves & {"ratelimit", "requests"}:
-        if "requests" in claves or any("day" in f"{k}: {v}".lower() for k, v in errores.items()):
-            raise SinPresupuesto(nombre, texto)
+    if _sin_cupo(errores):
+        raise SinPresupuesto(nombre, texto)
+    if "ratelimit" in claves:
         raise ErrorTransitorio(nombre, texto)
     if claves & {"plan", "token", "access", "subscription"}:
         raise ErrorPlan(nombre, texto)
@@ -205,11 +215,15 @@ class ApiFootball(Proveedor):
 
     @staticmethod
     def _restante(r):  # VERIFICAR EN DOCUMENTACIÓN: header diario
+        """Lo que le queda hoy al plan. Si contestó que ya no hay, 0 aunque no traiga el contador."""
+        with contextlib.suppress(ValueError, TypeError, AttributeError, RuntimeError):        # no se entiende: lo dice después quien la lee
+            if _sin_cupo(_errores(r.json())):
+                return 0
         v = r.headers.get("x-ratelimit-requests-remaining")
         return int(v) if v and v.isdigit() else None
 
-    def _get(self, ruta: str, params: dict) -> dict:
-        cuerpo = self.http.get_json(ruta, params, restante=self._restante)
+    def _get(self, ruta: str, params: dict, para_cierre: bool = False) -> dict:
+        cuerpo = self.http.get_json(ruta, params, restante=self._restante, para_cierre=para_cierre)
         revisar_errores(self.nombre, cuerpo)
         return cuerpo
 
@@ -248,7 +262,7 @@ class ApiFootball(Proveedor):
         if c in (Capacidad.CUOTAS, Capacidad.CUOTAS_CIERRE):
             tipo = "cierre" if c is Capacidad.CUOTAS_CIERRE else "actual"
             if s.ids_partido.get(self.nombre):
-                cuerpo = self._get("/odds", {"fixture": self._fixture_id(s)})
+                cuerpo = self._get("/odds", {"fixture": self._fixture_id(s)}, s.para_cierre)
                 return parse_cuotas(cuerpo, "", "", tipo, ahora)
             # Por liga y fecha (las cuotas traen solo el id del partido: se empareja por api_football_id)
             if not s.desde:
@@ -256,7 +270,7 @@ class ApiFootball(Proveedor):
             salida, d = [], s.desde
             while d <= (s.hasta or s.desde):   # VERIFICAR EN DOCUMENTACIÓN: paginación de /odds
                 cuerpo = self._get("/odds", {"league": LIGAS[s.liga], "season": anio_temporada(s.temporada, ahora),
-                                             "date": d.isoformat()})
+                                             "date": d.isoformat()}, s.para_cierre)
                 salida += parse_cuotas(cuerpo, "", "", tipo, ahora)
                 d = date.fromordinal(d.toordinal() + 1)
             return salida

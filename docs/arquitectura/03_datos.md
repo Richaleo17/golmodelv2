@@ -129,7 +129,7 @@ Notas:
 
 | Quién | Conexión | Quién confirma |
 |---|---|---|
-| Petición de la API | una por petición, con límites (`api/main.py::conexion`) | la entrada, con la respuesta ya armada y antes de enviarla (regla 6) |
+| Petición de la API | una por petición, con límites (`api/main.py::conexion`). `POST /boleto/leer` la abre después de que contesta Anthropic | la entrada, con la respuesta ya armada y antes de enviarla (regla 6) |
 | Pipeline | una de trabajo y una dedicada al candado (`db.py::bloqueo`) | el orquestador, tras cada etapa; deshace la etapa que falla y sigue. En el recálculo, cada partido va en su propio punto de guardado; en resultados y cuotas, cada liga y cada competición; en bajas y alineaciones, cada partido (`ingesta/pipeline.py::por_separado`, `servicios/alineaciones.py::_aparte`); en el histórico por API, cada temporada: si una falla se deshace sola, y un corte de la base (`db.CORTES`) sí termina la etapa |
 | Trabajo de otro deporte o registro de parlays (`jobs/trabajos.py`) | una de trabajo, una dedicada al candado y otra para cerrar su fila | la entrada, al terminar bien; si falla, no se confirma lo pendiente. NBA y el registro de parlays quedan completos o no quedan. En NFL y tenis, que bajan datos durante minutos, `jobs/deportes.py` confirma además cada etapa (regla 1) |
 | Registro de accesos (`usuarios.py::Control`) | una por fila, que abre y cierra ahí mismo, con límite de 10 s | su propio `with conn.transaction():` |
@@ -155,9 +155,10 @@ Reglas:
    (`db.limites` en `config/config.yaml`; `db.py::conectar` los recibe como `sentencia_s` y `candado_s`). Si la base ni
    siquiera contesta para cortarla, se deja de esperar 2 s después. Al pasarse, la persona recibe un 503 que dice qué pasó
    (`limites.py::error_de_espera`) y en el registro del servidor queda «la base tardó de más», con la ruta.
-   - **El pipeline, los trabajos, las migraciones y los scripts no llevan límite por sentencia**, ni nadie lleva
-     `idle_in_transaction_session_timeout`: el reajuste calibra varios minutos dentro de una transacción.
-   - Un trabajo que solo necesita no quedarse esperando una fila usa `db.py::espera_corta`. Así fija la etapa de cuotas el
+   - **El pipeline, los trabajos, las migraciones y los scripts no llevan límite por sentencia**, ni llevan
+     `idle_in_transaction_session_timeout`: el reajuste calibra varios minutos dentro de una transacción. Lo lleva solo la
+     transacción que aparta el costo de una petición (`repositorio.py::RegistradorApi.apartar`), que dura milisegundos.
+   - Un trabajo que solo necesita no quedarse esperando una fila, o una consulta, usa `db.py::espera_corta`. Así fija la etapa de cuotas el
      id que el proveedor da a cada partido, al terminar de consultar: fijarlo aparta el partido hasta que la etapa confirma.
      Si está ocupado, o si las dos sesiones se esperan entre sí, queda para la siguiente corrida (`ids_pendientes` en el
      resumen).

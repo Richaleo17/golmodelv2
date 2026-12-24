@@ -16,9 +16,10 @@ class ErrorProveedor(Exception):
 
     transitorio: ClassVar[bool] = False
 
-    def __init__(self, proveedor: str, mensaje: str):
+    def __init__(self, proveedor: str, mensaje: str, http_status: int | None = None):
         super().__init__(f"[{proveedor}] {mensaje}")
         self.proveedor = proveedor
+        self.http_status = http_status              # lo que contestó, si contestó
 
 
 class ErrorTransitorio(ErrorProveedor):
@@ -47,6 +48,8 @@ def no_se_entendio(proveedor: str, err: Exception) -> ErrorFormato:
 
 class SinPresupuesto(ErrorProveedor):
     """No quedan requests/créditos fuera de la reserva. No cuenta como falla."""
+
+    sin_cuenta = False                              # True: no se pudo ver lo ya gastado, así que no se sabe si cabía
 
 
 class Incompletos(list):

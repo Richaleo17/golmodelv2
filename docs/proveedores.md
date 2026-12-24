@@ -12,14 +12,14 @@
 | Lesiones | API-Football | — | | | Captura manual; sin ajuste de λ y aviso "sin datos de bajas" |
 | Alineaciones | API-Football | — | | | Captura manual |
 | Cuotas actuales | The Odds API | API-Football `/odds` | | | Captura manual |
-| Cuotas de cierre | The Odds API | API-Football | CSV football-data (después) | | Pick "sin CLV" |
+| Cuotas de cierre | The Odds API | API-Football | — | | Las completa la liquidación con el CSV de football-data, días después; si tampoco las trae, pick "sin CLV" |
 | BTTS / equipo anota / SGP | Captura manual (las APIs gratis no las traen) | | | | Se muestra la cuota justa, sin EV |
 
 ## Reglas de precisión
 1. **xG sin mezclas.** La cadena de xG no se puede construir con otra familia de xG (lanza un error). Para cambiar de fuente de xG hay que reingerir todo el histórico con la nueva fuente y recalibrar ξ, w_xG y α.
 2. **Resultado no confirmado no liquida.** Un resultado de TheSportsDB solo liquida picks si otra fuente da el mismo marcador (`conciliacion.py`). Si dos fuentes no coinciden, el partido queda en conflicto.
 3. **Sin casa de referencia, se endurece el umbral.** Si falta Pinnacle, p_mercado es la mediana sin margen de al menos 3 casas, α se trata como no calibrado y el umbral sube +0.02. Con menos de 3 casas no se calcula p_mercado y no se apuesta.
-4. **Presupuesto con reserva.** API-Football guarda 10 requests al día. The Odds API guarda 150 créditos al mes que solo puede usar el snapshot de cierre. Si el proveedor reporta su propio contador, se usa el más pesimista de los dos.
+4. **Presupuesto con reserva.** API-Football guarda 10 requests al día. The Odds API guarda 1,500 créditos al mes (`fuentes.odds_api.reserva_cierres`) que solo puede usar el snapshot de cierre. Si el proveedor reporta su propio contador, se usa el más pesimista de los dos. Cada petición, también un reintento, aparta su costo antes de salir; si no cabe, no sale.
 5. **Interruptor por proveedor.**
    - 3 fallas transitorias seguidas lo apagan 15 minutos. Al terminar la pausa se cuentan de nuevo.
    - Un error de plan o de llave (401/403, "plan") lo apaga 24 horas.

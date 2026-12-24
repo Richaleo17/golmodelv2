@@ -54,9 +54,7 @@ def main() -> None:
                 import os
 
                 from golmodel.ingesta.proveedores import registro
-                provs = registro.construir_proveedores(cfg, dict(os.environ), registrar=reg)
-                cadena_api = registro.construir_cadenas(cfg, provs, registro.construir_presupuestos(cfg))[
-                    Capacidad.RESULTADOS]
+                cadena_api = registro.armar(cfg, dict(os.environ), reg)[0][Capacidad.RESULTADOS]
             anios = list(range(anio_actual - n_temp, anio_actual + 1))
             try:
                 r = cargar_historico_api(conn, cadena_api, codigo, anios)

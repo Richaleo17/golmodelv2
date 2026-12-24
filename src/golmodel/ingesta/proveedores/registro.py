@@ -6,9 +6,11 @@ reordenar o quitar proveedores, no marcar como equivalente algo que no lo es.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import cached_property
 from typing import Any
 
+from golmodel.ingesta.proveedores.anthropic import Anthropic
 from golmodel.ingesta.proveedores.api_football import ApiFootball
 from golmodel.ingesta.proveedores.base import Proveedor
 from golmodel.ingesta.proveedores.cadena import (
@@ -52,8 +54,8 @@ CONOCIDOS = frozenset(nombre for _, nombre in EQUIVALENCIA)
 
 
 class _FootballDataCsv(Proveedor):
-    """El proveedor de `football_data_csv.py`, que se carga la primera vez que se le pide algo: trae pandas, y el proceso de cierre lo tiene en su
-    cadena solo como último respaldo. Lo que se sabe de él antes de cargarlo va repetido aquí."""
+    """El proveedor de `football_data_csv.py`, que se carga la primera vez que se le pide algo: trae pandas, y el proceso de cierre no lo usa. Lo que se
+    sabe de él antes de cargarlo va repetido aquí."""
 
     nombre = "football_data_csv"
     capacidades = frozenset({Capacidad.RESULTADOS, Capacidad.CUOTAS_CIERRE, Capacidad.CUOTAS})
@@ -75,8 +77,23 @@ class _FootballDataCsv(Proveedor):
         return self._cargado.obtener(solicitud)
 
 
+def cliente_de_pago(nombre: str, cfg: dict[str, Any], llaves: Mapping[str, str | None], presupuestos: dict[str, Presupuesto] | None = None,
+                    registrar=None) -> Proveedor | Anthropic | None:
+    """El cliente de un proveedor con costo o con cupo (R17), con su presupuesto y su registro. Es el mismo para todos los deportes. None si no hay llave."""
+    kw = {"presupuesto": (presupuestos or construir_presupuestos(cfg))[nombre]} | ({"registrar": registrar} if registrar else {})
+    if not (llave := llaves.get({"api_football": "API_FOOTBALL_KEY", "odds_api": "ODDS_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}[nombre])):
+        return None
+    if nombre == "anthropic":
+        return Anthropic(llave, **kw)
+    if nombre == "api_football":
+        return ApiFootball(llave, **kw)
+    f = cfg["fuentes"]["odds_api"]
+    return OddsApi(llave, regiones=f["regiones"], mercados=f["mercados"], **kw)
+
+
 def construir_proveedores(cfg: dict[str, Any], llaves: dict[str, str | None],
-                          registrar=None) -> dict[str, Proveedor]:
+                          registrar=None, presupuestos: dict[str, Presupuesto] | None = None) -> dict[str, Proveedor]:
+    """`presupuestos`: los de `construir_presupuestos`, los mismos que van a las cadenas. Los que tienen costo o cupo nacen con el suyo."""
     kw = {"registrar": registrar} if registrar else {}
     f = cfg["fuentes"]
     p: dict[str, Proveedor] = {
@@ -84,11 +101,7 @@ def construir_proveedores(cfg: dict[str, Any], llaves: dict[str, str | None],
         "thesportsdb": TheSportsDb(llaves.get("THESPORTSDB_KEY") or "123", **kw),
         "understat": Understat(pausa_s=f["understat"]["min_segundos_entre_requests"], **kw),
     }
-    if llaves.get("API_FOOTBALL_KEY"):
-        p["api_football"] = ApiFootball(llaves["API_FOOTBALL_KEY"], **kw)
-    if llaves.get("ODDS_API_KEY"):
-        p["odds_api"] = OddsApi(llaves["ODDS_API_KEY"], regiones=f["odds_api"]["regiones"],
-                                mercados=f["odds_api"]["mercados"], **kw)
+    p |= {nombre: cliente for nombre in ("api_football", "odds_api") if (cliente := cliente_de_pago(nombre, cfg, llaves, presupuestos, registrar))}
     if llaves.get("FOOTBALL_DATA_ORG_KEY"):
         p["football_data_org"] = FootballDataOrg(llaves["FOOTBALL_DATA_ORG_KEY"], **kw)
     return p
@@ -96,12 +109,12 @@ def construir_proveedores(cfg: dict[str, Any], llaves: dict[str, str | None],
 
 def construir_presupuestos(cfg: dict[str, Any]) -> dict[str, Presupuesto]:
     f = cfg["fuentes"]
-    return {
-        "api_football": Presupuesto("api_football", f["api_football"]["limite_diario"], "dia",
-                                    reserva=f["api_football"]["reserva_diaria"]),
-        "odds_api": Presupuesto("odds_api", f["odds_api"]["creditos_mensuales"], "mes",
-                                reserva=f["odds_api"]["reserva_cierres"]),
+    limites = {
+        "api_football": (f["api_football"]["limite_diario"], "dia", f["api_football"]["reserva_diaria"]),
+        "odds_api": (f["odds_api"]["creditos_mensuales"], "mes", f["odds_api"]["reserva_cierres"]),
+        "anthropic": (cfg["boleto"]["max_lecturas_dia"], "dia_local", 0),
     }
+    return {nombre: Presupuesto(nombre, limite, periodo, reserva) for nombre, (limite, periodo, reserva) in limites.items()}
 
 
 def construir_cadenas(cfg: dict[str, Any], proveedores: dict[str, Proveedor],
@@ -131,3 +144,11 @@ def construir_cadenas(cfg: dict[str, Any], proveedores: dict[str, Proveedor],
                               familia_xg=cfg["modelo"].get("familia_xg")
                               if cap in (Capacidad.XG, Capacidad.XG_JUGADORES) else None)
     return cadenas
+
+
+def armar(cfg: dict[str, Any], llaves: dict[str, str | None], registrar=None,
+          interruptor: Interruptor | None = None) -> tuple[dict[Capacidad, Cadena], dict[str, Presupuesto]]:
+    """Las cadenas de un proceso y sus presupuestos. Los presupuestos van primero: son los mismos en las cadenas y en los clientes que gastan."""
+    presupuestos = construir_presupuestos(cfg)
+    proveedores = construir_proveedores(cfg, llaves, registrar, presupuestos)
+    return construir_cadenas(cfg, proveedores, presupuestos, interruptor), presupuestos

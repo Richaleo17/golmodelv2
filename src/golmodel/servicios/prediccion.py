@@ -32,7 +32,7 @@ from psycopg.types.json import Jsonb
 
 from golmodel.casas import FILA_MANUAL, PerfilImpuestos, hash_reglas, perfil_activo
 from golmodel.config import cargar_v3
-from golmodel.ingesta.competiciones import compiten, copas_sin_seguir
+from golmodel.ingesta.competiciones import compiten, copas_sin_seguir, es_copa_de
 from golmodel.integracion import beta as modo_beta
 from golmodel.integracion import mercados_extendidos
 from golmodel.modelos import crs as crs_mod
@@ -143,15 +143,19 @@ class Contexto:
     sugerencia_ah: dict | None = None
 
 
-def _copas_a_la_vista(conn, cfg: dict, desde: datetime, hasta: datetime, ahora: datetime) -> bool:
-    """¿Todo partido de copa entre `desde` y `hasta` lo tuvo a la vista una revisión de The Odds API anterior a él y a `ahora`? Cada una
-    (`Pipeline._competiciones_mercado`) trae los partidos de los próximos `recalculo.dias`; con avisos o si falló en alguna
-    competición pudo dejar uno fuera. Que falle una liga con modelo no cambia lo que revisó, aunque deje la etapa en `error`."""
+def _copas_a_la_vista(conn, cfg: dict, liga: str, desde: datetime, hasta: datetime, ahora: datetime) -> bool:
+    """¿Todo partido de las copas de `liga` entre `desde` y `hasta` lo tuvo a la vista una revisión de The Odds API anterior a él y a `ahora`? Cada
+    una (`Pipeline._competiciones_mercado`) trae los partidos de los próximos `recalculo.dias` y dice en `sin_revisar` qué competiciones le faltaron:
+    solo estorban las copas de esa liga. Las guardadas antes de que existiera ese dato no valen si tuvieron cualquier aviso o falla. Que falle una liga
+    con modelo no cambia lo que revisó, aunque deje la etapa en `error`."""
     zona, dias = ZoneInfo(cfg["zona_horaria"]), max(cfg["recalculo"]["dias"]) + 1
-    for r in conn.execute("""SELECT iniciada_en FROM ejecucion_etapas WHERE etapa = 'cuotas' AND estado IN ('ok', 'error') AND iniciada_en BETWEEN %s AND %s
-                               AND resumen -> 'mercado' ? 'resultados' AND resumen -> 'mercado' -> 'avisos' = '[]'
-                               AND coalesce(resumen -> 'mercado' -> 'con_error', '{}') = '{}' ORDER BY iniciada_en""",
+    for r in conn.execute("""SELECT iniciada_en, resumen -> 'mercado' -> 'sin_revisar' AS faltaron FROM ejecucion_etapas
+                             WHERE etapa = 'cuotas' AND estado IN ('ok', 'error') AND iniciada_en BETWEEN %s AND %s AND resumen -> 'mercado' ? 'resultados'
+                               AND (resumen -> 'mercado' ? 'sin_revisar' OR resumen -> 'mercado' -> 'avisos' = '[]'
+                                    AND coalesce(resumen -> 'mercado' -> 'con_error', '{}') = '{}') ORDER BY iniciada_en""",
                           (desde - timedelta(days=dias), ahora)).fetchall():
+        if any(es_copa_de(c, liga, cfg["crs"]["copas"]["ligas"]) for c in r["faltaron"] or ()):
+            continue
         if r["iniciada_en"] > desde:
             return False                                                    # hueco: hasta `desde` alcanzaba la anterior
         alcance = datetime.combine(r["iniciada_en"].astimezone(zona).date() + timedelta(days=dias), datetime.min.time(), timezone.utc)
@@ -193,7 +197,7 @@ def _calendario_crs(conn, cfg: dict, partido: dict, ahora: datetime) -> tuple[pd
         apagadas = {r["clave"] for r in conn.execute("SELECT odds_api_sport_key AS clave FROM ligas WHERE solo_mercado AND NOT activa")}
         if faltan := copas_sin_seguir(liga, cfg, dias, apagadas):
             incompleto = dict.fromkeys(incompleto, f"calendario incompleto: {', '.join(faltan)}")
-        elif _copas_a_la_vista(conn, cfg, desde, hasta, ahora):
+        elif _copas_a_la_vista(conn, cfg, liga, desde, hasta, ahora):
             incompleto = {}
 
     # El mismo partido en las dos fuentes: manda `partidos`, que sabe si se jugó.

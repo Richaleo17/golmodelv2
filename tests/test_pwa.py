@@ -379,7 +379,9 @@ def test_el_js_no_usa_apis_peligrosas_y_cada_ruta_que_llama_existe_en_la_api():
     rutas = [(frozenset(app.methods), app.path) for app in main.app.routes if getattr(app, "methods", None)]
     llamadas = re.findall(r'api\(\s*"(GET|POST)"\s*,\s*"(/[a-z/_]*)', js)
     assert len(llamadas) >= 10
-    for metodo, prefijo in llamadas:
+    leidas = {("GET", x) for x in set(re.findall(r'"(/[a-z][a-z/_]*)', js)) - {x for m, x in llamadas if m == "POST"}}       # las que pasan por `guardado` y `pieza`
+    assert {"/panel/", "/estado", "/nfl/semana", "/nba/semana", "/tenis/semana", "/dashboard", "/parlays/", "/parlays_usuario/", "/aciertos", "/mercados/"} <= {x for _, x in leidas}
+    for metodo, prefijo in [*llamadas, *leidas]:
         raiz = prefijo.rstrip("/")
         assert any(metodo in ms and (p == raiz or p.startswith(raiz + "/")) for ms, p in rutas), (metodo, prefijo)    # contrato PWA ↔ API
 

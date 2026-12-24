@@ -6,7 +6,8 @@ import logging
 import re
 import time
 from collections.abc import Callable, Iterable
-from typing import Any
+from functools import partial
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import httpx
@@ -18,12 +19,17 @@ from golmodel.ingesta.proveedores.base import (
     ErrorTransitorio,
 )
 
-# registrar(proveedor, endpoint, costo, http_status, restante_reportado)
+if TYPE_CHECKING:
+    from golmodel.ingesta.proveedores.presupuesto import Presupuesto
+
+# registrar(proveedor, endpoint, costo, http_status, restante_reportado). http_status 0: la petición salió y no contestaron; None: no salió
 Registrador = Callable[[str, str, int, int | None, int | None], None]
 
 ESPERA_MAX_S = 30.0                                         # lo más que se espera porque un 429 lo pide
 MAX_SALTOS = 20                                             # redirecciones seguidas en una llamada
 NO_SE_ARMA = (UnicodeError, httpx.InvalidURL)               # una llave o una dirección con algo que no se puede enviar
+# No hubo conexión o la petición no se pudo escribir. Con cualquier otro error pudo llegar, y cobrarse, aunque no haya respuesta.
+NO_SALIO = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol, httpx.LocalProtocolError)
 _NOMBRE = r"key|token|auth|secret|passw"                    # así se llaman las cabeceras y los parámetros que llevan una llave
 _ES_LLAVE = re.compile(_NOMBRE, re.I)
 _PARAMETRO = re.compile(rf"([\w-]*(?:{_NOMBRE})[\w-]*=)[^&\s'\"]+", re.I)
@@ -89,12 +95,18 @@ def _mismo_dominio(a: httpx.URL, b: httpx.URL) -> bool:
     return (a.host.removeprefix("www."), a.port) == (b.host.removeprefix("www."), b.port) and b.scheme in ("https", a.scheme)
 
 
-def _recibir(cliente: httpx.Client, peticion: httpx.Request, timeout_s: float, hasta: float) -> httpx.Response | None:
-    """La respuesta completa, o None si se acaba el plazo aunque el proveedor siga mandando: se revisa en cada bloque que llega de la red."""
+def _recibir(cliente: httpx.Client, peticion: httpx.Request, timeout_s: float, hasta: float, salidas: list[httpx.Request]) -> httpx.Response | None:
+    """La respuesta completa, o None si se acaba el plazo aunque el proveedor siga mandando: se revisa en cada bloque que llega de la red.
+    `salidas`: ahí se agrega la petición si salió a la red."""
     if (queda := hasta - time.monotonic()) <= 0:
         return None
     peticion.extensions["timeout"] = httpx.Timeout(min(timeout_s, queda)).as_dict()
-    r, bloques = cliente.send(peticion, stream=True), []
+    salidas.append(peticion)
+    try:
+        r, bloques = cliente.send(peticion, stream=True), []
+    except NO_SALIO:
+        salidas.pop()
+        raise
     with contextlib.closing(r.stream) as red:
         for bloque in red:
             if time.monotonic() >= hasta:
@@ -104,10 +116,11 @@ def _recibir(cliente: httpx.Client, peticion: httpx.Request, timeout_s: float, h
     return r
 
 
-def _enviar(cliente: httpx.Client, peticion: httpx.Request, con_llave: bool, timeout_s: float, hasta: float) -> httpx.Response | None:
+def _enviar(cliente: httpx.Client, peticion: httpx.Request, con_llave: bool, timeout_s: float, hasta: float,
+            salidas: list[httpx.Request]) -> httpx.Response | None:
     """Sigue las redirecciones; con una llave en la petición, solo dentro del mismo dominio. La que no se sigue se devuelve tal cual."""
     for _ in range(MAX_SALTOS + 1):
-        r = _recibir(cliente, peticion, timeout_s, hasta)
+        r = _recibir(cliente, peticion, timeout_s, hasta, salidas)
         if r is None or r.next_request is None or (con_llave and not _mismo_dominio(peticion.url, r.next_request.url)):
             break
         peticion = r.next_request
@@ -133,6 +146,7 @@ class ClienteHTTP:
         reintentos: int = 2,
         espera_base_s: float = 2.0,
         registrar: Registrador = _no_registrar,
+        presupuesto: Presupuesto | None = None,     # de un proveedor con costo o con cupo (R17): cada intento tiene que caber en él
         transport: httpx.BaseTransport | None = None,
         dormir: Callable[[float], None] = time.sleep,
     ):
@@ -142,6 +156,7 @@ class ClienteHTTP:
         self.reintentos = reintentos
         self.espera_base_s = espera_base_s
         self.registrar = registrar
+        self.presupuesto = presupuesto
         self._dormir = dormir
         self._http = _armar(proveedor, lambda: httpx.Client(
             base_url=base_url,
@@ -158,46 +173,59 @@ class ClienteHTTP:
         params: dict[str, Any] | None = None,
         *,
         costo: int | Callable[[httpx.Response], int] = 1,
+        previsto: int | None = None,                # lo que se aparta del presupuesto antes de cada intento; sin decirlo, `costo` (o 1 si depende de la respuesta)
+        para_cierre: bool = False,                  # puede usar la reserva
         restante: Callable[[httpx.Response], int | None] | None = None,
         headers: dict[str, str] | None = None,
+        cuerpo: Any = None,                         # con él es un POST que lo manda como JSON
     ) -> httpx.Response:
         motivo = ""
         hasta = time.monotonic() + self.plazo_total_s
         punto = sin_llaves(ruta, self._secretos)
+        if previsto is None:
+            previsto = 1 if callable(costo) else costo
         for intento in range(self.reintentos + 1):
-            peticion = _armar(self.proveedor, lambda: self._http.build_request("GET", ruta, params=params, headers=headers))
+            peticion = _armar(self.proveedor, lambda: self._http.build_request("GET" if cuerpo is None else "POST", ruta, params=params, headers=headers,
+                                                                              json=cuerpo))
             con_llave = bool(self._secretos or _llaves([*peticion.headers.items(), *peticion.url.params.multi_items()]))
-            r, fallo = _probar(httpx.RequestError, lambda: _enviar(self._http, peticion, con_llave, self.timeout_s, hasta))
+            registrar = partial(self.registrar, self.proveedor, punto) if self.presupuesto is None else \
+                self.presupuesto.apartar(self.registrar, punto, previsto, para_cierre=para_cierre)
+            salidas: list[httpx.Request] = []
+            r, fallo = _probar(httpx.RequestError, lambda: _enviar(self._http, peticion, con_llave, self.timeout_s, hasta, salidas))
             if r is None:                                   # timeout, DNS, conexión, o se acabó el plazo
-                self.registrar(self.proveedor, punto, 0, None, None)
+                registrar(*((previsto, 0) if salidas and self.presupuesto else (0, None)), None)            # pudo cobrarse: cuenta lo previsto
                 motivo = f"red: {fallo or 'plazo agotado'}"
             else:
+                _, ilegible = _probar(httpx.DecodingError, r.read)                      # antes de anotarla: `restante` puede venir en el cuerpo
                 c = costo(r) if callable(costo) else costo
-                self.registrar(self.proveedor, punto, c, r.status_code, restante(r) if restante else None)
+                registrar(c, r.status_code, restante(r) if restante else None)
                 if r.status_code < 400 and r.next_request is None:
-                    _, ilegible = _probar(httpx.DecodingError, r.read)
                     if not ilegible:
                         return r
-                    clase, detalle = ErrorFormato, f": respuesta ilegible ({ilegible})"          # ya se cobró: no se vuelve a pedir
+                    clase, detalle = ErrorFormato, f" en {punto}: respuesta ilegible ({ilegible})"          # ya se cobró: no se vuelve a pedir
                 else:
-                    clase, detalle = ErrorPermanente, ": redirección que no se sigue" if r.next_request else ""
+                    clase, detalle = ErrorPermanente, f" en {punto}" + (": redirección que no se sigue" if r.next_request else "")
                 if r.status_code == 429 or r.status_code >= 500:
                     motivo = f"HTTP {r.status_code}"
-                elif r.status_code in (401, 403):
-                    raise ErrorPlan(self.proveedor, f"HTTP {r.status_code}: llave inválida o fuera del plan")
                 else:
-                    raise clase(self.proveedor, f"HTTP {r.status_code} en {punto}{detalle}")
+                    if r.status_code in (401, 403):
+                        clase, detalle = ErrorPlan, ": llave inválida o fuera del plan"
+                    raise clase(self.proveedor, f"HTTP {r.status_code}{detalle}", r.status_code)
             espera = max(self.espera_base_s * (2**intento), _pide_esperar(r))
             if intento == self.reintentos or time.monotonic() + espera >= hasta:      # el siguiente intento ya no cabe
                 break
             self._dormir(espera)
-        raise ErrorTransitorio(self.proveedor, motivo)
+        raise ErrorTransitorio(self.proveedor, motivo, None if r is None else r.status_code)
 
     def get_json(self, ruta: str, params: dict[str, Any] | None = None, **kw: Any) -> Any:
         cuerpo, fallo = _probar(ValueError, self.get(ruta, params, **kw).json)
         if fallo:
             raise ErrorFormato(self.proveedor, f"JSON inválido en {sin_llaves(ruta, self._secretos)}: {fallo}")
         return cuerpo
+
+    def post_json(self, ruta: str, cuerpo: Any, **kw: Any) -> Any:
+        """Manda `cuerpo` como JSON y devuelve el JSON que contesten, con el mismo registro, presupuesto y errores que `get_json`."""
+        return self.get_json(ruta, cuerpo=cuerpo, **kw)
 
     def cerrar(self) -> None:
         self._http.close()

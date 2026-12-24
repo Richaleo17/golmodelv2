@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from golmodel import db
 from golmodel.api import main
+from golmodel.ingesta.proveedores.anthropic import Anthropic
 from golmodel.modelos import incertidumbre as inc
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import PUSH, probabilidad
@@ -60,6 +61,15 @@ def _respuesta(texto):
     return {"content": [{"type": "text", "text": texto}]}
 
 
+def _leer(imagen, tipo, *, enviar, env):
+    """Como la ruta: con la llave y el modelo del entorno, por la puerta de red. `enviar` recibe el cuerpo y la llave que llegan al otro lado."""
+    def red(peticion):
+        return httpx.Response(200, json=enviar(json.loads(peticion.content), peticion.headers["x-api-key"]))
+    llave = env.get("ANTHROPIC_API_KEY", "").strip()
+    return bo.leer_captura(imagen, tipo, enviar=Anthropic(llave, transport=httpx.MockTransport(red)).http.post_json if llave else None,
+                           modelo=env.get("ANTHROPIC_MODEL", ""))
+
+
 LECTURA_OK = '{"partidos":[{"local":"A","visita":"B","selecciones":[{"mercado_texto":"GANA","seleccion_texto":"A","linea":null,"cuota":1.8}]}],"monto":100,"cuota_total":1.8}'
 
 
@@ -69,12 +79,12 @@ def test_leer_captura_manda_la_imagen_y_el_prompt_con_la_llave_del_entorno_y_par
     def falso(payload, llave):
         visto.update(payload=payload, llave=llave)
         return _respuesta("Aquí tienes:\n" + LECTURA_OK + "\nlisto")                       # texto alrededor: se extrae el JSON
-    r = bo.leer_captura(PNG, "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "  sk-prueba  "})
+    r = _leer(PNG, "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "  sk-prueba  "})
     assert r["partidos"][0]["local"] == "A" and r["cuota_total"] == 1.8
     assert visto["llave"] == "sk-prueba" and visto["payload"]["model"] == bo.MODELO_DEFECTO
     c = visto["payload"]["messages"][0]["content"]
     assert c[0]["type"] == "image" and c[0]["source"]["media_type"] == "image/png" and base64.b64decode(c[0]["source"]["data"]) == PNG and "SOLO un JSON" in c[1]["text"]
-    assert bo.leer_captura(PNG, "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "k", "ANTHROPIC_MODEL": "otro-modelo"}) and visto["payload"]["model"] == "otro-modelo"
+    assert _leer(PNG, "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "k", "ANTHROPIC_MODEL": "otro-modelo"}) and visto["payload"]["model"] == "otro-modelo"
 
 
 @pytest.mark.parametrize("imagen,tipo,env,texto,codigo,fragmento", [
@@ -89,7 +99,7 @@ def test_leer_captura_manda_la_imagen_y_el_prompt_con_la_llave_del_entorno_y_par
 def test_leer_captura_falla_con_mensaje_claro(imagen, tipo, env, texto, codigo, fragmento):
     llamadas = []
     with pytest.raises(bo.ErrorBoleto) as e:
-        bo.leer_captura(imagen, tipo, enviar=lambda p, k: llamadas.append(1) or _respuesta(texto), env=env)
+        _leer(imagen, tipo, enviar=lambda p, k: llamadas.append(1) or _respuesta(texto), env=env)
     assert e.value.codigo == codigo and fragmento in str(e.value)
     if codigo in (503, 422) and ("Formato" in fragmento or "vacía" in fragmento or "pesa" in fragmento or "ANTHROPIC" in fragmento):
         assert not llamadas                                                                       # validaciones ANTES de gastar una llamada a la API
@@ -97,16 +107,15 @@ def test_leer_captura_falla_con_mensaje_claro(imagen, tipo, env, texto, codigo, 
 
 def test_la_llave_nunca_aparece_en_los_mensajes_de_error():
     with pytest.raises(bo.ErrorBoleto) as e:
-        bo.leer_captura(PNG, "image/png", enviar=lambda p, k: _respuesta("nada"), env={"ANTHROPIC_API_KEY": "sk-secreta-123"})
+        _leer(PNG, "image/png", enviar=lambda p, k: _respuesta("nada"), env={"ANTHROPIC_API_KEY": "sk-secreta-123"})
     assert "sk-secreta-123" not in str(e.value)
 
 
-def test_si_no_hay_conexion_el_error_dice_el_tipo_y_no_el_texto_de_la_libreria(monkeypatch):
+def test_si_no_hay_conexion_el_error_dice_el_tipo_y_no_el_texto_de_la_libreria():
     def falla(*a, **kw):
         raise httpx.ConnectError("texto de la librería")
-    monkeypatch.setattr(httpx, "post", falla)
     with pytest.raises(bo.ErrorBoleto, match="ConnectError") as e:
-        bo._enviar_anthropic({}, "k")
+        bo._enviar_anthropic({}, Anthropic("k", transport=httpx.MockTransport(falla)).http.post_json)
     assert e.value.codigo == 502 and "texto de la librería" not in "".join(traceback.format_exception(e.value))
 
 
@@ -509,25 +518,25 @@ def test_leer_captura_en_tramos_manda_todas_las_imagenes_en_una_peticion_y_pide_
     def falso(payload, llave):
         visto["p"] = payload
         return _respuesta(_lectura_json(24))
-    r = bo.leer_captura([PNG, PNG, PNG], "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "k"})
+    r = _leer([PNG, PNG, PNG], "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "k"})
     c = visto["p"]["messages"][0]["content"]
     assert [x["type"] for x in c] == ["image", "image", "image", "text"]                      # los 3 tramos, en orden, y el texto al final
     assert "tramos CONSECUTIVOS" in c[-1]["text"] and "↑" in c[-1]["text"] and "Momio" in c[-1]["text"]
     assert visto["p"]["max_tokens"] == bo.MAX_TOKENS and bo.MAX_TOKENS >= 6000                  # con 1800 un boleto de 24 selecciones se cortaba a la mitad
     assert len(r["partidos"]) == 24 and r["cuota_total"] == 90.51
     with pytest.raises(bo.ErrorBoleto, match="máximo"):
-        bo.leer_captura([PNG] * (bo.MAX_IMAGENES + 1), "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "k"})
+        _leer([PNG] * (bo.MAX_IMAGENES + 1), "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "k"})
     with pytest.raises(bo.ErrorBoleto, match="vacía"):
-        bo.leer_captura([], "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "k"})
+        _leer([], "image/png", enviar=falso, env={"ANTHROPIC_API_KEY": "k"})
 
 
 def test_si_la_respuesta_se_corta_por_longitud_se_dice_la_causa_real_no_intenta_de_nuevo():
     cortada = {"content": [{"type": "text", "text": _lectura_json(24)[:900]}], "stop_reason": "max_tokens"}
     with pytest.raises(bo.ErrorBoleto, match="dos capturas"):
-        bo.leer_captura(PNG, "image/png", enviar=lambda p, k: cortada, env={"ANTHROPIC_API_KEY": "k"})
+        _leer(PNG, "image/png", enviar=lambda p, k: cortada, env={"ANTHROPIC_API_KEY": "k"})
     rota = {"content": [{"type": "text", "text": _lectura_json(3)[:200] + "}"}], "stop_reason": "end_turn"}
     with pytest.raises(bo.ErrorBoleto, match="incompleta"):                                     # un JSON roto SIN corte por longitud: el mensaje de siempre
-        bo.leer_captura(PNG, "image/png", enviar=lambda p, k: rota, env={"ANTHROPIC_API_KEY": "k"})
+        _leer(PNG, "image/png", enviar=lambda p, k: rota, env={"ANTHROPIC_API_KEY": "k"})
 
 
 def test_los_tramos_con_solapamiento_no_duplican_selecciones_ni_partidos():
@@ -688,10 +697,10 @@ def test_en_un_boleto_mixto_cada_bloque_usa_su_cuota(con, cfg):  # noqa: F811
 def test_una_respuesta_cortada_nunca_se_da_por_buena_aunque_el_json_sea_valido_o_no_haya_json():
     valida_pero_cortada = {"content": [{"type": "text", "text": _lectura_json(3)}], "stop_reason": "max_tokens"}
     with pytest.raises(bo.ErrorBoleto, match="dos capturas"):                                           # podrían faltar filas: no se analiza un boleto incompleto
-        bo.leer_captura(PNG, "image/png", enviar=lambda p, k: valida_pero_cortada, env={"ANTHROPIC_API_KEY": "k"})
+        _leer(PNG, "image/png", enviar=lambda p, k: valida_pero_cortada, env={"ANTHROPIC_API_KEY": "k"})
     sin_llaves = {"content": [{"type": "text", "text": "Voy a leer el boleto"}], "stop_reason": "max_tokens"}
     with pytest.raises(bo.ErrorBoleto, match="dos capturas"):
-        bo.leer_captura(PNG, "image/png", enviar=lambda p, k: sin_llaves, env={"ANTHROPIC_API_KEY": "k"})
+        _leer(PNG, "image/png", enviar=lambda p, k: sin_llaves, env={"ANTHROPIC_API_KEY": "k"})
 
 
 def test_la_api_acepta_un_boleto_de_25_selecciones(api):

@@ -360,7 +360,8 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
                        "tipo": "nfl_gana", "jugada": f"Gana {NOMBRES.get(eq, eq)}",
                        "detalle": "gana el juego (moneyline, incluye tiempo extra)" + ("" if lado == "local" else " · de visita"),
                        "p": p, "cuota_justa": cuota_justa(p), "cuota_min": (1 + u) / p, "confianza": None,
-                       "fuente": "modelo NFL + Las Vegas" if h2h else "modelo NFL (sin cuota)",
+                       "fuente": "modelo NFL + Las Vegas" if h2h else "modelo NFL (sin cuota)", "origen": "mercado" if h2h else "modelo",
+                       "origen_texto": f"mercado {1 - alfa:.0%} · modelo {alfa:.0%}" if h2h else "modelo propio",
                        "cuota": h2h[lado]["cuota"] if h2h else None})
         cuotas = _ultimas_cuotas(conn, j["juego_id"])
         sp, tt = _mercado(cuotas, "spreads", casas), _mercado(cuotas, "totals", casas)
@@ -373,5 +374,6 @@ def piernas_parlay(conn, cfg: dict, ahora: datetime, hasta: datetime, p_min: flo
                                  NOMBRES.get(j["visitante"], j["visitante"]), -float(linea_sp)):
             if r["p"] >= p_min:
                 salida.append({**base, "tipo": f"nfl_{r['tipo']}", "jugada": r["jugada"], "detalle": r["detalle"], "p": r["p"],
-                               "cuota_justa": r["cuota_justa"], "cuota_min": (1 + u) / r["p"], "cuota": None, "fuente": "línea de Las Vegas"})
+                               "cuota_justa": r["cuota_justa"], "cuota_min": (1 + u) / r["p"], "cuota": None, "fuente": "línea de Las Vegas",
+                               "origen": r["origen"], "origen_texto": r["origen_texto"]})
     return salida

@@ -130,12 +130,25 @@ class OddsApi(Proveedor):
     def costo_estimado(self, s: Solicitud) -> int:
         if s.capacidad is Capacidad.FIXTURES:
             return 0     # VERIFICAR EN DOCUMENTACIÓN: /events no consume créditos (el contador real lo confirma)
+        return self._por_cuotas
+
+    @property
+    def _por_cuotas(self) -> int:
+        """Lo que cuesta una consulta de /odds."""
         return len(self.regiones) * len(self.mercados)
 
-    @staticmethod
-    def _costo(r) -> int:
-        v = r.headers.get("x-requests-last")
-        return int(v) if v and v.isdigit() else 0
+    def consultar(self, ruta: str, params: dict[str, Any], *, previsto: int, para_cierre: bool = False) -> Any:
+        """Toda petición a The Odds API. `previsto`: los créditos que debe costar; se anotan los que diga la respuesta o, si contestó bien sin decirlo,
+        los previstos."""
+        def costo(r) -> int:
+            v = r.headers.get("x-requests-last")
+            return int(v) if v and v.isdigit() else previsto if r.status_code < 400 else 0
+        return self.http.get_json(ruta, {"apiKey": self.api_key, **params}, costo=costo, previsto=previsto, para_cierre=para_cierre, restante=self._restante)
+
+    def exigir(self, creditos: int) -> None:
+        """`SinPresupuesto` si esos créditos ya no caben fuera de la reserva de los cierres. No pide nada."""
+        if self.http.presupuesto is not None:
+            self.http.presupuesto.exigir(creditos)
 
     @staticmethod
     def _restante(r):
@@ -148,7 +161,7 @@ class OddsApi(Proveedor):
     # --- competiciones sin modelo (solo mercado): descubrimiento gratis y cuotas por clave de deporte ---
     def deportes_futbol(self) -> list[dict]:
         """GET /v4/sports (no consume créditos): deportes de fútbol activos [{key, title, active}]."""
-        cuerpo = self.http.get_json("/v4/sports", {"apiKey": self.api_key}, costo=self._costo, restante=self._restante)
+        cuerpo = self.consultar("/v4/sports", {}, previsto=0)
         if not isinstance(cuerpo, list):
             raise ErrorFormato("odds_api", "se esperaba una lista de deportes")
         futbol = [d for d in cuerpo if str(d.get("key", "")).startswith("soccer_") and d.get("active")]
@@ -157,23 +170,20 @@ class OddsApi(Proveedor):
 
     def eventos_deporte(self, clave: str, hasta: date | datetime) -> list[PartidoExterno]:
         """Calendario por clave de deporte (/events, sin cuotas)."""
-        params = {"apiKey": self.api_key, "dateFormat": "iso", "commenceTimeTo": _fin(hasta)}
-        return parse_calendario(self.http.get_json(f"/v4/sports/{clave}/events", params, costo=self._costo,
-                                                   restante=self._restante), clave)
+        return parse_calendario(self.consultar(f"/v4/sports/{clave}/events", {"dateFormat": "iso", "commenceTimeTo": _fin(hasta)}, previsto=0), clave)
 
     def cuotas_deporte(self, clave: str, hasta: date | datetime) -> list[CuotaExterna]:
         params: dict[str, Any] = {
-            "apiKey": self.api_key, "regions": ",".join(self.regiones), "markets": ",".join(self.mercados),
+            "regions": ",".join(self.regiones), "markets": ",".join(self.mercados),
             "oddsFormat": "decimal", "dateFormat": "iso",
             "commenceTimeTo": _fin(hasta)}
-        cuerpo = self.http.get_json(f"/v4/sports/{clave}/odds", params, costo=self._costo, restante=self._restante)
+        cuerpo = self.consultar(f"/v4/sports/{clave}/odds", params, previsto=self._por_cuotas)
         return parse_eventos(cuerpo, "actual", observada_en=datetime.now(timezone.utc))
 
     def resultados_deporte(self, clave: str, dias: int = 3) -> list[PartidoExterno]:
         """GET /v4/sports/{clave}/scores?daysFrom=N (2 créditos): partidos TERMINADOS de los últimos N días (máx. 3).
         Así las competiciones solo-mercado (selecciones) dejan de quedarse en «programado» y el modelo aprende del resultado."""
-        cuerpo = self.http.get_json(f"/v4/sports/{clave}/scores", {"apiKey": self.api_key, "daysFrom": max(1, min(int(dias), 3)),
-                                                                   "dateFormat": "iso"}, costo=self._costo, restante=self._restante)
+        cuerpo = self.consultar(f"/v4/sports/{clave}/scores", {"daysFrom": max(1, min(int(dias), 3)), "dateFormat": "iso"}, previsto=2)
         return parse_resultados(cuerpo, clave)
 
     def obtener(self, s: Solicitud) -> list[Any]:
@@ -183,14 +193,12 @@ class OddsApi(Proveedor):
             return []                    # la liga no está en The Odds API: la cadena usa el siguiente proveedor
         if s.capacidad is Capacidad.FIXTURES:
             # Solo partidos por venir; la consulta registra su costo real según el header del proveedor.
-            params = {"apiKey": self.api_key, "dateFormat": "iso"}
+            params = {"dateFormat": "iso"}
             if s.hasta:
                 params["commenceTimeTo"] = _fin(s.fin or s.hasta)
-            cuerpo = self.http.get_json(f"/v4/sports/{clave}/events", params,
-                                        costo=self._costo, restante=self._restante)
-            return parse_calendario(cuerpo, s.liga)
+            return parse_calendario(self.consultar(f"/v4/sports/{clave}/events", params, previsto=0), s.liga)
         params: dict[str, Any] = {
-            "apiKey": self.api_key, "regions": ",".join(self.regiones),
+            "regions": ",".join(self.regiones),
             "markets": ",".join(self.mercados), "oddsFormat": "decimal", "dateFormat": "iso",
         }
         if s.desde:
@@ -199,7 +207,6 @@ class OddsApi(Proveedor):
             params["commenceTimeTo"] = _fin(s.fin or s.hasta)
         if s.ids_partido.get(self.nombre):
             params["eventIds"] = s.ids_partido[self.nombre]
-        cuerpo = self.http.get_json(f"/v4/sports/{clave}/odds", params,
-                                    costo=self._costo, restante=self._restante)
+        cuerpo = self.consultar(f"/v4/sports/{clave}/odds", params, previsto=self._por_cuotas, para_cierre=s.para_cierre)
         tipo = "cierre" if s.capacidad is Capacidad.CUOTAS_CIERRE else "actual"
         return parse_eventos(cuerpo, tipo, observada_en=ahora)

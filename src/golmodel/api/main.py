@@ -25,6 +25,8 @@ from golmodel.api import lector, rutas, seguridad
 from golmodel.casas import FILA_MANUAL
 from golmodel.config import cargar_v3, config
 from golmodel.ingesta.pipeline import ETAPAS
+from golmodel.ingesta.proveedores.base import ErrorProveedor
+from golmodel.ingesta.proveedores.registro import cliente_de_pago
 from golmodel.jobs import automatico, trabajos
 from golmodel.jobs.servicio import Servicio as ServicioBase
 from golmodel.modelos.mercados import CONDICIONES
@@ -572,8 +574,10 @@ def post_catalogo_alias(a: AliasManual, request: Request, conn=Depends(conexion)
 
 
 @app.post("/boleto/leer")
-def post_boleto_leer(b: LeerBoleto, s: Servicio = Depends(servicio), conn=Depends(conexion)):
-    """Lee la captura de un boleto (Anthropic) y la empareja con los partidos programados. Devuelve lo leído para que el usuario lo CONFIRME antes de analizar."""
+def post_boleto_leer(b: LeerBoleto, s: Servicio = Depends(servicio)):
+    """Lee la captura de un boleto (Anthropic) y la empareja con los partidos programados. Devuelve lo leído para que el usuario lo CONFIRME antes de analizar.
+
+    La conexión de la petición se abre después de leer: la lectura puede tardar minutos."""
     import base64
     crudas = b.imagenes_base64 if b.imagenes_base64 else ([b.imagen_base64] if b.imagen_base64 else [])
     if not crudas:
@@ -585,10 +589,15 @@ def post_boleto_leer(b: LeerBoleto, s: Servicio = Depends(servicio), conn=Depend
     except ValueError:                                                           # incluye binascii.Error
         raise HTTPException(422, "La imagen no llegó bien codificada.")
     try:
-        lectura = boleto.leer_captura(imagenes, b.media_type)
+        cliente = cliente_de_pago("anthropic", s.cfg, {"ANTHROPIC_API_KEY": os.environ.get("ANTHROPIC_API_KEY", "").strip()}, registrar=s.registrador)
+        lectura = boleto.leer_captura(imagenes, b.media_type, enviar=cliente.http.post_json if cliente else None,
+                                      modelo=os.environ.get("ANTHROPIC_MODEL", "").strip())
     except boleto.ErrorBoleto as e:
         raise HTTPException(e.codigo, str(e))
-    return {"lectura": lectura, **boleto.resolver(conn, s.reloj(), ZoneInfo(s.cfg["zona_horaria"]), lectura)}
+    except ErrorProveedor:                                                       # la llave trae algo que no se puede enviar
+        raise HTTPException(502, "La llave de Anthropic (ANTHROPIC_API_KEY) no es válida: revisa que esté bien copiada.") from None
+    with contextlib.contextmanager(conexion)(s) as conn:
+        return {"lectura": lectura, **boleto.resolver(conn, s.reloj(), ZoneInfo(s.cfg["zona_horaria"]), lectura)}
 
 
 @app.post("/boleto/analizar")

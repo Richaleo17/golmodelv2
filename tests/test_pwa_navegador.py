@@ -62,9 +62,13 @@ class Servidor:
 
 
 def _correr(url, modo, salida, dia="", beta=""):
+    return _node(SCRIPT, url, modo, str(salida), ADMIN, LECTOR, dia, beta)
+
+
+def _node(guion, *args):
     env = {**os.environ, "NODE_PATH": subprocess.run([NODE, "-e", "console.log(require.resolve('playwright').split('node_modules')[0]+'node_modules')"],
                                                      capture_output=True, text=True).stdout.strip()}
-    r = subprocess.run([NODE, str(SCRIPT), url, modo, str(salida), ADMIN, LECTOR, dia, beta], capture_output=True, text=True, timeout=240, env=env)
+    r = subprocess.run([NODE, str(guion), *args], capture_output=True, text=True, timeout=240, env=env)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -109,4 +113,15 @@ def test_pwa_en_navegador_movil_con_la_api_real_y_el_banner_beta(claves, tmp_pat
         main._servicio = None
     assert rc == 0, salida
     # El banner Beta salió de «Qué meter» con el ticket V3 (decisión 2026-11-13 c); aquí se verifica la app completa con la API real.
+    assert "TODO OK" in salida and "✗" not in salida
+
+
+def test_cache_caduca_y_encabezado_avanza(claves):
+    """Con reloj falso: lo guardado se vuelve a pedir a los 5 min, el encabezado avanza solo y al volver de segundo plano, y sin señal no se borra nada.
+    Lo mismo, sin navegador, en tests/test_pwa_sin_navegador.py."""
+    from golmodel.api import main
+    puerto = _puerto_libre()
+    with Servidor(main.app, puerto):
+        rc, salida = _node(RAIZ / "scripts" / "pwa_frescura.js", f"http://127.0.0.1:{puerto}", ADMIN)
+    assert rc == 0, salida
     assert "TODO OK" in salida and "✗" not in salida

@@ -23,6 +23,12 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
 - **Liga sin base suficiente:** si en los últimos 12 meses jugó menos de `modelo.densidad_min` partidos por equipo, no entra al
   ajuste (`servicios/modelo.py::reajustar`) y no tiene `p_modelo` ni predicción nueva. Cuáles son se guarda con la versión del
   modelo (`sin_base`) y se avisa en la cobertura por liga (`servicios/vistas.py::cobertura_ligas`).
+- **Ligas aparte** (`modelo.ligas_aparte`): es el mismo modelo con los mismos hiperparámetros, pero se ajustan después de las demás y con
+  sus parámetros globales fijos, así que no les mueven nada (`servicios/modelo.py::reajustar`). La calibración semanal no las recorre.
+- **Liga aparte con hueco:** si le faltan más marcadores ya jugados de los que admite `modelo.hueco` (`repositorio.py::huecos`), no entra al
+  ajuste ni tiene predicción nueva hasta que `resultados_xg` los llena con el CSV de football-data. Se guarda en `con_hueco`. El hueco no se cierra
+  con un archivo atrasado ni con nombres sin reconocer; los que ni el archivo ni ESPN tienen en su fecha pasan a `pospuesto`, con aviso
+  (`ingesta/pipeline.py::_llenar_hueco`). El motivo por liga queda en `huecos_pendientes`, en el resumen de la etapa.
 - **Selecciones nacionales: ahí no manda solo el mercado.** Si el modelo propio de selecciones tiene historial de los dos
   equipos, la p de decisión mezcla con un α fijo, `selecciones_modelo.alpha` (0.35 en `config/config.yaml`), que no está
   calibrado (`servicios/prediccion.py::construir_mercado`). Es una excepción conocida de R32. En las demás competiciones
@@ -83,7 +89,7 @@ comprueban las pruebas de cada calibrador.
 | R29 · escribe su propia fórmula de EV, cuota mínima, stake o ganancia | `servicios/liquidacion.py`, `integracion/mercados_extendidos.py`, `integracion/sonadoras.py`, `motor/tickets.py`, `motor/sonadoras.py`, `motor/sonadoras_analiticas.py`, `cerebro2/riesgo.py`, `cerebro2/metacalibracion.py`, `motor_nfl/servicio.py`, `motor_nba/servicio.py`, `motor_tenis/servicio.py` |
 | R30 · leen `mercado.casa_ejecucion`, la casa fija que se retira | `servicios/prediccion.py`, `servicios/sugerencias.py`, `servicios/vistas.py`, `integracion/candidatas.py`, `integracion/mercados_extendidos.py` |
 | R32 · los elige el código en cada calibración | α de clubes (`servicios/modelo.py::calibrar_alpha`), ξ y `w_xg` (`servicios/modelo.py::calibrar`), Elo (`modelos/elo_clubes.py`) |
-| R32 · valores fijos de `config/config.yaml`, puestos antes de esta norma | α de selecciones nacionales (`selecciones_modelo.alpha`) y los demás coeficientes de `selecciones_modelo`; `modelo.xg_tiros`; la regularización (`modelo.l2_lambda_inicial`, `modelo.l2_ascendidos` y las claves `l2` de cada modelo); `mercado.metodo_devig`; `corners`, `tarjetas` y `props`; `factores_partido`, `nfl` y `tenis` |
+| R32 · valores fijos de `config/config.yaml`, puestos antes de esta norma | α de selecciones nacionales (`selecciones_modelo.alpha`) y los demás coeficientes de `selecciones_modelo`; `modelo.xg_tiros`; la regularización (`modelo.l2_lambda_inicial`, `modelo.l2_ascendidos` y las claves `l2` de cada modelo); `mercado.metodo_devig`; `corners` (menos `corners.l2`, que pasó su prueba: `docs/prerregistro_corners_tarjetas.md`), `tarjetas` y `props`; `factores_partido`, `nfl` y `tenis` |
 
 ## El recorrido
 
