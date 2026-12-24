@@ -112,3 +112,91 @@ def test_discrepancia_por_pocos_datos_no_acusa_al_favorito():
     assert s.riesgo_del_favorito(dudoso, CFG) is None
     con_datos = _info(p_fav_modelo=0.57, p_fav_mercado=0.78, gana={**_info()["gana"], "p": 0.78}, peso_min=40.0)
     assert "más débil que el mercado" in " ".join(s.riesgo_del_favorito(con_datos, CFG)["razones"])
+
+
+# ------------------------------------------------------------------ alineación y bajas
+
+ALINEACION = {"estado": "publicada", "nivel": "alto", "aviso": "Faltan titulares habituales — Local: Uno (fuera de la convocatoria)"}
+PREVIO = {"estado": "pendiente", "nivel": "medio", "aviso": "Bajas probables (aún sin alineación) — Visitante: Dos (lesión)"}
+
+
+@pytest.fixture
+def panel_de(monkeypatch):
+    """`panel_de({partido: alineación}, max_mejores=…)`: el panel de dos partidos con 5.3 de respaldo. El 1 tiene las jugadas un poco más probables que el 2."""
+    from datetime import datetime, timedelta, timezone
+
+    import pandas as pd
+
+    from golmodel.modelos.matriz import matriz_marcadores
+    from golmodel.servicios import alineaciones
+    from tests.test_panel_valores import ZONA, _Conn, _Filas, _partido
+
+    ahora = datetime(2026, 11, 8, 15, 0, tzinfo=timezone.utc)
+    lam = {1: (1.90, 0.90), 2: (1.85, 0.92)}
+    filas = [_partido(partido_id=k, local=f"Local {k}", visitante=f"Visita {k}", inicio=ahora + timedelta(hours=5), liga_id=1, arbitro=None,
+                      prediccion_id=k, version_id=None, crs_alerta="MEDIA", ajuste_local=-0.1, lambda_mercado_local=a, lambda_mercado_visitante=b, rho=-0.05,
+                      matriz=matriz_marcadores(a, b, -0.05).aplanada()) for k, (a, b) in lam.items()]
+
+    class Conn(_Conn):
+        def transaction(self):
+            import contextlib
+            return contextlib.nullcontext()
+
+        def execute(self, sql, params=None):
+            if "FROM predicciones_seleccion" not in sql:
+                return _Filas()
+            return _Filas({"prediccion_id": k, "seleccion": sel, "p_modelo": p, "p_mercado": p, "p_adj": p, "alpha": 0.0, "alpha_calibrado": True,
+                           "p_mercado_consenso": True} for k in lam for sel, p in (("1X2:1", 0.60), ("1X2:X", 0.24), ("1X2:2", 0.16)))
+
+    monkeypatch.setattr(s, "_cargar", lambda conn, d: [dict(f) for f in filas])
+    monkeypatch.setattr(s, "panel_v3", lambda conn, d, zona: None)
+    monkeypatch.setattr(s, "_escudos", lambda conn, partidos, filas: None)
+    monkeypatch.setattr(s.repo, "tiene_tabla", lambda conn, nombre: nombre == "plantilla_jugadores")
+    monkeypatch.setattr(s.repo, "cuotas_vigentes", lambda conn, pid: pd.DataFrame())
+
+    def armar(alineacion: dict, con_analisis: bool = True, **cs):
+        def analizar(conn, pid, ahora):
+            if not con_analisis:
+                raise RuntimeError("sin alineaciones")
+            return alineacion.get(pid, {"estado": "sin_datos"})
+        monkeypatch.setattr(alineaciones, "analizar", analizar)
+        return s.panel(Conn(), CFG | {"sugerencias": CS | cs}, filas[0]["inicio"].astimezone(ZONA).date(), ahora)
+    return armar
+
+
+def _tarjeta(pan, pid):
+    return next(p for p in pan["partidos"] if p["partido_id"] == pid)
+
+
+@pytest.mark.parametrize("al, rebaja", [(ALINEACION, 1.0), (PREVIO, 0.5)])
+def test_rebaja_por_alineacion_llega_a_piernas_y_mejores(panel_de, al, rebaja):
+    antes, pan = panel_de({}), panel_de({1: al})
+    uno, dos = _tarjeta(pan, 1), _tarjeta(pan, 2)
+    previa = _tarjeta(antes, 1)
+    minimo = CS["confianza_min_segura"]
+    assert round(previa["confianza"] - rebaja, 1) == uno["confianza"] < minimo <= previa["confianza"]
+    assert "segura" in {j["categoria"] for j in previa["jugadas"]}
+
+    assert uno["jugadas"] and {j["confianza"] for j in uno["jugadas"]} == {uno["confianza"]}           # las piernas, la de su tarjeta
+    assert "segura" not in {j["categoria"] for j in uno["jugadas"]}
+    for j in uno["jugadas"]:
+        assert j["categoria"] == s._categoria(j["p"], uno["confianza"], CS) and j["puntaje"] == s._puntaje(j["p"], uno["confianza"])
+        assert j["razones"][-1] == al["aviso"]                                                          # y dicen por qué bajó
+    de = {x["partido_id"]: x for x in pan["mejores"]}
+    assert de[1]["confianza"] == uno["confianza"] and de[1]["categoria"] != "segura" and de[2]["confianza"] == dos["confianza"]
+    assert [x["partido_id"] for x in antes["mejores"]] == [1, 2] and [x["partido_id"] for x in pan["mejores"]] == [2, 1]
+    assert [x["partido_id"] for x in panel_de({1: al}, max_mejores=1)["mejores"]] == [2]                # con un solo lugar, entra el otro
+
+    # lo demás no se mueve: ni qué jugadas son, ni su probabilidad, ni su cuota, ni el otro partido
+    mueve = {"confianza", "categoria", "puntaje", "razones"}
+    assert [{k: v for k, v in j.items() if k not in mueve} for j in uno["jugadas"]] == [{k: v for k, v in j.items() if k not in mueve} for j in previa["jugadas"]]
+    assert dos == _tarjeta(antes, 2) and uno["mercados"] == previa["mercados"]
+
+
+@pytest.mark.parametrize("al", [{"estado": "publicada", "nivel": "bajo", "aviso": "Alineación publicada: están los titulares habituales."},
+                                {"estado": "pendiente"}, {"estado": "sin_datos"}])
+def test_sin_titulares_fuera_el_panel_queda_igual(panel_de, al):
+    antes, pan = panel_de({}), panel_de({1: al, 2: al})
+    for p in pan["partidos"]:
+        p.pop("alineacion", None)
+    assert pan == antes == panel_de({}, con_analisis=False)

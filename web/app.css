@@ -16,6 +16,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:8px;pad
 .logo{display:flex;align-items:center;gap:10px;min-width:0}
 h1{margin:0;font:900 25px/1 var(--disp);letter-spacing:.03em;text-transform:uppercase}
 .sub{font:400 9.5px/1.35 var(--mono);color:var(--muted);letter-spacing:.07em}
+.sub.viejo{color:#f6d98c}
 .der{display:flex;align-items:center;gap:8px}
 
 .btn{background:var(--panel-solid);border:1px solid var(--line-3);border-radius:8px;padding:10px 14px;min-height:44px;color:var(--text);letter-spacing:.03em}

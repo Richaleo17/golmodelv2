@@ -21,7 +21,8 @@ FOTO = {"700 / img.width", "1100 / img.width", "img.width * k", "img.height * k"
 AVANCE = {"100 * hechas / et.length", "c.usado / c.limite"}
 # Conteos y promedios de aciertos del Dashboard: no son dinero, pero también tienen que llegar hechos (objetivo). Solo se encoge.
 PENDIENTES = {"conDato.reduce(…) / conDato.length", "m.aciertos_esperados / m.partidos", "c.pct_real * c.partidos"}
-CUENTAS = PERMITIDOS | DIBUJO | FOTO | AVANCE | PENDIENTES
+RELOJ = {"(Date.now(…) - t) / 60000", "min / 60", "min / 1440"}                   # la edad de un dato: minutos, horas y días
+CUENTAS = PERMITIDOS | DIBUJO | FOTO | AVANCE | RELOJ | PENDIENTES
 _DINERO = re.compile(r"cuota|momio|pago|ganancia|stake|just[ao]|monto|premio|cobr", re.I)
 
 

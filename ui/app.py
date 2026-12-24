@@ -646,12 +646,29 @@ def tarjeta_diario(p: dict) -> str:
           f'{esc(p["visitante"])} <span class="forma">{html_forma(p["forma"]["visitante"])}</span><br>'
           f'Ventaja del favorito +{100 * g["margen"]:.0f} pts sobre {esc(g["rival"])} · Más de 2.5: {p["over25"]:.0%} · '
           f'Ambos anotan: {p["btts"]:.0%} · Goles esperados {ge["local"]:.1f}–{ge["visitante"]:.1f}</div>')
+    if p.get("factores"):
+        h += f'<div class="meta">🏔️ {"<br>".join(esc(x) for x in p["factores"])}</div>'
     if p.get("rompe"):
         h += f'<div class="rompe">💥 {esc("; ".join(p["rompe"]["razones"]))}</div>'
+    h += avisos_alineacion(p)
     if p["jugadas"]:
         j = p["jugadas"][0]
         h += (f'<div class="jug">🎯 {esc(j["jugada"])} · {j["p"]:.0%} · {texto_cuota_min(j)}</div>')
     return h + "</div>"
+
+
+def avisos_alineacion(p: dict) -> str:
+    """Titulares que faltan y bajas probables, como los dice la PWA: explican por qué bajó el respaldo de los datos."""
+    al = p.get("alineacion") or {}
+    if al.get("estado") == "publicada":
+        mal = al.get("nivel") in ("medio", "alto")
+        local, visita = ((al.get(lado) or {}).get("formacion") for lado in ("local", "visitante"))
+        return (f'<div class="{"rompe" if mal else "meta"}">{"⚠️" if mal else "✅"} {esc(al["aviso"])}'
+                + (f' <small>({esc(local)} · {esc(visita or "")})</small>' if local else "") + "</div>")
+    if al.get("estado") == "pendiente" and p.get("estado") == "programado":
+        return ((f'<div class="rompe">⚠️ {esc(al["aviso"])}</div>' if al.get("aviso") else "")
+                + '<div class="meta">🕐 Alineación aún no publicada: se revisa sola desde ~100 min antes.</div>')
+    return ""
 
 
 def texto_cuota_min(x: dict) -> str:

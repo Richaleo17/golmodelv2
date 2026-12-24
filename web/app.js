@@ -12,6 +12,9 @@ const momioAm = (m) => (m == null ? "—" : `${m > 0 ? "+" : "−"}${Math.abs(m)
 const momioMin = (x) => momioAm(x.momio_min);
 const cuotaMin = (x) => (x.cuota_min_mostrar == null ? "—" : `${num(x.cuota_min_mostrar)} <small class="meta">(${momioMin(x)})${x.cuota_min_estimada ? " estimada" : ""}</small>`);
 const cuotaAm = (d, m) => (d == null ? "—" : `${num(d)} <small class="meta">(${momioAm(m)})</small>`);
+/* Los minutos que tiene lo que llegó en el instante `t`, y cómo se dice una edad (igual que el servidor: servicios/frescura.py::hace). */
+const minutosDesde = (t) => Math.max(0, Math.floor((Date.now() - t) / 60000));
+const hace = (min) => "hace " + (min < 90 ? `${min} min` : min < 2880 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} días`);
 const hoyMX = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
 /* Escudos (ESPN). La URL se arma aquí con un patrón fijo y solo un número o una abreviatura validados: nunca HTML ni URLs del
    servidor. Se pintan como fondo de un <span>, no como <img>. */
@@ -32,23 +35,34 @@ const colorP = (p) => (p >= 0.65 ? "var(--hi)" : p >= 0.45 ? "var(--mid)" : "var
 const TOKEN = "golmodel.token";
 const LIGAS = { LL: "LaLiga", L1: "Ligue 1", MX1: "Liga MX", MXF: "Liga MX Femenil", MLS: "MLS", BR1: "Brasileirão", POR: "Primeira Liga" };
 
-const S = { rol: "admin", modo: "login", dia: hoyMX(), vista: "hoy", deporte: "futbol", ptab: "boletos", tenisTour: "atp", tenisCat: "", tenisTorneo: "", tenisDia: "", cache: {}, ligasOff: new Set(), q: "", orden: "Hora", fLiga: "", fEstado: "todos", fPmin: 0, montoSon: null, rango: 3, dvista: "tarjetas", rkMercado: "ganador", rkLiga: "", boleto: null, sa: { min: 20, max: 50 } };
+const S = { rol: "admin", modo: "login", dia: hoyMX(), vista: "hoy", deporte: "futbol", ptab: "boletos", tenisTour: "atp", tenisCat: "", tenisTorneo: "", tenisDia: "", cache: {}, ligasOff: new Set(), q: "", orden: "Hora", fLiga: "", fEstado: "todos", fPmin: 0, montoSon: null, rango: 3, dvista: "tarjetas", rkMercado: "ganador", rkLiga: "", boleto: null, sa: { min: 20, max: 50 },
+  estado: null, listo: false, pintado: null, turno: null, tocando: false, faltan: [], cambio: 0, codigo: null };
 
 // ------------------------------------------------------------------ API
-async function api(metodo, ruta, cuerpo) {
+/* Lo que contesta el servidor cuando esa sesión ya se cerró no le llega a nadie: quien lo pidió se queda esperando. */
+async function api(metodo, ruta, cuerpo, corta) {
+  const sesion = S.cache, r = await llama(metodo, ruta, cuerpo, corta, () => sesion === S.cache);
+  return r || new Promise(() => {});
+}
+
+async function llama(metodo, ruta, cuerpo, corta, sigue) {
   const h = {};
   const t = localStorage.getItem(TOKEN);
   if (t) h.Authorization = "Bearer " + t;
   if (cuerpo !== undefined) h["Content-Type"] = "application/json";
   let r;
   try {
-    r = await fetch(ruta, { method: metodo, headers: h, body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined });
+    r = await fetch(ruta, { method: metodo, headers: h, body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined, signal: corta });
   } catch (e) {
-    return { ok: false, error: "Sin conexión con el servidor. ¿Está encendida la computadora y en la misma red?" };
+    return sigue() && { ok: false, error: "Sin conexión con el servidor. ¿Está encendida la computadora y en la misma red?" };
   }
-  if (r.status === 401 && ruta !== "/auth/login") { cerrarSesion("Tu sesión venció. Vuelve a entrar."); return { ok: false, status: 401, error: "Sesión vencida." }; }
   let d = null;
   try { d = await r.json(); } catch (e) { /* sin cuerpo JSON */ }
+  if (!sigue()) return null;
+  if (r.status === 401 && ruta !== "/auth/login") {
+    if (!$("#app").hidden) cerrarSesion("Tu sesión venció. Vuelve a entrar.");      // en la pantalla de entrada ya no hay sesión que cerrar
+    return { ok: false, status: 401, error: "Sesión vencida." };
+  }
   if (r.status === 403 && d && d.sesion === "cerrada") {                    // bloqueo, código nuevo o código vencido: la API dice qué pasó y qué hacer
     cerrarSesion(String(d.detail));
     return { ok: false, status: 403, error: d.detail };
@@ -74,7 +88,7 @@ function mostrarLogin(msg) {
 
 function cerrarSesion(msg) {
   localStorage.removeItem(TOKEN);
-  S.cache = {};
+  Object.assign(S, { cache: {}, estado: null, pintado: null, turno: null, faltan: [], codigo: null });
   mostrarLogin(msg);
 }
 
@@ -88,8 +102,18 @@ async function iniciar() {
   $("#dia-ant").addEventListener("click", () => cambiarDia(sumarDias(S.dia, -1)));
   $("#dia-sig").addEventListener("click", () => cambiarDia(sumarDias(S.dia, 1)));
   $("#dia-hoy").addEventListener("click", () => cambiarDia(hoyMX()));
-  const est = await api("GET", "/auth/estado");
+  setInterval(() => alDia(false), 60000);
+  document.addEventListener("visibilitychange", () => alDia(true));
+  window.addEventListener("online", () => alDia(true, true));
+  arrancar();
+}
+
+/* Pregunta cómo se entra. Si no contesta, `alDia` lo repite. */
+async function arrancar() {
+  const est = await guardado("/auth/estado");
+  if (S.listo) return;
   if (!est.ok) return mostrarLogin(est.error);
+  S.listo = true;
   S.modo = est.data.modo;
   if (S.modo === "abierto") { S.rol = "admin"; return entrar(); }
   if (S.modo !== "login") {
@@ -113,13 +137,14 @@ async function entrarConClave(ev) {
 }
 
 function entrar() {
+  S.listo = true;
   $("#login").hidden = true;
   $("#app").hidden = false;
   $("#chip-rol").hidden = S.rol === "admin";
   $("#dia").value = S.dia;
   $("#salir").hidden = S.modo === "abierto";
+  if (toca("/estado", true)) pide("/estado");
   render();
-  refrescarEstado();
 }
 
 // ------------------------------------------------------------------ navegación
@@ -148,6 +173,14 @@ function ir(v) {
   window.scrollTo({ top: 0 });
 }
 
+function vistaActual() {
+  const f = { hoy: vHoy, dashboard: vDashboard, parlays: vParlays, cuotas: vCuotas, datos: vDatos }[S.vista] || vHoy;
+  return f();
+}
+
+/* Lo que distingue a una pantalla de otra. Un filtro o el rango de días no la cambian. */
+const pantalla = () => [S.vista, S.deporte, S.ptab, S.dia].join();
+
 async function render() {
   $$("#nav button").forEach((b) => (b.dataset.v === S.vista ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   const fb = $(".fechabar");
@@ -158,35 +191,234 @@ async function render() {
     dep.hidden = !(S.vista === "hoy" || S.vista === "dashboard");
     $$("#deportes button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.dep === S.deporte)));
   }
-  const vista = $("#vista");
-  vista.innerHTML = '<p class="vacio"><span class="spin"></span>Cargando…</p>';
-  const f = { hoy: vHoy, dashboard: vDashboard, parlays: vParlays, cuotas: vCuotas, datos: vDatos }[S.vista] || vHoy;
-  const miVista = S.vista, miDia = S.dia, miDep = S.deporte, miTab = S.ptab;
-  const html = await f();
-  if (miVista !== S.vista || miDia !== S.dia || miDep !== S.deporte || miTab !== S.ptab) return;   // ya cambió de pantalla: no pisar
-  vista.innerHTML = html.html;
-  if (html.alMontar) html.alMontar(vista);
+  const turno = {};
+  if (S.pintado && S.pintado.cual !== pantalla()) S.pintado = null;
+  Object.assign(S, { turno, faltan: [] });
+  const html = await alTocar();
+  if (turno === S.turno) pon(html.html, html.rs, html.alMontar);             // si no, ya cambió de pantalla: no pisar
 }
 
-async function panelDe(d) {
-  const k = "panel:" + d;
-  if (!S.cache[k]) {
-    const r = await api("GET", "/panel/" + d);
-    if (!r.ok) return { error: r.error };
-    S.cache[k] = r.data;
+/* La persona pidió esta pantalla: se pide lo que falta y lo caducado. «Cargando…» solo sale si no hay nada que enseñar. */
+function alTocar() {
+  S.tocando = true;
+  try { return vistaActual(); } finally {
+    S.tocando = false;
+    if (!S.pintado && S.faltan.length) $("#vista").innerHTML = '<p class="vacio"><span class="spin"></span>Cargando…</p>';
+    pintarEdad();
   }
-  return { pan: S.cache[k] };
 }
-const panel = () => panelDe(S.dia);
 
-const fallo = (txt, msg) => ({ html: `<h2>${txt}</h2><div class="card"><p class="error">${esc(msg)}</p></div>` });
+/* Pinta lo que devolvió una pantalla; `rs` es lo guardado con lo que se hizo. Si es la que ya estaba, conserva lo que la persona tiene abierto o a medias, y no
+   cambia algo por un error. */
+function pon(html, rs, alMontar) {
+  const v = $("#vista"), y = scrollY, p = S.pintado, abiertos = p ? avisosAbiertos(v) : new Map();
+  if (p && (ocupada() || (p.rs.some((r) => r.ok) && !rs.some((r) => r.ok)))) return pintarEdad();
+  if (p) cambia(v, html);
+  else {
+    v.innerHTML = html;
+    if (S.codigo && S.codigo.visto) S.codigo = null;
+  }
+  const piezas = p ? p.piezas.filter((x) => x.el.isConnected) : [];          // lo que se queda en la página sigue contando con su edad
+  Object.assign(S, { pintado: { cual: pantalla(), rs, piezas }, faltan: [] });
+  if (alMontar) alMontar(v);
+  reabre(v, abiertos);
+  if (p) window.scrollTo(0, y);
+  pintarEstado();
+  pintarEdad();
+}
 
-async function refrescarEstado() {
-  const r = await api("GET", "/estado");
-  if (!r.ok) return;
-  const e = r.data;
+// ------------------------------------------------------------------ lo guardado y su edad
+/* Todo lo que se ve pasa por aquí. Cada respuesta se guarda en memoria con su ruta y vale 5 minutos: lo más que el celular le suma a la edad de un dato. Es menos
+   de lo que tarda en haber algo nuevo (las alineaciones se piden cada 10 min; las cuotas, cada 2 h y antes de cada partido) y muy poco junto a los 375 min con los
+   que el servidor avisa «Cuotas vencidas». Lo caducado se sigue viendo, con su edad, hasta que llega lo nuevo. */
+const CADUCA_MIN = 5;
+const joven = (t, min) => Date.now() >= t && minutosDesde(t) < min;
+const vigente = (e) => Boolean(e.data) && e.t >= S.cambio && joven(e.t, CADUCA_MIN);
+/* Cuánto se espera antes de repetir lo que falló o se colgó: un minuto las primeras tres veces y luego lo mismo que si todo fuera bien. */
+const descanso = (e) => (e.fallas < 3 ? 1 : CADUCA_MIN);
+const enCamino = (e) => Boolean(e && e.pide) && e.desde >= S.cambio && joven(e.desde, descanso(e));
+const toca = (ruta, ya) => { const e = S.cache[ruta]; return !e || (!vigente(e) && !enCamino(e) && (ya || !e.fallas || !joven(e.desde, descanso(e)))); };
+const motivo = (r) => (r.status ? "El servidor no pudo contestar" : "Sin conexión");
+
+/* Pide una ruta. Si había una petición colgada, la corta. La edad cuenta desde que se pidió. */
+function pide(ruta) {
+  if (!S.cache[ruta]) S.cache[ruta] = { ruta, t: 0, data: null, error: "", falla: "", fallas: 0, pide: null, desde: 0, corta: null };
+  const sesion = S.cache, e = sesion[ruta], corta = new AbortController(), t = Date.now();
+  if (e.pide) {
+    e.corta.abort();
+    e.fallas += 1;
+  }
+  Object.assign(e, { corta, desde: t, pide: api("GET", ruta, undefined, corta.signal).then((r) => {
+    if (e.corta !== corta) return;                                           // ya se pidió otra vez
+    e.pide = null;
+    if (sesion !== S.cache) return;                                          // salió: lo de esa sesión ya no se guarda ni se enseña
+    if (r.ok && r.data) Object.assign(e, { t, data: r.data, error: "", falla: "", fallas: 0 });
+    else Object.assign(e, { error: r.error || "El servidor contestó algo que no se entiende.", falla: motivo(r), fallas: e.fallas + 1 });
+    llego(ruta);
+  }) });
+  setTimeout(() => {
+    if (e.corta !== corta || !e.pide || sesion !== S.cache) return;
+    e.falla = "El servidor tarda en contestar";
+    llego(ruta);
+  }, 10000);
+}
+
+/* Una copia de lo guardado de esa ruta: {ruta, ok, t, data, error}. Si no hay nada, lo pide y, salvo que `espera` sea false, lo espera. */
+async function guardado(ruta, espera = true) {
+  if (!S.cache[ruta] || (S.tocando && toca(ruta, true))) pide(ruta);
+  const e = S.cache[ruta];
+  if (espera && !e.data && e.pide) S.faltan.push(ruta);
+  while (espera && !e.data && e.pide) await e.pide;
+  return copia(e);
+}
+const copia = (e) => ({ ruta: e.ruta, ok: Boolean(e.data), t: e.t, data: e.data, error: e.error });
+const cambio = (r) => { const e = S.cache[r.ruta]; return Boolean(e) && (e.t !== r.t || (!e.data && e.error !== r.error)); };
+
+/* Lo que se pide aparte y no detiene a la pantalla: los aciertos, el detalle de un partido, los costos. Se pinta con lo guardado y otra vez cuando llega.
+   `pinta` devuelve false si ahora no se puede tocar: lo que ya estaba en `el` sigue a la vista y conserva su edad, aunque la pieza se monte otra vez. */
+function pieza(el, rutas, pinta, ya) {
+  if (!el) return;
+  const p = S.pintado, antes = p.piezas.find((y) => y.el === el);
+  const x = { el, rs: antes ? antes.rs : [], pinta: () => {
+    const rs = rutas.map((ruta) => copia(S.cache[ruta]));
+    if (pinta(rs) !== false) x.rs = rs;
+  } };
+  p.piezas = [...p.piezas.filter((y) => y !== antes), x];
+  rutas.forEach((ruta) => { if (toca(ruta, ya)) pide(ruta); });
+  x.rutas = rutas;
+  x.pinta();
+}
+
+/* Contestó una ruta, o lleva 10 segundos sin contestar. */
+function llego(ruta) {
+  const e = S.cache[ruta];
+  if (!S.listo) { if (e.pide) mostrarLogin(e.falla + "."); return; }
+  if (ruta === "/estado" && e.data) S.estado = e;
+  pintarEstado();
+  repinta();
+}
+
+/* Cambia lo pintado por lo que ya llegó. */
+async function repinta() {
+  const p = S.pintado;
+  pintarEdad();
+  if (!p || ocupada()) return;
+  p.piezas = p.piezas.filter((x) => x.el.isConnected);
+  p.piezas.forEach((x) => { if (x.rs.length < x.rutas.length || x.rs.some(cambio)) x.pinta(); });
+  pintarEstado();
+  pintarEdad();
+  const falta = (r) => { const e = S.cache[r.ruta]; return enCamino(e) && !e.falla; };
+  if (p.rs.some(falta) || !(p.rs.some(cambio) || S.faltan.some((ruta) => S.cache[ruta].data))) return;      // si viene más en camino, se cambia todo junto
+  const html = await vistaActual();
+  if (p === S.pintado) pon(html.html, html.rs, html.alMontar);
+}
+
+/* Cada minuto con la app a la vista, al volver de segundo plano y al recuperar la red. Lo que se ve avanza sin pedir nada; solo se pide lo caducado. */
+function alDia(ya, volvioLaRed) {
+  if (document.hidden) return;
+  if (!S.listo) { if (toca("/auth/estado", ya)) { pide("/auth/estado"); arrancar(); } return; }
+  if ($("#app").hidden) return;
+  const p = S.pintado, rutas = new Set(["/estado"]);
+  if (!ocupada()) [...(p ? [...p.rs.map((r) => r.ruta), ...p.piezas.flatMap((x) => x.rutas)] : []), ...S.faltan].forEach((ruta) => rutas.add(ruta));
+  rutas.forEach((ruta) => {
+    const e = S.cache[ruta];
+    if (toca(ruta, ya) || (volvioLaRed && e.pide && e.falla)) pide(ruta);
+  });
+  pintarEstado();
+  repinta();
+}
+
+/* Se guardó algo o terminó una actualización: lo de antes ya no vale, pero se sigue viendo mientras llega lo nuevo. */
+function caduca() {
+  S.cambio = Date.now();
+  alDia(true);
+}
+
+/* De cuándo es lo que se ve: lo de su dato más viejo. */
+const loPintado = () => (S.pintado ? [...S.pintado.rs, ...S.pintado.piezas.flatMap((x) => x.rs.filter((r) => r.ok))] : []);
+const desdeCuando = () => Math.min(...loPintado().filter((r) => r.ok).map((r) => r.t));
+
+function pintarEdad() {
+  const el = $("#edad-datos"), rutas = [...loPintado().map((r) => r.ruta), ...S.faltan], t = desdeCuando();
+  if (!el) return;
+  const mala = rutas.find((ruta) => S.cache[ruta] && S.cache[ruta].falla), falla = mala ? S.cache[mala].falla : "";
+  const cuanto = Number.isFinite(t) ? hace(minutosDesde(t)) : "";
+  el.className = falla ? "sub viejo" : "sub";
+  if (!cuanto) el.textContent = falla ? `${falla}. Se vuelve a pedir solo.` : "";
+  else if (falla) el.textContent = `${falla}: esto es lo guardado ${cuanto} (${fechaHora(t)}). Puede haber cambiado.`;
+  else el.textContent = S.faltan.length ? `Cargando… Lo que se ve es de ${cuanto}.` : `Datos de esta pantalla: ${cuanto}.`;
+}
+
+// ------------------------------------------------------------------ lo que la persona tiene abierto o a medias
+const seEscribe = (x) => Boolean(x) && ["INPUT", "SELECT", "TEXTAREA"].includes(x.tagName) && $("#vista").contains(x);
+
+/* Con esto no se cambia la pantalla: un momio escrito, el monto mientras se teclea y un botón que espera la confirmación. */
+function ocupada() {
+  const f = document.activeElement;
+  return $$(".dtk-momio", $("#vista")).some((x) => x.value.trim()) || $$("[data-listo]", $("#vista")).length > 0 ||
+    (seEscribe(f) && !f.id && !f.closest("[data-fijo]"));
+}
+
+/* Pone el HTML nuevo alrededor de lo que no se toca: los bloques `data-fijo` y el campo con el foco se quedan en la página, con lo escrito y su teclado. */
+function cambia(v, html) {
+  const foco = seEscribe(document.activeElement) ? document.activeElement : null;
+  if (!foco && !$("[data-fijo]", v)) { v.innerHTML = html; return; }
+  const nuevo = document.createElement("div");
+  nuevo.innerHTML = html;
+  injerta(v, nuevo, foco);
+}
+
+function injerta(viejo, nuevo, foco) {
+  const esEse = (x, n) => (x.dataset.fijo ? n.dataset.fijo === x.dataset.fijo : n.id === foco.id || Boolean($("#" + foco.id, n)));
+  const quedan = [...viejo.children].filter((x) => (x.dataset.fijo || (foco && x.contains(foco))) && [...nuevo.children].some((n) => esEse(x, n)));
+  [...viejo.childNodes].forEach((x) => { if (!quedan.includes(x)) x.remove(); });
+  [...nuevo.childNodes].forEach((n) => {
+    const x = quedan[0];
+    if (!x || !n.dataset || !esEse(x, n)) return viejo.insertBefore(n, x || null);
+    quedan.shift();
+    if (!x.dataset.fijo && (x !== foco || (x.tagName === "SELECT" && x.textContent !== n.textContent))) injerta(x, n, foco);      // las opciones de una lista también son datos
+  });
+}
+
+/* True solo la primera vez: lo que se queda en la página no recibe su orden dos veces. */
+function estrena(el) {
+  if (!el || el.dataset.puesto) return false;
+  el.dataset.puesto = "1";
+  return true;
+}
+
+/* Qué avisos desplegables están abiertos, por el partido y el título (sin números, que cambian). */
+const cualAviso = (d) => {
+  const de = d.closest(".mc,.kpi"), titulo = de && $(".mc-eq,.kpi-tit", de);
+  return d.dataset.pid || ((titulo ? titulo.textContent : "") + "|" + $("summary", d).textContent).replace(/\d+/g, "");
+};
+const avisosAbiertos = (v) => new Map($$("details", v).map((d) => [cualAviso(d), d.open]));
+function reabre(v, abiertos) {
+  $$("details", v).forEach((d) => {
+    const k = cualAviso(d);
+    if (abiertos.has(k)) d.open = abiertos.get(k);
+    if (d.open && d.dataset.pid) verDetalle(d);
+  });
+}
+
+const fallo = (txt, msg, rs) => ({ rs, html: `<h2>${txt}</h2><div class="card"><p class="error">${esc(msg)}</p></div>` });
+
+/* La hora del servidor («31/12/2026 23:58») más los minutos que ya pasaron. */
+function horaMas(texto, min) {
+  const x = /^(\d\d)\/(\d\d)\/(\d{4}) (\d\d):(\d\d)$/.exec(texto);
+  if (!x) return texto;
+  const iso = new Date(Date.UTC(Number(x[3]), Number(x[2]) - 1, Number(x[1]), Number(x[4]), Number(x[5]) + min)).toISOString();
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)} ${iso.slice(11, 16)}`;
+}
+
+/* La edad de las cuotas no puede ser menor que la de lo que está pintado: lo nuevo del encabezado no rejuvenece a una pantalla vieja. */
+function pintarEstado() {
+  const falla = S.cache["/estado"] ? S.cache["/estado"].falla : "";
+  if (!S.estado) { $("#sub-estado").textContent = falla || "—"; return; }
+  const e = S.estado.data, pasaron = minutosDesde(S.estado.t), t = desdeCuando();
   const cuotas = e.frescura && e.frescura["Cuotas"];
-  $("#sub-estado").textContent = `CDMX ${e.ahora_local} · Cuotas: ${cuotas ? cuotas.hace || "hace " + cuotas.minutos + " min" : "sin datos"}`;
+  $("#sub-estado").textContent = `CDMX ${horaMas(e.ahora_local, pasaron)} · Cuotas: ${cuotas ? hace(Math.max(cuotas.minutos + pasaron, Number.isFinite(t) ? minutosDesde(t) : 0)) : "sin datos"}` +
+    (falla ? " · " + falla.toLowerCase() : "");
   const av = $("#aviso-global");
   av.hidden = !(e.alertas && e.alertas.length);
   av.textContent = (e.alertas || []).join(" ");
@@ -300,27 +532,26 @@ function htmlMercadosExt(m) {
   return h || '<div class="meta">Sin mercados extra para este partido.</div>';
 }
 
-document.addEventListener("toggle", async (e) => {
+document.addEventListener("toggle", (e) => {
   const d = e.target;
-  if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("mx") || !d.open || d.dataset.cargado) return;
-  d.dataset.cargado = "1";
-  const cuerpo = d.querySelector(".mx-cuerpo");
-  cuerpo.innerHTML = '<span class="spin"></span>Calculando…';
-  const r = await api("GET", "/mercados/" + d.dataset.pid);
-  cuerpo.innerHTML = r.ok ? htmlMercadosExt(r.data) : `<p class="error">${esc(r.error)}</p>`;
+  if (d instanceof HTMLDetailsElement && d.classList.contains("mx") && S.pintado) verDetalle(d);
 }, true);
+
+function verDetalle(d) {
+  const cuerpo = $(".mx-cuerpo", d), p = S.pintado, puesta = p.piezas.some((x) => x.el === cuerpo);
+  if (!d.open) p.piezas = p.piezas.filter((x) => x.el !== cuerpo);
+  else if (!puesta) pieza(cuerpo, ["/mercados/" + d.dataset.pid], ([r]) => {
+    cuerpo.innerHTML = r.ok ? htmlMercadosExt(r.data) : r.error ? `<p class="error">${esc(r.error)}</p>` : '<span class="spin"></span>Calculando…';
+  }, true);
+  pintarEdad();
+}
 
 const sinAcentos = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 /* Marcador de aciertos por mercado (últimos 7 días): lo que mostraba la app ANTES de cada partido vs el mercado solo. */
-async function pintarAciertos(box) {
-  if (!box) return;
-  if (!S.cache.aciertos) {
-    const r = await api("GET", "/aciertos?dias=7");
-    if (!r.ok) { box.innerHTML = `<p class="meta">Aciertos: ${esc(r.error || "sin datos")}</p>`; return; }
-    S.cache.aciertos = r.data;
-  }
-  const g = S.cache.aciertos.grupos.todos, d = g.decision, m = g.mercado;
+function pintarAciertos(box, r) {
+  if (!r.ok) { box.innerHTML = r.error ? `<p class="meta">Aciertos: ${esc(r.error)}</p>` : `<p class="meta">Cargando aciertos por mercado…</p>`; return; }
+  const g = r.data.grupos.todos, d = g.decision, m = g.mercado;
   if (!d.partidos) { box.innerHTML = `<p class="meta">🎯 Aciertos por mercado: todavía no hay partidos terminados con predicción previa en los últimos 7 días.</p>`; return; }
   const filas = Object.entries(d.kpis).filter(([, v]) => v.total).map(([k, v]) => {
     const mk = m.kpis[k] || {};
@@ -388,15 +619,16 @@ function rankingFutbol(lista, nombres) {
 async function vDiario() {
   // Varios días seguidos (hoy y los próximos): un panel por día, pedidos en paralelo y cacheados.
   const dias = Array.from({ length: S.rango }, (_, i) => sumarDias(S.dia, i));
-  const res = await Promise.all(dias.map(panelDe));
-  if (res[0].error) return fallo("Diario", "No se pudo armar el diario: " + res[0].error);
+  const rutas = dias.map((d) => "/panel/" + d), hay = rutas.some((x) => S.cache[x] && S.cache[x].data);
+  const res = await Promise.all(rutas.map((x) => guardado(x, !hay)));          // con algún día guardado se enseña ese, sin esperar a los demás
+  if (!res.some((r) => r.ok)) return fallo("Diario", "No se pudo armar el diario: " + res[0].error, res);
   const nombres = {};
   const part = [];
-  const fallidos = [];
+  const fallidos = [], faltan = [];
   res.forEach((r, i) => {
-    if (r.error) { fallidos.push(dias[i]); return; }
-    Object.assign(nombres, (r.pan.resumen && r.pan.resumen.nombres_liga) || {});
-    (r.pan.partidos || []).forEach((p) => part.push({ ...p, _dia: dias[i] }));
+    if (!r.ok) { (r.error ? fallidos : faltan).push(dias[i]); return; }
+    Object.assign(nombres, (r.data.resumen && r.data.resumen.nombres_liga) || {});
+    (r.data.partidos || []).forEach((p) => part.push({ ...p, _dia: dias[i] }));
   });
   const ligas = [...new Set(part.map((p) => p.liga))].sort((x, y) => String(LIGAS[x] || nombres[x] || x).localeCompare(String(LIGAS[y] || nombres[y] || y)));
   if (S.fLiga && !ligas.includes(S.fLiga)) S.fLiga = "";                     // la liga elegida ya no tiene partidos en estos días
@@ -419,9 +651,10 @@ async function vDiario() {
     `<b>modelo propio</b> = solo nuestros datos. También trae la <b>cuota mínima</b> que debe publicar tu casa para que convenga: la de estas tarjetas ya trae descontados los impuestos.</p>` +
     `<div class="chips" id="chips-rango">${botonesRango}</div>` +
     `<div class="chips" id="chips-dvista">${[["tarjetas", "🗂️ Tarjetas"], ["ranking", "📊 Ranking"]].map(([k, t]) => `<button class="chip" type="button" data-dvista="${esc(k)}" aria-pressed="${S.dvista === k}">${esc(t)}</button>`).join("")}</div>` +
-    `<div class="card" id="aciertos-box"><p class="meta">Cargando aciertos por mercado…</p></div>` +
+    `<div class="card" id="aciertos-box"></div>` +
     (fallidos.length ? `<p class="error">No se pudieron cargar: ${fallidos.map(esc).join(", ")}.</p>` : "") +
-    (part.length === 0 ? `<div class="card vacio">No hay partidos modelados entre ${esc(dias[0])} y ${esc(dias[dias.length - 1])}. ` +
+    (faltan.length ? `<p class="meta"><span class="spin"></span>Cargando: ${faltan.map(esc).join(", ")}.</p>` : "") +
+    (part.length === 0 && faltan.length ? "" : part.length === 0 ? `<div class="card vacio">No hay partidos modelados entre ${esc(dias[0])} y ${esc(dias[dias.length - 1])}. ` +
       `Prueba «7 días», cambia la fecha o ve a <b>Datos → Actualizar datos</b> (puede haber descanso de selecciones o ligas sin jornada).</div>` :
       (S.dvista === "ranking" ? `<div class="chips" id="chips-rk">${RK_MERCADOS.map(([k, t]) => `<button class="chip" type="button" data-rk="${esc(k)}" aria-pressed="${S.rkMercado === k}">${esc(t)}</button>`).join("")}</div>` : "") +
       filtros +
@@ -429,10 +662,12 @@ async function vDiario() {
       `<div id="lista-diario"></div>`);
   return {
     html,
+    rs: res,
     alMontar: (v) => {
       $$("#chips-rango .chip", v).forEach((b) => b.addEventListener("click", () => { S.rango = Number(b.dataset.rango); render(); }));
       $$("#chips-dvista .chip", v).forEach((b) => b.addEventListener("click", () => { S.dvista = b.dataset.dvista; render(); }));
-      pintarAciertos($("#aciertos-box", v));
+      const box = $("#aciertos-box", v);
+      pieza(box, ["/aciertos?dias=7"], ([r]) => pintarAciertos(box, r));
       const pFav = (p) => (p.prediccion && p.gana ? p.gana.p : null);
       const pintar = () => {
         const q = sinAcentos(S.q);
@@ -453,7 +688,8 @@ async function vDiario() {
         else if (S.orden === "Probabilidad") lista.sort((a, b) => (pFav(b) ?? -1) - (pFav(a) ?? -1) || porHora(a, b));
         else lista.sort(porHora);
         if (!c) return;
-        if (!lista.length) { c.innerHTML = `<div class="card vacio">Ningún partido coincide con los filtros. <button class="btn mini" type="button" data-limpiar>Limpiar filtros</button></div>`; return; }
+        const abiertos = avisosAbiertos(c);
+        if (!lista.length) { c.innerHTML = `<div class="card vacio">Ningún partido coincide con los filtros. <button class="btn mini" type="button" data-limpiar>Limpiar filtros</button></div>`; $("[data-limpiar]", c).addEventListener("click", limpiar); return; }
         if (S.orden === "Hora" && S.rango > 1) {                           // por hora: agrupado por día con encabezado
           let h = "", dia = null;
           lista.forEach((p) => {
@@ -464,19 +700,19 @@ async function vDiario() {
         } else {
           c.innerHTML = lista.map((p) => tarjetaDiario({ ...p, hora: S.rango > 1 ? `${p._dia.slice(5)} ${p.hora}` : p.hora }, nombres)).join("");
         }
+        reabre(c, abiertos);
       };
       const marcar = (sel, attr, valor) => $$(`${sel} .chip`, v).forEach((x) => x.setAttribute("aria-pressed", String(x.dataset[attr] === String(valor))));
       $$("#chips-rk .chip", v).forEach((b) => b.addEventListener("click", () => { S.rkMercado = b.dataset.rk; marcar("#chips-rk", "rk", S.rkMercado); pintar(); }));
       $$("#chips-estado .chip", v).forEach((b) => b.addEventListener("click", () => { S.fEstado = b.dataset.estado; marcar("#chips-estado", "estado", S.fEstado); pintar(); }));
       $$("#chips-pmin .chip", v).forEach((b) => b.addEventListener("click", () => { S.fPmin = Number(b.dataset.pmin); marcar("#chips-pmin", "pmin", b.dataset.pmin); pintar(); }));
       const fl = $("#f-liga", v), q = $("#q", v), o = $("#orden", v);
-      if (fl) fl.addEventListener("change", () => { S.fLiga = fl.value; pintar(); });
-      if (q) q.addEventListener("input", () => { S.q = q.value; pintar(); });
-      if (o) o.addEventListener("change", () => { S.orden = o.value; pintar(); });
+      if (fl) { fl.value = S.fLiga; fl.onchange = () => { S.fLiga = fl.value; pintar(); }; }      // el campo con el foco se queda en la página: aquí su orden se cambia, no se suma
+      if (q) { if (q.value !== S.q) q.value = S.q; q.oninput = () => { S.q = q.value; pintar(); }; }
+      if (o) { o.value = S.orden; o.onchange = () => { S.orden = o.value; pintar(); }; }
       const limpiar = () => { S.fLiga = ""; S.q = ""; S.fEstado = "todos"; S.fPmin = 0; S.orden = "Hora"; render(); };
       const bl = $("#f-limpiar", v);
       if (bl) bl.addEventListener("click", limpiar);
-      v.addEventListener("click", (e) => { if (e.target && e.target.matches && e.target.matches("[data-limpiar]")) limpiar(); });
       pintar();
     },
   };
@@ -488,13 +724,8 @@ async function vDiario() {
 /* Parlays del responsable (2026-11-13; menú abierto y Cerebro 2 el 2026-11-27): la jugada más probable de cada partido, comparada
    con el consenso de varias casas, hasta 3 días, sin repetir partidos entre opciones. */
 async function parlaysUsuario() {
-  const k = "pu:" + S.dia;
-  if (!S.cache[k]) {
-    const r = await api("GET", "/parlays_usuario/" + S.dia);
-    if (!r.ok) return { error: r.error };
-    S.cache[k] = r.data;
-  }
-  return { d: S.cache[k] };
+  const r = await guardado("/parlays_usuario/" + S.dia);
+  return { d: r.data, error: r.error, rs: [r] };
 }
 
 /* Parlays con la forma de una entrada de Draftea (2026-11-24, pedido del responsable): monto, momio y ganancia arriba. El momio justo no es lo que
@@ -561,14 +792,14 @@ function htmlSeccionParlays(d, clave, vacio) {
 }
 
 async function vMeter() {
-  const { d, error } = await parlaysUsuario();
+  const { d, error, rs } = await parlaysUsuario();
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">03</b> Qué meter</h2>` +
     `<p class="lead">2 a 3 parlays de 3 a 5 partidos. De cada partido sale la jugada más probable de todo el menú: <b>Gana</b>, <b>doble oportunidad</b>, ` +
     `<b>PA(1)</b> (anota el primer gol), goles, ambos anotan o el otro anota, y que pague al menos 1.08. Cada una se compara con el precio de varias casas: ` +
     `es el <b>mismo mercado</b>, no una segunda opinión, y no dice que la apuesta convenga; si los precios no cuadran, no entra. También NFL, NBA y tenis. Se mezclan ligas y hasta 3 días; ` +
     `las opciones no comparten partidos: si se cae una, no tumba a las otras.</p>`;
-  if (error) return fallo("Qué meter", "No se pudieron armar los parlays: " + error);
-  return { html: cab + htmlSeccionParlays(d, "que_meter", "Todavía no hay suficientes partidos para armar parlays"), boletos: d.que_meter };
+  if (!d) return fallo("Qué meter", "No se pudieron armar los parlays: " + error, rs);
+  return { html: cab + htmlSeccionParlays(d, "que_meter", "Todavía no hay suficientes partidos para armar parlays"), boletos: d.que_meter, rs };
 }
 
 // ------------------------------------------------------------------ Dashboard
@@ -653,14 +884,12 @@ function versionesModelo(vs) {
 }
 
 async function vDashboard() {
-  if (S.deporte === "nfl") return { html: cabDashboard() + dashboardNfl(await api("GET", "/nfl/dashboard")) };
-  if (S.deporte === "tenis") return { html: cabDashboard() + dashboardTenis(await api("GET", "/tenis/dashboard")) };
-  if (S.deporte === "nba") return { html: cabDashboard() + dashboardNba(await api("GET", "/nba/dashboard")) };
-  const r = await api("GET", "/dashboard?dias=60");
+  const dep = S.deporte, r = await guardado({ nfl: "/nfl/dashboard", tenis: "/tenis/dashboard", nba: "/nba/dashboard" }[dep] || "/dashboard?dias=60");
+  if (dep !== "futbol") return { html: cabDashboard() + (dep === "nfl" ? dashboardNfl(r) : dep === "tenis" ? dashboardTenis(r) : dashboardNba(r)), rs: [r] };
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">02</b> Dashboard</h2>` +
     `<p class="lead">Qué tan seguido se cumple lo que te muestra la app, KPI por KPI. De un día a otro cambia por azar: fíjate en el total. ` +
     `Solo cuenta la predicción que viste <b>antes</b> de cada partido.</p>`;
-  if (!r.ok) return fallo("Dashboard", "No se pudo armar el dashboard: " + r.error);
+  if (!r.ok) return fallo("Dashboard", "No se pudo armar el dashboard: " + r.error, [r]);
   const d = r.data, ks = d.kpis || [];
   const conDato = ks.filter((k) => k.pct != null);
   const media = conDato.length ? conDato.reduce((a, k) => a + k.pct, 0) / conDato.length : null;
@@ -674,7 +903,7 @@ async function vDashboard() {
   const pie = `<div class="card"><div class="ind"><span class="lab">ERROR DE PROBABILIDAD (LOG-LOSS 1X2 · MENOS ES MEJOR)</span>` +
     `<span class="txt">App <b>${ll(d.log_loss_app)}</b> · Mercado <b>${ll(d.log_loss_mercado)}</b></span><span class="pct">${d.log_loss_app != null && d.log_loss_mercado != null ? (d.log_loss_app <= d.log_loss_mercado ? "✅" : "⚠️") : ""}</span></div>` +
     `<p class="meta">Línea sólida = app (acumulado) · punteada = mercado · horizontal = línea base histórica. «PA(1)» solo cuenta los partidos donde se sabe quién anotó primero sin el minuto del gol.</p></div>`;
-  return { html: cab + hero + vacio + `<div class="kpis">${ks.map(tarjetaKpi).join("")}</div>` + pie + versionesModelo(d.versiones) };
+  return { html: cab + hero + vacio + `<div class="kpis">${ks.map(tarjetaKpi).join("")}</div>` + pie + versionesModelo(d.versiones), rs: [r] };
 }
 
 function cabDashboard() {
@@ -735,11 +964,11 @@ const SUP_ES = { Hard: "dura", Clay: "arcilla", Grass: "pasto" };
 const TENIS_CATS = ["Grand Slam", "ATP", "WTA", "Copa Davis", "Billie Jean King Cup", "Challenger", "WTA 125"];
 
 async function vTenis() {
-  const r = await api("GET", "/tenis/semana");
+  const r = await guardado("/tenis/semana");
   let h = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🎾</b> Tenis</h2><p class="lead">ATP y WTA: quién gana cada partido. ` +
     `Modelo propio (Elo por superficie, calibrado con 2005-2026) mezclado con el momio de las casas (Pinnacle si lo hay) cuando existe: cada partido dice de dónde sale su probabilidad. Calendario y resultados recientes: ESPN.</p>`;
-  if (S.rol === "admin") h += `<div class="card"><button id="tenis-act" class="btn" type="button" style="width:100%">Actualizar tenis (resultados y momios ≈ 1 crédito por torneo)</button><div id="tenis-prog" class="meta"></div></div>`;
-  if (!r.ok) return { html: h + `<div class="card"><p class="error">${esc(r.error)}</p></div>`, alMontar: montarTenis };
+  if (S.rol === "admin") h += `<div class="card" data-fijo="actualizar"><button id="tenis-act" class="btn" type="button" style="width:100%">Actualizar tenis (resultados y momios ≈ 1 crédito por torneo)</button><div id="tenis-prog" class="meta"></div></div>`;
+  if (!r.ok) return { html: h + `<div class="card"><p class="error">${esc(r.error)}</p></div>`, rs: [r], alMontar: montarTenis };
   const d = r.data, a = d.actualizacion || {};
   h += `<div class="aviso-prov">${esc(d.aviso)}</div>`;
   if (a.estado === "error") h += `<p class="error">Última actualización de tenis: ${esc(a.error)}</p>`;
@@ -815,7 +1044,7 @@ async function vTenis() {
     h += `<details class="card"><summary><b>🧠 Ranking Elo ${esc(S.tenisTour.toUpperCase())}</b></summary>${tabla(rk.general)}` +
       ["hard", "clay", "grass"].filter((k) => (rk[k] || []).length).map((k) => `<p class="meta"><b>Mejores en ${esc(SUP_ES[k[0].toUpperCase() + k.slice(1)])}</b></p>${tabla(rk[k])}`).join("") + `</details>`;
   }
-  return { html: h, alMontar: montarTenis };
+  return { html: h, rs: [r], alMontar: montarTenis };
 }
 
 function montarTenis(v) {
@@ -823,9 +1052,9 @@ function montarTenis(v) {
   $$("#chips-tcat [data-tcat]", v).forEach((b) => b.addEventListener("click", () => { S.tenisCat = b.dataset.tcat; S.tenisTorneo = ""; render(); }));
   $$("#chips-tdia [data-tdia]", v).forEach((b) => b.addEventListener("click", () => { S.tenisDia = b.dataset.tdia; render(); }));
   const ft = $("#f-ttorneo", v);
-  if (ft) ft.addEventListener("change", () => { S.tenisTorneo = ft.value; render(); });
+  if (ft) { ft.value = S.tenisTorneo; ft.onchange = () => { S.tenisTorneo = ft.value; render(); }; }
   const b = $("#tenis-act", v);
-  if (!b) return;
+  if (!estrena(b)) return;
   b.addEventListener("click", async () => {
     b.disabled = true;
     const zona = $("#tenis-prog", v);
@@ -836,9 +1065,11 @@ function montarTenis(v) {
       await new Promise((res) => setTimeout(res, 3000));
       const e = await api("GET", "/tenis/semana");
       const est = e.ok ? (e.data.actualizacion || {}).estado : "error";
-      if (est !== "en_curso") { render(); return; }
+      if (est !== "en_curso") break;
     }
     b.disabled = false;
+    zona.innerHTML = "";
+    caduca();
   });
 }
 
@@ -906,11 +1137,11 @@ function tarjetaNba(x) {
 }
 
 async function vNba() {
-  const r = await api("GET", "/nba/semana");
+  const r = await guardado("/nba/semana");
   let h = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🏀</b> NBA</h2><p class="lead">Mercado primero: la probabilidad sale de la línea de una casa, la que publica ESPN. ` +
     `Un modelo propio no la mejoró en 3 temporadas de prueba, así que no se usa. Las lesiones y el descanso avisan.</p>`;
-  if (S.rol === "admin") h += `<div class="card"><button id="nba-act" class="btn" type="button" style="width:100%">Actualizar NBA (gratis)</button><div id="nba-prog" class="meta"></div></div>`;
-  if (!r.ok) return { html: h + `<div class="card"><p class="error">${esc(r.error)}</p></div>`, alMontar: montarNba };
+  if (S.rol === "admin") h += `<div class="card" data-fijo="actualizar"><button id="nba-act" class="btn" type="button" style="width:100%">Actualizar NBA (gratis)</button><div id="nba-prog" class="meta"></div></div>`;
+  if (!r.ok) return { html: h + `<div class="card"><p class="error">${esc(r.error)}</p></div>`, rs: [r], alMontar: montarNba };
   const d = r.data, a = d.actualizacion || {};
   h += `<div class="aviso-prov">${esc(d.nota)}</div>`;
   if (a.estado === "error") h += `<p class="error">Última actualización de NBA: ${esc(a.error)}</p>`;
@@ -922,12 +1153,12 @@ async function vNba() {
   if (filas.length) h += `<h3>🏀 Mis pronósticos · quién gana</h3>` + barrasRanking("NBA · de mayor a menor", filas,
     "Probabilidad = la línea que dice cada renglón, con la dispersión medida en 3 temporadas (σ margen 13.3). Barra fuerte = 60% o más.");
   h += js.map(tarjetaNba).join("");
-  return { html: h, alMontar: montarNba };
+  return { html: h, rs: [r], alMontar: montarNba };
 }
 
 function montarNba(v) {
   const b = $("#nba-act", v);
-  if (!b) return;
+  if (!estrena(b)) return;
   b.addEventListener("click", async () => {
     b.disabled = true;
     const zona = $("#nba-prog", v);
@@ -938,9 +1169,11 @@ function montarNba(v) {
       await new Promise((res) => setTimeout(res, 3000));
       const e = await api("GET", "/nba/semana");
       const est = e.ok ? (e.data.actualizacion || {}).estado : "error";
-      if (est !== "en_curso") { render(); return; }
+      if (est !== "en_curso") break;
     }
     b.disabled = false;
+    zona.innerHTML = "";
+    caduca();
   });
 }
 
@@ -1005,6 +1238,7 @@ async function vParlays() {
   const r = await (S.ptab === "sonadoras" ? vSonadoras() : S.ptab === "boletos" ? vBoletos() : vMeter());
   return {
     html: tabs + r.html,
+    rs: r.rs,
     alMontar: (v) => {
       $$("#ptabs .chip", v).forEach((b) => b.addEventListener("click", () => { S.ptab = b.dataset.pt; render(); }));
       const pintores = $$(".dtk", v).map((t, i) => montarPago(t, r.boletos[i]));
@@ -1023,25 +1257,25 @@ async function vParlays() {
 /* Boletos de 7 piernas al estilo de los que ganó el responsable (2026-11-18): una pierna por partido, de cualquier mercado
    (Gana, PA(1), goles, ambos anotan, el otro anota, NFL, tenis), en tres niveles de riesgo y sin repetir partidos. */
 async function vBoletos() {
-  const { d, error } = await parlaysUsuario();
+  const { d, error, rs } = await parlaysUsuario();
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🏆</b> Boletos de 7</h2>` +
     `<p class="lead">Tres boletos de 7 partidos: <b>más probable</b> (piernas de 75% o más), <b>balanceado</b> (66-85%) y ` +
     `<b>el que paga más</b> (58-75%). De cada partido va una pierna de ese rango (gana, primer gol, goles, ambos anotan, córners y tarjetas…): ` +
     `primero las que confirman varias casas y luego las más probables. Córners y tarjetas son provisionales, y NFL, NBA y tenis no se comparan con otras casas. ` +
     `Hasta 3 días y todos los deportes. Los tres no comparten partidos.</p>`;
-  if (error) return fallo("Boletos", "No se pudieron armar los boletos: " + error);
-  return { html: cab + htmlSeccionParlays(d, "boletos", "Todavía no hay 7 partidos con piernas en el rango"), boletos: d.boletos };
+  if (!d) return fallo("Boletos", "No se pudieron armar los boletos: " + error, rs);
+  return { html: cab + htmlSeccionParlays(d, "boletos", "Todavía no hay 7 partidos con piernas en el rango"), boletos: d.boletos, rs };
 }
 
 // ------------------------------------------------------------------ Soñadoras
 async function vSonadoras() {
-  const { d, error } = await parlaysUsuario();
+  const { d, error, rs } = await parlaysUsuario();
   const cab = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">04</b> Soñadoras</h2>` +
     `<p class="lead">2 a 3 parlays de 6 a 10 partidos para pagar más. Mismas reglas que «Qué meter»: la jugada más probable de cada partido de todo el menú, ` +
     `comparada con el precio de varias casas (el mismo mercado, no una segunda opinión), hasta 3 días y sin repetir partidos entre opciones. ` +
     `Son de alto riesgo: juega montos chicos.</p>`;
-  if (error) return fallo("Soñadoras", "No se pudieron armar las soñadoras: " + error);
-  return { html: cab + htmlSeccionParlays(d, "sonadoras", "Todavía no hay suficientes partidos para una soñadora de 6+"), boletos: d.sonadoras };
+  if (!d) return fallo("Soñadoras", "No se pudieron armar las soñadoras: " + error, rs);
+  return { html: cab + htmlSeccionParlays(d, "sonadoras", "Todavía no hay suficientes partidos para una soñadora de 6+"), boletos: d.sonadoras, rs };
 }
 
 
@@ -1049,10 +1283,10 @@ async function vSonadoras() {
 // ------------------------------------------------------------------ NFL
 async function vNfl() {
   const sem = Number.isInteger(S.nflSemana) ? S.nflSemana : null;
-  const r = await api("GET", "/nfl/semana" + (sem ? `?semana=${sem}` : ""));
+  const r = await guardado("/nfl/semana" + (sem ? `?semana=${sem}` : ""));
   let h = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">🏈</b> NFL</h2><p class="lead">Moneyline, spread y totales. Modelo propio (Elo con memoria + EPA, distribución Normal), su récord de la temporada contra Las Vegas y la proyección a playoffs.</p>`;
-  if (S.rol === "admin") h += `<div class="card"><button id="nfl-act" class="btn" type="button" style="width:100%">Actualizar NFL (calendario, EPA y cuotas ≈ 3 créditos)</button><div id="nfl-prog" class="meta"></div></div>`;
-  if (!r.ok) return { html: h + `<div class="card"><p class="error">${esc(r.error)}</p></div>`, alMontar: montarNfl };
+  if (S.rol === "admin") h += `<div class="card" data-fijo="actualizar"><button id="nfl-act" class="btn" type="button" style="width:100%">Actualizar NFL (calendario, EPA y cuotas ≈ 3 créditos)</button><div id="nfl-prog" class="meta"></div></div>`;
+  if (!r.ok) return { html: h + `<div class="card"><p class="error">${esc(r.error)}</p></div>`, rs: [r], alMontar: montarNfl };
   const d = r.data, a = d.actualizacion || {};
   Object.assign(NFL_NOMBRES, d.nombres || {});
   h += `<div class="aviso-prov">${esc(d.aviso)}</div>`;
@@ -1074,7 +1308,7 @@ async function vNfl() {
       `</tbody></table>` + nflDerivados(j) + `</div>`;
   }).join("");
   h += nflRanking(d.ranking_elo) + nflProyeccion(d.proyeccion);
-  return { html: h, alMontar: montarNfl };
+  return { html: h, rs: [r], alMontar: montarNfl };
 }
 
 function nflDerivados(j) {
@@ -1187,7 +1421,7 @@ function montarNfl(v) {
     render();
   }));
   const b = $("#nfl-act", v);
-  if (!b) return;
+  if (!estrena(b)) return;
   b.addEventListener("click", async () => {
     b.disabled = true;
     const zona = $("#nfl-prog", v);
@@ -1198,9 +1432,11 @@ function montarNfl(v) {
       await new Promise((res) => setTimeout(res, 3000));
       const e = await api("GET", "/nfl/semana");
       const est = e.ok ? (e.data.actualizacion || {}).estado : "error";
-      if (est !== "en_curso") { render(); return; }
+      if (est !== "en_curso") break;
     }
     b.disabled = false;
+    zona.innerHTML = "";
+    caduca();
   });
 }
 
@@ -1315,7 +1551,8 @@ function htmlBoletoResultado(a) {
 
 function montarBoleto(v) {
   const zona = $("#bol", v);
-  if (!zona) return;
+  if (!estrena(zona)) return;
+  const analisis = (b) => htmlBoletoResultado(b.resultado) + `<p class="meta">Calculado: ${esc(fechaHora(b.analizado))}.</p>`;
   const pintar = () => {
     const b = S.boleto;
     if (!b) { zona.innerHTML = ""; return; }
@@ -1324,7 +1561,7 @@ function montarBoleto(v) {
       (b.verificacion ? `<p id="bol-verif" class="${b.verificacion.coincide ? "ok" : "no"}">${esc(b.verificacion.mensaje)}</p>` : "") + htmlBoletoLegs(b) +
       `<div class="fila"><div><label for="bol-ct">Cuota total del boleto</label><input id="bol-ct" type="number" step="0.01" min="1.01" value="${b.cuota_total ? esc(b.cuota_total) : ""}"></div>` +
       `<div><label for="bol-monto">Monto apostado${b.moneda ? " (" + esc(b.moneda) + ")" : ""}</label><input id="bol-monto" type="number" step="0.01" min="0" value="${b.monto ? esc(b.monto) : ""}"></div></div>` +
-      `<div class="fila"><button id="bol-ok" class="btn primario" type="button">Analizar boleto</button><button id="bol-borrar" class="btn" type="button">Descartar</button></div><div id="bol-res">${b.resultado ? htmlBoletoResultado(b.resultado) : ""}</div></div>`;
+      `<div class="fila"><button id="bol-ok" class="btn primario" type="button">Analizar boleto</button><button id="bol-borrar" class="btn" type="button">Descartar</button></div><div id="bol-res">${b.resultado ? analisis(b) : ""}</div></div>`;
     $$("[data-leg]", zona).forEach((e) => e.addEventListener("change", () => { b.legs[Number(e.dataset.leg)].incluir = e.checked; }));
     $$("[data-sel]", zona).forEach((e) => e.addEventListener("change", () => { b.legs[Number(e.dataset.sel)].seleccion = e.value || null; }));
     $$("[data-opc]", zona).forEach((e) => e.addEventListener("change", () => {
@@ -1349,8 +1586,8 @@ function montarBoleto(v) {
       const r = await api("POST", "/boleto/analizar", cuerpo);
       btn.disabled = false;
       if (!r.ok) { res.innerHTML = `<p class="error">${esc(r.error)}</p>`; return; }
-      b.resultado = r.data;
-      res.innerHTML = htmlBoletoResultado(r.data);
+      Object.assign(b, { resultado: r.data, analizado: Date.now() });
+      res.innerHTML = analisis(b);
     });
   };
   const arch = $("#bol-arch", zona.parentElement), est = $("#bol-est", zona.parentElement);
@@ -1373,12 +1610,12 @@ function montarBoleto(v) {
 }
 
 async function vCuotas() {
-  const r = await api("GET", "/parlays/" + S.dia);
+  const r = await guardado("/parlays/" + S.dia);
   let h = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">05</b> Cuotas</h2><p class="lead">Sube la captura de tu boleto para que el modelo lo analice, mira el ticket V3 con las cuotas de tu casa o captura cuotas a mano.</p>`;
   if (S.rol === "admin") {
-    h += `<h3>📷 Analizar mi boleto</h3><div class="card"><p class="meta">Toma o sube la captura de tu boleto (selecciones y cuotas). El modelo lee la imagen, tú la confirmas y se calcula la probabilidad de que <b>todo</b> se cumpla, ` +
+    h += `<div data-fijo="boleto"><h3>📷 Analizar mi boleto</h3><div class="card"><p class="meta">Toma o sube la captura de tu boleto (selecciones y cuotas). El modelo lee la imagen, tú la confirmas y se calcula la probabilidad de que <b>todo</b> se cumpla, ` +
       `con la dependencia entre partidos y qué pasa si quitas alguno.</p><label for="bol-arch">Captura del boleto</label>` +
-      `<input id="bol-arch" type="file" accept="image/*"><div id="bol-est"></div></div><div id="bol"></div>`;
+      `<input id="bol-arch" type="file" accept="image/*"><div id="bol-est"></div></div><div id="bol"></div></div>`;
   }
   if (!r.ok) h += `<div class="card"><p class="error">${esc(r.error)}</p></div>`;
   else {
@@ -1398,16 +1635,17 @@ async function vCuotas() {
   h += `<h3>✍️ Capturar cuotas</h3>`;
   if (S.rol !== "admin") h += `<div class="card vacio">👀 Estás en modo solo consulta: no puedes capturar cuotas.</div>`;
   else {
-    h += `<p class="meta">Una línea por partido: <b>equipo local - visitante cuota1 cuotaX cuota2</b> (puedes añadir over/under). Primero «Vista previa»: no guarda nada.</p>` +
+    h += `<div data-fijo="captura"><p class="meta">Una línea por partido: <b>equipo local - visitante cuota1 cuotaX cuota2</b> (puedes añadir over/under). Primero «Vista previa»: no guarda nada.</p>` +
       `<textarea id="cuotas-texto" placeholder="Barcelona - Real Madrid 2.10 3.40 3.30" aria-label="Cuotas"></textarea>` +
-      `<div class="fila"><button id="c-prev" class="btn" type="button">Vista previa</button><button id="c-guardar" class="btn primario" type="button">Guardar</button></div><div id="c-res"></div>`;
+      `<div class="fila"><button id="c-prev" class="btn" type="button">Vista previa</button><button id="c-guardar" class="btn primario" type="button">Guardar</button></div><div id="c-res"></div></div>`;
   }
   return {
     html: h,
+    rs: [r],
     alMontar: (v) => {
       montarBoleto(v);
       const t = $("#cuotas-texto", v);
-      if (!t) return;
+      if (!estrena(t)) return;
       const enviar = async (guardar) => {
         const res = $("#c-res", v);
         if (!t.value.trim()) { res.innerHTML = '<p class="error">Escribe al menos una línea.</p>'; return; }
@@ -1417,7 +1655,7 @@ async function vCuotas() {
         const l = r.data.lineas || [];
         res.innerHTML = (guardar ? `<p class="${r.data.guardadas ? "ok" : "no"}">${r.data.guardadas ? "✅ Guardadas" : "No se guardó ninguna"}: ${esc(r.data.guardadas)} de ${esc(l.length)} línea(s).</p>` : "") +
           `<table class="t"><tr><th></th><th>Línea</th><th>Entendí</th></tr>${l.map((x) => `<tr><td>${x.ok ? "✅" : "❌"}</td><td>${esc(x.texto)}</td><td>${x.ok ? esc(x.partido || x.local + " vs " + x.visitante) + " · " + esc(Object.entries(x.valores || {}).map(([k, val]) => k + " " + val).join(", ")) : esc(x.error)}</td></tr>`).join("")}</table>`;
-        if (guardar && r.data.guardadas) { S.cache = {}; }
+        if (guardar && r.data.guardadas) caduca();
       };
       $("#c-prev", v).addEventListener("click", () => enviar(false));
       $("#c-guardar", v).addEventListener("click", () => enviar(true));
@@ -1436,7 +1674,7 @@ const TIPOS = {
 /* Catálogo de equipos: búsqueda (todos) y alias manuales (solo administrador; la API rechaza al lector con 403). */
 function montarCatalogo(v) {
   const q = $("#cat-q", v), res = $("#cat-res", v);
-  if (!q) return;
+  if (!estrena(q)) return;
   const pintar = (lista) => {
     res.innerHTML = lista.length ? lista.map((e) => {
       const alias = Object.entries(e.alias || {}).map(([f, n]) => `${esc(f)}: ${n.map(esc).join(", ")}`).join(" · ");
@@ -1480,17 +1718,30 @@ const ACCION = {
 const valores = (d) => Object.entries(d || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v === null ? "—" : v === true ? "sí" : v === false ? "no" : k.endsWith("_en") ? fechaDia(v) : Array.isArray(v) ? v.join(", ") : v}`).join(" · ");
 const EVENTO = { login: "entró", sesion: "activo", login_fallido: "intento fallido", bloqueado: "bloqueado intentó entrar" };
 
-async function montarAccesos(v) {
-  const z = $("#acc-panel", v);
+const ACCESOS = ["/admin/usuarios", "/admin/accesos?limite=40", "/admin/acciones?limite=40"];
+
+function montarAccesos(v) {
+  const z = $("#acc-panel", v), campo = () => $("#acc-nombre", z);
   if (!z) return;
-  const pintar = async (nuevo) => {
-    const [u, a, b] = await Promise.all([api("GET", "/admin/usuarios"), api("GET", "/admin/accesos?limite=40"), api("GET", "/admin/acciones?limite=40")]);
-    if (!u.ok) { z.innerHTML = `<p class="error">${esc(u.error)}</p>`; return; }
+  /* Después de un cambio: se ve enseguida el código nuevo, que no se vuelve a mostrar, y se piden otra vez las listas. */
+  const hecho = (codigo) => {
+    S.codigo = codigo;
+    const x = S.pintado && S.pintado.piezas.find((y) => y.rutas === ACCESOS);          // el panel que está a la vista: puede ser otro si salió y volvió
+    if (x) {
+      $$("#acc-err", x.el).forEach((m) => { m.textContent = ""; });
+      x.pinta();
+    }
+    ACCESOS.forEach(pide);
+  };
+  const pintar = ([u, a, b]) => {
+    const nuevo = S.codigo, abiertos = avisosAbiertos(z), creando = Boolean($("#acc-crear", z)) && $("#acc-crear", z).disabled;
+    if (!u.ok || (!nuevo && [a, b].some((r) => !r.ok && !r.error))) { z.innerHTML = u.error ? `<p class="error">${esc(u.error)}</p>` : `<p class="vacio"><span class="spin"></span>Cargando…</p>`; return; }
     const gente = u.data.usuarios || [];
     let h = `<div class="card"><p class="meta">Cada persona entra con su propio código (solo consulta). Aquí ves quién entra y puedes bloquear a alguien sin cambiar la contraseña de los demás. Los códigos caducan: antes de que uno venza, o si alguien más lo vio, dale a esa persona un código nuevo.</p>` +
       `<div style="display:flex;gap:8px"><input id="acc-nombre" type="text" maxlength="60" placeholder="Nombre de la persona" aria-label="Nombre de la persona" style="flex:1"><button id="acc-crear" class="btn primario" type="button">Crear código</button></div>`;
+    if (nuevo) nuevo.visto = true;                                           // si llegó estando en otra pantalla, se enseña al volver
     if (nuevo) h += `<div class="aviso-prov" style="margin-top:10px">Código de <b>${esc(nuevo.nombre)}</b>: <b class="mono" style="font-size:18px;letter-spacing:1px">${esc(nuevo.codigo)}</b><br><span class="meta">Entrégaselo ahora: no se vuelve a mostrar (en la base solo queda su huella). Vale hasta el ${esc(fechaDia(nuevo.codigo_caduca_en))}.${nuevo.bloqueado ? " Sigue bloqueada: reactívala para que pueda entrar." : ""}</span></div>`;
-    h += `<div id="acc-err" class="error"></div></div>`;
+    h += `<div id="acc-err" class="error" data-fijo="acc-err"></div></div>`;
     h += gente.length ? `<div class="card"><table class="t"><tr><th>Persona</th><th>Última vez</th><th>7 días</th><th></th></tr>` + gente.map((g) =>
       `<tr><td>${g.bloqueado ? "🚫 " : ""}${esc(g.nombre)}${g.nota ? `<div class="meta">${esc(g.nota)}</div>` : ""}<div class="meta">${esc(venceCodigo(g))}</div></td><td>${esc(fechaHora(g.ultimo_acceso))}</td><td>${esc(g.accesos_7d)}</td>` +
       `<td><button class="btn" type="button" data-cod="${esc(g.id)}">Código nuevo</button> <button class="btn" type="button" data-bloq="${esc(g.id)}" data-val="${g.bloqueado ? "0" : "1"}">${g.bloqueado ? "Reactivar" : "Bloquear"}</button></td></tr>`).join("") + `</table></div>`
@@ -1503,12 +1754,20 @@ async function montarAccesos(v) {
       hechas.map((x) => `<tr><td>${esc(fechaHora(x.hecho_en))}</td><td>${esc(ACCION[x.accion] || x.accion)} <span class="meta">(${esc(x.objeto)})</span>` +
         `${x.antes ? `<div class="meta">Antes: ${esc(valores(x.antes))}</div>` : ""}<div class="meta">Quedó: ${esc(valores(x.despues))}</div></td>` +
         `<td class="meta">${esc(x.dispositivo || "?")} · ${esc(x.ip || "?")}</td></tr>`).join("") + `</table></div></details>`;
-    z.innerHTML = h;
+    if (campo()) {                                                           // el nombre a medio escribir no se toca: se cambia lo de alrededor
+      const todo = document.createElement("div");
+      todo.innerHTML = h;
+      injerta(z, todo, campo());
+    } else z.innerHTML = h;
+    $("#acc-crear", z).disabled = creando;
     $("#acc-crear", z).addEventListener("click", async () => {
-      const nombre = $("#acc-nombre", z).value.trim();
+      const nombre = campo().value.trim();
+      $("#acc-crear", z).disabled = true;                                      // de uno en uno: cada código se ve antes de pedir otro
       const r = await api("POST", "/admin/usuarios", { nombre });
+      $("#acc-crear", z).disabled = false;
       if (!r.ok) { $("#acc-err", z).textContent = r.error; return; }
-      pintar(r.data);
+      if (campo().value.trim() === nombre) campo().value = "";                 // si ya escribió otro, se queda
+      hecho(r.data);
     });
     z.querySelectorAll("[data-cod]").forEach((b) => b.addEventListener("click", async () => {
       if (!b.dataset.listo) {                                                  // el primer toque avisa; el segundo lo hace
@@ -1520,21 +1779,22 @@ async function montarAccesos(v) {
       b.disabled = true;
       const r = await api("POST", `/admin/usuarios/${b.dataset.cod}/codigo`);
       if (!r.ok) { $("#acc-err", z).textContent = r.error; b.disabled = false; return; }
-      pintar(r.data);
+      hecho(r.data);
     }));
     z.querySelectorAll("[data-bloq]").forEach((b) => b.addEventListener("click", async () => {
       b.disabled = true;
       const r = await api("POST", `/admin/usuarios/${b.dataset.bloq}/bloquear`, { bloqueado: b.dataset.val === "1" });
       if (!r.ok) { $("#acc-err", z).textContent = r.error; b.disabled = false; return; }
-      pintar();
+      hecho(null);
     }));
+    reabre(z, abiertos);
   };
-  pintar();
+  pieza(z, ACCESOS, pintar);
 }
 
 function montarCompeticiones(v) {
   const b = $("#comp-rev", v), z = $("#comp-res", v);
-  if (!b) return;
+  if (!estrena(b)) return;
   const fichas = (l) => (l || []).map((x) => `${esc(x.title)} <span class="meta">(${esc(x.key)})</span>`).join("; ") || "ninguna";
   b.addEventListener("click", async () => {
     b.disabled = true;
@@ -1547,14 +1807,14 @@ function montarCompeticiones(v) {
       ? "✅ la API la ofrece como " + fichas(x.coincide) + ". Entra en la próxima actualización si tiene partidos en la ventana."
       : "❌ The Odds API no la ofrece ahora (o no está activa). Sin ella no hay partidos ni cuotas de esa competición."}</div>`).join("") +
       `<p class="meta">Fútbol activo en la API: ${esc(d.total_futbol_activo)}. Competiciones que se consultan: ${esc((d.elegidas || []).length)}.<br>` +
-      `Femeniles que SÍ ofrece: ${fichas(d.femeniles_ofrecidas)}.<br>De México: ${fichas(d.mexico)}.</p>`;
+      `Femeniles que SÍ ofrece: ${fichas(d.femeniles_ofrecidas)}.<br>De México: ${fichas(d.mexico)}.<br>Consultado: ${esc(fechaHora(Date.now()))}.</p>`;
   });
 }
 
 async function vDatos() {
-  const r = await api("GET", "/estado");
+  const r = await guardado("/estado");
   let h = `<h2><b class="mono" style="font-size:13px;color:var(--accent)">06</b> Datos</h2>`;
-  if (!r.ok) return fallo("Datos", r.error);
+  if (!r.ok) return fallo("Datos", r.error, [r]);
   const e = r.data;
   (e.alertas || []).forEach((a) => (h += `<div class="aviso-prov">⚠️ ${esc(a)}</div>`));
   const NOM_LLAVE = { API_FOOTBALL_KEY: "API-Football (partidos)", ODDS_API_KEY: "The Odds API (cuotas)", FOOTBALL_DATA_ORG_KEY: "football-data.org", ANTHROPIC_API_KEY: "Anthropic (leer capturas)" };
@@ -1564,8 +1824,8 @@ async function vDatos() {
   h += `<h3>🔄 Actualizar</h3>`;
   if (S.rol !== "admin") h += `<div class="card vacio">👀 Estás en modo solo consulta: no puedes actualizar.</div>`;
   else {
-    h += Object.entries(TIPOS).map(([k, [t, ayuda]]) => `<div class="card"><button class="btn primario" style="width:100%" type="button" data-tipo="${esc(k)}">${esc(t)}</button>` +
-      `<div class="meta" style="margin-top:6px">${esc(ayuda)}</div><div class="meta" id="costo-${esc(k)}">Costo: …</div><div id="prog-${esc(k)}"></div></div>`).join("");
+    h += `<div data-fijo="actualizar">` + Object.entries(TIPOS).map(([k, [t, ayuda]]) => `<div class="card"><button class="btn primario" style="width:100%" type="button" data-tipo="${esc(k)}">${esc(t)}</button>` +
+      `<div class="meta" style="margin-top:6px">${esc(ayuda)}</div><div class="meta" id="costo-${esc(k)}">Costo: …</div><div id="prog-${esc(k)}"></div></div>`).join("") + `</div>`;
   }
   h += `<h3>🕑 Frescura de los datos</h3><div class="chips">${Object.entries(e.frescura || {}).map(([k, v]) =>
     `<span class="chip ${v && (v.vencida ?? v.minutos > 1440) ? "viejo" : "ok"}">${esc(k)}: ${v ? esc(v.local) : "sin datos"}</span>`).join("")}</div>`;
@@ -1584,14 +1844,14 @@ async function vDatos() {
     `${e.impuestos.base_estado === "verificada" ? "" : " Falta comprobarlo con un boleto cobrado."}</div>`;
   h += `<h3>🌍 Cobertura por liga</h3><div class="card"><table class="t"><tr><th>Liga</th><th>Histórico</th><th>Próx. 3 días</th><th></th></tr>${(e.cobertura_ligas || []).map((c) =>
     `<tr><td>${esc(LIGAS[c.codigo] || c.codigo)}</td><td>${esc(c.finalizados)}</td><td>${esc(c.proximos)}</td><td>${c.problema ? "⚠" : "✅"}</td></tr>${c.problema ? `<tr><td colspan="4" class="meta">${esc(c.problema)}</td></tr>` : ""}`).join("")}</table></div>`;
-  h += `<h3>📚 Catálogo de equipos</h3><details id="cat"><summary>Buscar un equipo, sus nombres en cada API y sus abreviaturas</summary>` +
+  h += `<h3>📚 Catálogo de equipos</h3><details id="cat" data-fijo="catalogo"><summary>Buscar un equipo, sus nombres en cada API y sus abreviaturas</summary>` +
     `<p class="meta">Las abreviaturas de 3 letras (CHE, MCI…) se derivan del nombre. Si tu casa usa una que no aparece (p. ej. «BHA» para Brighton), agrégala como alias: así tus capturas de boleto la entienden.</p>` +
     `<input id="cat-q" type="text" placeholder="🔎 Equipo, alias o abreviatura (mín. 2 letras)" aria-label="Buscar equipo"><div id="cat-res"></div></details>`;
   if (S.rol === "admin") {
-    h += `<h3>🌎 Competiciones solo mercado</h3><div class="card"><p class="meta">Revisa qué competiciones ofrece The Odds API (p. ej. si existe <b>Liga MX Femenil</b> y con qué nombre). No gasta créditos.</p>` +
+    h += `<h3>🌎 Competiciones solo mercado</h3><div class="card" data-fijo="competiciones"><p class="meta">Revisa qué competiciones ofrece The Odds API (p. ej. si existe <b>Liga MX Femenil</b> y con qué nombre). No gasta créditos.</p>` +
       `<button id="comp-rev" class="btn" type="button" style="width:100%">Revisar qué ofrece The Odds API</button><div id="comp-res"></div></div>`;
   }
-  if (S.rol === "admin") h += `<h3>👥 Accesos</h3><div id="acc-panel"><p class="vacio"><span class="spin"></span>Cargando…</p></div>`;
+  if (S.rol === "admin") h += `<h3>👥 Accesos</h3><div id="acc-panel" data-fijo="accesos"><p class="vacio"><span class="spin"></span>Cargando…</p></div>`;
   h += `<h3>📝 Pendientes</h3><div class="card meta">Nombres de equipo por revisar: <b>${esc(e.alias_pendientes)}</b> · conflictos de datos abiertos: <b>${esc(e.conflictos_abiertos)}</b>. Se resuelven en la versión completa de escritorio (Streamlit, puerto 8501 en tu computadora); no afectan lo que ves aquí.</div>`;
   const u = e.ultima_ejecucion;
   if (u) h += `<h3>🧾 Última actualización</h3><div class="card meta">${esc(u.tipo)} · ${esc(u.estado)}${(u.etapas || []).map((x) => `<br>${x.estado === "ok" ? "✅" : x.estado === "error" ? "❌" : "•"} ${esc(x.etapa)}${x.error ? " — " + esc(x.error) : ""}`).join("")}</div>`;
@@ -1600,19 +1860,18 @@ async function vDatos() {
     `<p class="meta">${esc(x.aviso)}<br>${esc(x.etapa)} · ${x.corridas > 1 ? esc(x.corridas) + " actualizaciones · la última, " : "1 actualización · "}${esc(x.ultima)}</p>`).join("")}</details>`;
   return {
     html: h,
+    rs: [r],
     alMontar: (v) => {
       montarCatalogo(v);
       montarCompeticiones(v);
       if (S.rol !== "admin") return;
       montarAccesos(v);
-      Object.keys(TIPOS).forEach(async (k) => {
-        const c = await api("GET", "/costo/" + k);
+      Object.keys(TIPOS).forEach((k) => pieza($("#costo-" + k, v), ["/costo/" + k], ([c]) => {
         const el = $("#costo-" + k, v);
-        if (!el) return;
         const costo = c.ok ? Object.entries(c.data.costo_estimado || {}).map(([a, b]) => `${a} ${b}`).join(", ") || "sin consultas" : "";
-        el.textContent = "Costo: " + (c.ok ? costo : "no disponible — " + c.error);
-      });
-      $$("button[data-tipo]", v).forEach((b) => b.addEventListener("click", () => actualizar(b, v)));
+        el.textContent = "Costo: " + (c.ok ? costo : c.error ? "no disponible — " + c.error : "…");
+      }));
+      $$("button[data-tipo]", v).forEach((b) => { if (estrena(b)) b.addEventListener("click", () => actualizar(b, v)); });
     },
   };
 }
@@ -1637,8 +1896,7 @@ async function actualizar(boton, v) {
     }
   }
   boton.disabled = false;
-  S.cache = {};
-  refrescarEstado();
+  caduca();
 }
 
 // ------------------------------------------------------------------ service worker
