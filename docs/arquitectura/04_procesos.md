@@ -66,6 +66,8 @@ cada una lanza a lo más una corrida:
   las cuotas solo la renueva una consulta de todas las ligas; las que fallaron en la última se nombran en una alerta. Una
   copa que no contesta también (`mercado.sin_respuesta` en el resumen), sin dejar la etapa en `error`. Los límites están en
   `frescura.umbral_min`; el de las cuotas va con la agenda (`auto.cuotas_cada_min`).
+- **Qué competiciones no se revisaron** va en `mercado.sin_revisar`, en el resumen de la etapa de cuotas. Con eso, la fatiga de una liga solo descarta
+  una revisión a la que le faltó una copa suya (`servicios/prediccion.py::_copas_a_la_vista`, `ingesta/competiciones.py::es_copa_de`).
 - **Predicción anterior** (`repo.con_prediccion_vieja`): la de un partido por jugar que está en los `omitidos` del último
   recálculo. Quien lea la última predicción para armar o recomendar algo pregunta por esa regla.
 - **Las cuotas se piden hasta el fin del último día que muestra la app**, en la zona de la app (`Solicitud.fin`).

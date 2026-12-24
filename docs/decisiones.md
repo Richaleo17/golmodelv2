@@ -1126,7 +1126,9 @@ menores siguen fuera.
   ninguna argentina. Entre competiciones solo mercado, un club es el mismo si las casas lo escriben idéntico, así que un homónimo de otro país en una copa
   compartiría nombre y escudo. No cambia ninguna probabilidad: cada partido usa sus propias cuotas.
 * **Partidos del 20 al 23 de noviembre:** vuelven a contar. Los que siguen sin marcador no gastan créditos y salen en una sola alerta, «partidos jugados sin
-  resultado», hasta correr `scripts/cerrar_pendientes_solo_mercado.py`. Los que ya tenían marcador regresan al Dashboard.
+  resultado», hasta correr `scripts/cerrar_pendientes_solo_mercado.py`. Los que ya tenían marcador regresan al Dashboard. De los 29 que quedaron sin
+  marcador, el guion cerraba 20, no todos: ESPN escribe distinto a varios clubes de Turquía y Argentina. Con sus nombres en la tabla (2026-12-24, remates)
+  cierra 27; los otros 2 terminaron en prórroga y en penales.
 * **Gasto,** simulado con las reglas de actualización y el calendario de enero: +2,200 créditos en el mes (Championship 380, Arabia 700, Turquía 540 y
   Argentina 310 por separado; dos de ellas juegan solo parte del mes) y +800 en una semana con las cuatro completas, unos 3,200 en un mes así. Una cuarta
   parte es indirecta: hay más horas con un partido cerca y todas las ligas se consultan más seguido. Los topes no cambian.
@@ -1192,7 +1194,8 @@ Decisión del responsable, para abrir el panorama. Cambia la del 2026-11-20 solo
 * **No les cambian nada a las demás.** Ajustadas todas juntas movían a las otras nueve hasta 0.0013 de probabilidad, porque comparten ρ y los promedios
   globales. Por eso van en `modelo.ligas_aparte`: primero se ajustan las demás igual que siempre y después estas dos, con esos parámetros fijos y los mismos
   hiperparámetros. La calibración semanal no las recorre. Medido con la copia de producción y los partidos en el mismo orden, los parámetros de las demás
-  son idénticos; en una corrida normal difieren a lo más 2 en un millón, que es lo que ya cambiaba según cómo se ordenen los partidos de la misma hora.
+  son idénticos; en una corrida normal difieren a lo más 2 en un millón, que es lo que ya cambiaba según cómo se ordenen los partidos de la misma hora. Con
+  el Elo activo, ese orden mueve la probabilidad del modelo hasta 2 en diez mil. Pasaba desde antes de estas dos ligas y no toca la de decisión.
 * **El hueco se llena solo.** Faltan los resultados desde el 9 de noviembre. La primera actualización completa baja la temporada de football-data.co.uk
   (126 y 151 partidos) y los guarda con sus tiros. Mientras a una de ellas le falten más de 3 marcadores de hace más de 3 días (`modelo.hueco`), no entra al
   modelo ni tiene predicciones, y la cobertura por liga lo dice.
@@ -1221,3 +1224,21 @@ Decisión del responsable, para abrir el panorama. Cambia la del 2026-11-20 solo
   480 a 498 MB, contra 495 a 522 antes: ahí la variación entre corridas es mayor que el cambio. Si además coincide la calibración semanal, que hoy va sola a
   las 02:00, suman 515 a 569 (534 en promedio) contra 467 a 548 (507): unos 27 más, y las dos versiones pasan de los 512 de Render. Son cifras de macOS; en
   producción se han medido 227. Hay que vigilar `memoria` en `/estado` la primera semana. Si no cupiera, lo más barato es dejarlas como solo mercado.
+
+### 2026-12-24 · Remates de las seis ligas que regresaron
+
+* **Nombres de Turquía y Argentina:** 11 clubes que ESPN escribe distinto a The Odds API van en `config/alias_equipos.yaml`, cada uno comprobado con un partido
+  de la misma fecha y hora. Championship: los 24 coinciden sin tabla. De Arabia solo se han visto dos en The Odds API, Al-Ahli y Al-Nassr, y coinciden;
+  los que falten por comprobar, de Arabia y de Argentina, saldrán en «Nombres por revisar». «Independiente Rivadavia» y «Boca Juniors» no se unieron con nadie.
+* **Copas para la fatiga:** a cada liga solo le cuentan las suyas. Antes, si fallaba cualquier competición, el calendario de todas las ligas quedaba incompleto y
+  el CRS cambiaba sin motivo. La etapa de cuotas guarda qué competiciones no se revisaron (`mercado.sin_revisar`); una corrida anterior, que no lo dice, se
+  juzga como antes. Medido con la copia de producción, del 20 de noviembre al 22 de diciembre: sin fallas no cambia nada. Con Turquía sin contestar
+  cambiaban 89 predicciones de La Liga y la Liga MX (Málaga-Barcelona, de 35 a 44) y ahora ninguna. No se mueve ningún pick, monto ni Ticket V3.
+* **El hueco de la Bundesliga y la Eredivisie no se cierra a medias.** El límite de `modelo.hueco` es el mismo. Cambia lo que se comprueba antes:
+  * *Archivo atrasado:* si termina antes de los 7 días que cubre la consulta normal, se pregunta a ESPN si después se jugó algo. Con más de 3 partidos no se
+    guarda nada; con 1 a 3 se guarda y se avisa. Si ESPN no contesta, tampoco se da por cerrado.
+  * *Nombre desconocido:* no se da de alta ningún equipo ni se guarda nada. Va a «Nombres por revisar», y con la respuesta la siguiente actualización completa
+    lo carga.
+  * *Partidos que no se jugaron en su fecha:* si football-data ya pasó por ahí y ESPN, que contestó todos los días, tampoco los tiene, quedan como «pospuesto»,
+    dejan de contar y el aviso los nombra. Sin esas dos comprobaciones siguen contando.
+  * «Cobertura por liga» dice por qué sigue fuera, en lugar de prometer siempre que se piden solos.

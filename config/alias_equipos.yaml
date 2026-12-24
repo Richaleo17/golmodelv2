@@ -27,6 +27,21 @@ EPL:
   Norwich: [Norwich City]
   West Ham: [West Ham United]
   Wolves: [Wolverhampton Wanderers]
+# Turquía y Argentina, «como lo escribe The Odds API»: [como lo escribe ESPN]. Emparejados con los partidos del 8 al 23 de noviembre de 2026 en las dos
+# fuentes. Los demás clubes, o se escriben igual, o The Odds API todavía no los ha traído: si alguno difiere, saldrá en «Nombres por revisar».
+"MK:soccer_turkey_super_league":
+  Amed SK: [Amed SFK]
+  Basaksehir: [Istanbul Basaksehir]
+  Besiktas JK: [Besiktas]
+  Gazişehir Gaziantep: [Gaziantep FK]
+  Genclerbirligi SK: [Genclerbirligi]
+  Kasimpasa SK: [Kasimpasa]
+  Torku Konyaspor: [Konyaspor]
+"MK:soccer_argentina_primera_division":
+  Atlético Huracán: [Huracán]
+  Central Córdoba: [Central Córdoba (Santiago del Estero)]
+  Newells Old Boys: ["Newell's Old Boys"]
+  Velez Sarsfield BA: [Vélez Sarsfield]
 LL:
   Alaves: [Deportivo Alavés, Alavés]
   Ath Bilbao: [Athletic Club, Athletic Bilbao]

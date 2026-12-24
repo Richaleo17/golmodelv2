@@ -348,7 +348,7 @@ def test_la_revision_de_copas_vale_aunque_una_liga_este_caida(base, otra, cfg): 
         for k in range(7):
             cuando = datetime.now(timezone.utc) - (desde + k * 24 * HORA)
             _corrida(otra, "cuotas", {"cuotas": 4, "avisos": [], "con_error": {"LL": "ningún proveedor contestó"}, "mercado": buena | mercado}, cuando, estado="error")
-        return prediccion._copas_a_la_vista(otra, cfg, desde + HORA, AHORA, AHORA + HORA)
+        return prediccion._copas_a_la_vista(otra, cfg, "LL", desde + HORA, AHORA, AHORA + HORA)
     assert revisar() is True
     assert revisar(con_error={"soccer_uefa_champs_league": "KeyError"}) is False
     assert revisar(avisos=["Tope de 60 créditos: faltan Copa del Rey y siguientes."]) is False

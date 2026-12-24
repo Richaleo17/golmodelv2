@@ -22,7 +22,7 @@ from golmodel.ingesta.competiciones import elegir_competiciones
 from golmodel import db, repositorio as repo
 from golmodel.ingesta import estadisticas as est_partido
 from golmodel.ingesta import historico_api
-from golmodel.ingesta.normalizacion import ResolverEquipos
+from golmodel.ingesta.normalizacion import ResolverEquipos, registrar_temporada
 from golmodel.ingesta.proveedores.base import SinPresupuesto
 from golmodel.ingesta.proveedores.cadena import Cadena, ResultadoCadena
 from golmodel.ingesta.proveedores.football_data_csv import FootballDataCsv
@@ -48,6 +48,8 @@ ETAPAS = {
 
 DIAS_SCORES = 3                                   # lo más atrás que llega /scores de The Odds API
 SIN_CREDITOS = "sin presupuesto"                  # por qué no se consultó una competición
+DIAS_RESULTADOS = 7                               # lo más atrás que piden resultados las consultas normales
+MARCADORES = "marcadores de "                     # y la clave de la competición: así se anota en `con_error` que fallaron sus marcadores
 
 
 def ahora_utc() -> datetime:
@@ -147,8 +149,7 @@ def _avisar_xg(avisos: list[str], r: ResultadoCadena | None) -> list[str]:
 
 
 def _sumar_mercado(res: dict) -> None:
-    """Pasa a la etapa de cuotas lo que falló en las competiciones y el aviso de resultados pendientes. Un aviso en los de `mercado` significa que
-    faltó revisar una competición (`prediccion._copas_a_la_vista`)."""
+    """Pasa a la etapa de cuotas lo que falló en las competiciones y el aviso de resultados pendientes."""
     res.setdefault("con_error", {}).update(res["mercado"].get("con_error") or {})
     if n := (res["mercado"].get("resultados") or {}).get("pendientes"):
         res["avisos"].append("1 partido de «solo mercado» ya jugado sigue sin resultado." if n == 1 else
@@ -157,7 +158,7 @@ def _sumar_mercado(res: dict) -> None:
 
 def _fallo_en_cuotas(res: dict) -> bool:
     """¿Alguna liga o competición se quedó sin sus cuotas por una falla? La de los marcadores es otra consulta."""
-    return any(not clave.startswith("marcadores de ") for clave in res["con_error"])
+    return any(not clave.startswith(MARCADORES) for clave in res["con_error"])
 
 
 class Pipeline:
@@ -308,7 +309,7 @@ class Pipeline:
     def _etapa_resultados_xg(self, st: Estado) -> dict:
         ya, hoy = self._hechas_hoy(st, "resultados_xg"), st.hoy()
         res = {"partidos": Counter(), "sin_resolver": 0, "xg": Counter(), "avisos": [], "con_error": {}, "hechas": sorted(ya)}
-        self._llenar_huecos(st, res)
+        motivos = self._llenar_huecos(st, res)
         for codigo in self.cfg["ligas_activas"]:
             if codigo in ya:
                 continue
@@ -335,7 +336,7 @@ class Pipeline:
                     suyo["estadisticas"] = {k: stats[k] for k in ("guardadas", "sin_partido", "archivos")}
                     res["avisos"] += stats["avisos"]
                 for cap in (Capacidad.FIXTURES, Capacidad.RESULTADOS):
-                    r = self._obtener(cap, Solicitud(cap, codigo, temporada=temporada, desde=hoy - timedelta(days=7), hasta=hoy + timedelta(days=7)),
+                    r = self._obtener(cap, Solicitud(cap, codigo, temporada=temporada, desde=hoy - timedelta(days=DIAS_RESULTADOS), hasta=hoy + timedelta(days=7)),
                                       menos={i.proveedor for x in consultas for i in x.intentos if i.resultado == "error"})
                     if r is None:
                         continue
@@ -387,16 +388,85 @@ class Pipeline:
             elif "registros" in res["calendario"]:
                 res["hechas"].append("calendario")
         res["espn"] = self._calendario_espn(st, forzar=True)          # Liguilla, fechas tentativas y resultados que football-data no trae
+        if quedan := repo.huecos(st.conn, self.cfg, st.ahora):        # por qué siguen fuera del modelo: lo dice la cobertura por liga
+            res["huecos_pendientes"] = {c: motivos.get(c, "No se pudo leer el archivo de la temporada de football-data.") for c in quedan}
         return res
 
-    def _llenar_huecos(self, st: Estado, res: dict) -> None:
-        """Las consultas de resultados miran 7 días atrás. A una liga que estuvo en pausa se le llena lo anterior con el archivo de la temporada de
-        football-data, que es gratis: completo, o nada. Mientras le falte, no entra al modelo (`servicios/modelo.py::reajustar`)."""
+    def _llenar_huecos(self, st: Estado, res: dict) -> dict[str, str]:
+        """Las consultas de resultados miran `DIAS_RESULTADOS` atrás. A una liga que estuvo en pausa se le llena lo anterior con los archivos de temporada de
+        football-data, que son gratis: completo, o nada. Mientras le falte, no entra al modelo (`servicios/modelo.py::reajustar`).
+        Devuelve {liga: por qué no se cerró}."""
         csv: FootballDataCsv | None = self._archivos_football_data()
+        motivos: dict[str, str] = {}
         for codigo in repo.huecos(st.conn, self.cfg, st.ahora) if csv is not None else ():
-            with por_separado(st, res["con_error"], f"resultados que faltan {codigo}"):
-                jugados = csv.obtener(Solicitud(Capacidad.RESULTADOS, codigo, temporada=repo.temporada_de(st.ligas[codigo], st.ahora)))
-                res.setdefault("huecos", {})[codigo] = cargar_historico(st.conn, codigo, pd.DataFrame(jugados))["partidos"]
+            clave = f"resultados que faltan {codigo}"
+            with por_separado(st, res["con_error"], clave):
+                suyo: dict = {"avisos": []}                           # si algo falla se deshace todo: tampoco se cuenta
+                falla, espera = self._llenar_hueco(st, suyo, csv, codigo)
+                res["avisos"] += suyo["avisos"]
+                if "partidos" in suyo:
+                    res.setdefault("huecos", {})[codigo] = suyo["partidos"]
+                if falla:
+                    res["con_error"][clave] = falla
+                if falla or espera:
+                    motivos[codigo] = falla or espera
+        return motivos
+
+    def _llenar_hueco(self, st: Estado, suyo: dict, csv: FootballDataCsv, codigo: str) -> tuple[str | None, str | None]:
+        """(qué impidió llenarlo o comprobarlo, qué falta esperar). No da el hueco por cerrado si el archivo trae un nombre que nadie reconoce (crearía un
+        equipo repetido) o si se quedó atrás: los partidos que siguen pueden no estar ni en la base, y nadie sabría que faltan. Un partido viejo que ni el
+        archivo ni ESPN tienen en su fecha no es un resultado que falte: queda como aplazado y se avisa cuál es."""
+        from golmodel.servicios import calendario_espn
+        liga, tope = st.ligas[codigo], self.cfg["modelo"]["hueco"]["partidos"]
+        viejos = [p for p in repo.viejos_sin_marcador(st.conn, self.cfg, st.ahora) if p["codigo"] == codigo]
+        temporadas = {repo.temporada_de(liga, x) for x in (st.ahora, *(p["inicio"] for p in viejos))}
+        jugados = [p for t in sorted(temporadas) for p in csv.obtener(Solicitud(Capacidad.RESULTADOS, codigo, temporada=t))]
+        if not jugados:
+            return "El archivo de la temporada de football-data viene vacío.", None
+        ids = {n: st.resolver.resolver(csv.nombre, n, liga["id"]) for n in sorted({n for p in jugados for n in (p.local, p.visitante)})}
+        if nuevos := [n for n, eid in ids.items() if eid is None]:
+            return f"El archivo de football-data trae equipos que no se reconocen: {', '.join(nuevos)}. Di cuáles son en «Nombres por revisar».", None
+        hasta = max(p.inicio for p in jugados)
+        llega = f"El archivo de football-data llega hasta el {hasta.astimezone(st.zona):%d/%m}"
+        if hasta.astimezone(st.zona).date() < (normales := st.hoy() - timedelta(days=DIAS_RESULTADOS)):
+            try:
+                despues = None if self.espn is None else calendario_espn.jugados_despues(self.espn, codigo, hasta, normales, tope)
+            except Exception:                                     # noqa: BLE001 — sin ESPN no se sabe
+                log.warning("ESPN no contestó qué se jugó después del archivo de %s", codigo, exc_info=True)
+                despues = None
+            if despues is None:
+                return f"{llega} y no se pudo comprobar con ESPN si después se jugó algo más.", None
+            if despues > tope:
+                return f"{llega} y después ya se jugaron más partidos. Se vuelve a pedir en la siguiente actualización completa.", None
+            if despues:
+                suyo["avisos"].append(f"{codigo}: {llega[0].lower()}{llega[1:]} y después se jugaron {despues} que no están.")
+        suyo["partidos"] = cargar_historico(st.conn, codigo, pd.DataFrame(jugados), equipos=ids)["partidos"]
+
+        def quedan(de: Iterable[int]) -> list[dict]:
+            return [p for p in repo.viejos_sin_marcador(st.conn, self.cfg, st.ahora) if p["id"] in de]
+
+        def lista(ps: list[dict]) -> str:
+            return ", ".join(f"{p['local']}-{p['visitante']} ({p['inicio'].astimezone(st.zona):%d/%m})" for p in ps)
+        ultimo: dict[int, datetime] = {}
+        for p in jugados:
+            for n in (p.local, p.visitante):
+                ultimo[ids[n]] = max(p.inicio, ultimo.get(ids[n], p.inicio))
+        cruces = {(repo.temporada_de(liga, p.inicio), ids[p.local], ids[p.visitante]) for p in jugados}
+        # El archivo ya pasó por ahí: es de una temporada terminada, o tiene ese cruce en otra fecha, o algo posterior de los dos equipos
+        faltan, actual = quedan({p["id"] for p in viejos}), repo.temporada_de(liga, st.ahora)
+        pasados = [p for p in faltan if (t := repo.temporada_de(liga, p["inicio"])) != actual or (t, p["local_id"], p["visitante_id"]) in cruces
+                   or all(e in ultimo and ultimo[e] > p["inicio"] + repo.TOLERANCIA_EMPAREJAR for e in (p["local_id"], p["visitante_id"]))]
+        if pasados:
+            if self.espn is None or not calendario_espn.cerrar_viejos(st.conn, self.espn, self.cfg, st.ahora, pasados):
+                return (f"El archivo de football-data no trae {lista(pasados)} y no se pudo comprobar con ESPN si se jugaron. Se vuelve a intentar en la "
+                        "siguiente actualización completa; si sigue igual, hay que corregirlos a mano."), None
+            if aplazados := quedan({p["id"] for p in pasados}):
+                for p in aplazados:
+                    repo.marcar_estado(st.conn, p["id"], "pospuesto")
+                suyo["avisos"].append(f"{codigo}: ni football-data ni ESPN tienen en su fecha {lista(aplazados)}. Cada uno queda como aplazado y ya no cuenta "
+                                     "como resultado que falta; si alguno sí se jugó, hay que corregirlo a mano.")
+        esperan = quedan({p["id"] for p in viejos})
+        return None, None if not esperan else f"{llega} y todavía no trae {lista(esperan)}. Se vuelve a pedir en la siguiente actualización completa."
 
     def _calendario_espn(self, st: Estado, *, forzar: bool = False) -> dict | None:
         """Calendario y resultados con ESPN (servicios/calendario_espn.py). Opcional: un fallo no tumba la etapa."""
@@ -721,10 +791,12 @@ class Pipeline:
         """Competiciones SIN modelo propio (Champions, selecciones…): partidos y cuotas desde The Odds API.
         Descubrimiento y calendario son gratis; solo se piden cuotas (2 créditos) de las que tienen partidos. Las que el proveedor no contestó van por
         su nombre en `sin_respuesta`: no ponen la etapa en error, y la alerta de cuotas las nombra (`servicios/frescura.py`). Las que no se pudieron pagar
-        van en `con_error`, que sí la pone."""
+        van en `con_error`, que sí la pone. En `sin_revisar` va la clave de cada una a la que le faltó algo, sea por lo que sea: de ahí se sabe a qué
+        ligas les falta ver una copa (`servicios/prediccion.py::_copas_a_la_vista`)."""
         cm = self.cfg.get("competiciones_mercado") or {}
         prov = self._proveedor_mercado()
-        res = {"competiciones": 0, "partidos": 0, "cuotas": 0, "en_vivo": 0, "creditos": 0, "por_jugar": 0, "avisos": [], "con_error": {}, "sin_respuesta": []}
+        res = {"competiciones": 0, "partidos": 0, "cuotas": 0, "en_vivo": 0, "creditos": 0, "por_jugar": 0, "avisos": [], "con_error": {}, "sin_respuesta": [],
+               "sin_revisar": []}
         if not cm.get("activo") or prov is None:
             return res
         try:
@@ -739,22 +811,26 @@ class Pipeline:
         costo_por = len(getattr(prov, "regiones", [1])) * len(getattr(prov, "mercados", [1, 2]))
         tope = int(cm["max_creditos_por_actualizacion"])
         cache: dict = {}
-        for d in elegidos:
+        faltan: set[str] = set()
+        for i, d in enumerate(elegidos):
             try:
                 if not (eventos := prov.eventos_deporte(d["key"], fin)):
                     continue                                      # sin partidos en la ventana: no gasta créditos
                 res["por_jugar"] += sum(not repo.ya_empezo(e.inicio, self.reloj()) for e in eventos)
                 if res["creditos"] + costo_por > tope:
                     res["avisos"].append(f"Tope de {tope} créditos: faltan {d.get('title', d['key'])} y siguientes.")
+                    faltan |= {x["key"] for x in elegidos[i:]}
                     break
                 self._exigir_creditos(costo_por)
                 cuotas = prov.cuotas_deporte(d["key"], fin)
             except SinPresupuesto:
                 res["con_error"][d.get("title") or d["key"]] = SIN_CREDITOS
+                faltan.add(d["key"])
                 continue
             except Exception as e:                                # noqa: BLE001 — una competición no tumba las demás
                 res["avisos"].append(f"{d.get('title', d['key'])}: {type(e).__name__}")
                 res["sin_respuesta"].append(d.get("title") or d["key"])
+                faltan.add(d["key"])
                 continue
             res["creditos"] += costo_por
             suyo = {"competiciones": 1, "partidos": 0, "cuotas": 0, "en_vivo": 0}
@@ -762,10 +838,12 @@ class Pipeline:
                 self._guardar_competicion(st, d, cuotas, suyo, cache)
             if d["key"] in res["con_error"]:
                 cache.clear()                                     # puede traer equipos que se deshicieron
+                faltan.add(d["key"])
                 continue
             for k, n in suyo.items():
                 res[k] += n
         res["resultados"] = self._resultados_selecciones(st, prov, deportes, cm, cache, res["con_error"])
+        res["sin_revisar"] = sorted(faltan | {c.removeprefix(MARCADORES) for c in res["con_error"] if c.startswith(MARCADORES)})
         return res
 
     def _guardar_competicion(self, st: Estado, d: dict, cuotas: list, suyo: dict, cache: dict) -> None:
@@ -822,7 +900,7 @@ class Pipeline:
                 partidos = prov.resultados_deporte(k, DIAS_SCORES)
             except SinPresupuesto:                                # las que faltan tampoco se van a poder pagar
                 consultadas.discard(k)
-                con_error[f"marcadores de {k}"] = SIN_CREDITOS
+                con_error[MARCADORES + k] = SIN_CREDITOS
                 break
             except Exception as e:                                # noqa: BLE001 — opcional: una competición no tumba las demás
                 res["errores"].append(f"{k}: {type(e).__name__}")
@@ -838,7 +916,7 @@ class Pipeline:
                     _, accion = repo.upsert_partido(st.conn, liga, p, lid, vid)
                     guardados += accion in ("resultado", "nuevo")
             if fallos:                                            # sus cuotas pudieron guardarse: lo que se deshizo son los marcadores
-                con_error[f"marcadores de {k}"] = fallos[k]
+                con_error[MARCADORES + k] = fallos[k]
                 continue
             res["guardados"] += guardados
         quedan = pendientes()
@@ -889,8 +967,9 @@ class Pipeline:
 # ------------------------------------------------------------------ histórico
 
 def cargar_historico(conn, liga_codigo: str, partidos: pd.DataFrame, cuotas: pd.DataFrame | None = None,
-                     fuente: str = "football_data_csv") -> dict:
-    """Carga partidos (y cuotas) de football-data como fuente canónica de equipos."""
+                     fuente: str = "football_data_csv", equipos: dict[str, int] | None = None) -> dict:
+    """Carga partidos (y cuotas) de football-data como fuente canónica de equipos. `equipos`: {nombre: id} de todos los que vienen, si ya se
+    resolvieron; así no da de alta a ninguno."""
     liga = repo.ligas(conn)[liga_codigo]
     n = {"partidos": 0, "cuotas": 0}
     ids = {}
@@ -898,8 +977,13 @@ def cargar_historico(conn, liga_codigo: str, partidos: pd.DataFrame, cuotas: pd.
     for r in partidos.itertuples(index=False):
         inicio = r.inicio.to_pydatetime() if hasattr(r.inicio, "to_pydatetime") else r.inicio
         temp = repo.temporada_de(liga, inicio)
-        lid = repo.equipo_canonico(conn, r.local, liga["pais"], liga["id"], temp, fuente)
-        vid = repo.equipo_canonico(conn, r.visitante, liga["pais"], liga["id"], temp, fuente)
+        if equipos is None:
+            lid = repo.equipo_canonico(conn, r.local, liga["pais"], liga["id"], temp, fuente)
+            vid = repo.equipo_canonico(conn, r.visitante, liga["pais"], liga["id"], temp, fuente)
+        else:
+            lid, vid = equipos[r.local], equipos[r.visitante]
+            for eid in (lid, vid):
+                registrar_temporada(conn, eid, liga["id"], temp)
         fin = pd.notna(r.goles_local)
         ext = PartidoExterno(fuente, liga_codigo, inicio, r.local, r.visitante,
                              "finalizado" if fin else "programado",

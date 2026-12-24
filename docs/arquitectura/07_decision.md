@@ -26,7 +26,9 @@ están en `docs/v3_*.md`; aquí está **dónde entra cada capa, qué consume y q
 - **Ligas aparte** (`modelo.ligas_aparte`): es el mismo modelo con los mismos hiperparámetros, pero se ajustan después de las demás y con
   sus parámetros globales fijos, así que no les mueven nada (`servicios/modelo.py::reajustar`). La calibración semanal no las recorre.
 - **Liga aparte con hueco:** si le faltan más marcadores ya jugados de los que admite `modelo.hueco` (`repositorio.py::huecos`), no entra al
-  ajuste ni tiene predicción nueva hasta que `resultados_xg` los llena con el CSV de football-data. Se guarda en `con_hueco`.
+  ajuste ni tiene predicción nueva hasta que `resultados_xg` los llena con el CSV de football-data. Se guarda en `con_hueco`. El hueco no se cierra
+  con un archivo atrasado ni con nombres sin reconocer; los que ni el archivo ni ESPN tienen en su fecha pasan a `pospuesto`, con aviso
+  (`ingesta/pipeline.py::_llenar_hueco`). El motivo por liga queda en `huecos_pendientes`, en el resumen de la etapa.
 - **Selecciones nacionales: ahí no manda solo el mercado.** Si el modelo propio de selecciones tiene historial de los dos
   equipos, la p de decisión mezcla con un α fijo, `selecciones_modelo.alpha` (0.35 en `config/config.yaml`), que no está
   calibrado (`servicios/prediccion.py::construir_mercado`). Es una excepción conocida de R32. En las demás competiciones

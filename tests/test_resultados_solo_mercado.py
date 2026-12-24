@@ -13,8 +13,9 @@ from golmodel import repositorio as repo
 from golmodel.api import lector
 from golmodel.config import cargar
 from golmodel.ingesta.pipeline import Estado, Pipeline
+from golmodel.ingesta.proveedores.base import SinPresupuesto
 from golmodel.ingesta.proveedores.espn import EventoESPN
-from golmodel.ingesta.tipos import PartidoExterno
+from golmodel.ingesta.tipos import CuotaExterna, PartidoExterno
 from golmodel.servicios import calendario_espn, vistas
 from tests.test_config import BASE, _con
 from tests.test_fase_partidos_bd import base, bd  # noqa: F401 (fixtures)
@@ -120,6 +121,45 @@ def test_resultados_pendientes_se_reportan(bd):  # noqa: F811
     assert r["avisos"] == ["1 partido de «solo mercado» ya jugado sigue sin resultado."] == [lector.frase(a) for a in r["avisos"]]
     assert r["mercado"]["avisos"] == []                    # ahí un aviso significa que faltó revisar una copa (prediccion._copas_a_la_vista)
     assert _guardado(bd, pid)[0] == "programado"
+
+
+class _ConPartidos(_Odds):
+    """Todas con un partido mañana. `fallan`: clave -> el error que da al pedir sus cuotas; `mal`: las que traen algo que no se puede guardar."""
+
+    def __init__(self, activas, fallan=None, mal=(), finales=None):
+        super().__init__(activas, finales)
+        self.fallan, self.mal = fallan or {}, mal
+
+    def eventos_deporte(self, clave, hasta):
+        return [PartidoExterno("odds_api", clave, AHORA + DIA, f"{clave} A", f"{clave} B", "programado", id_externo=clave)]
+
+    def cuotas_deporte(self, clave, hasta):
+        if clave in self.fallan:
+            raise self.fallan[clave]
+        return [CuotaExterna("odds_api", "pinnacle", "1X2:1", "x" if clave in self.mal else 2.0, "actual", AHORA, f"{clave} A", f"{clave} B", AHORA + DIA, clave)]
+
+
+COPA, TURQUIA, ARGENTINA = "soccer_spain_copa_del_rey", "soccer_turkey_super_league", "soccer_argentina_primera_division"
+
+
+@pytest.mark.parametrize("caso, esperado", [
+    ("todo bien", []), ("no contesta", [TURQUIA]), ("sin créditos", [TURQUIA]), ("no se puede guardar", [TURQUIA]), ("tope", [ARGENTINA, TURQUIA]),
+    ("marcadores", [TURQUIA])])
+def test_la_etapa_guarda_que_competiciones_no_se_revisaron(bd, monkeypatch, caso, esperado):  # noqa: F811
+    """Por su clave: `prediccion._copas_a_la_vista` ve con ella de qué ligas es."""
+    fallan = {"no contesta": {TURQUIA: TimeoutError("x")}, "sin créditos": {TURQUIA: SinPresupuesto("odds_api", "x")}}.get(caso)
+    prov = _ConPartidos([TURQUIA, UCL, ARGENTINA, COPA], fallan, [TURQUIA] if caso == "no se puede guardar" else ())
+    if caso == "marcadores":
+        _partido(bd, TURQUIA, 20 * H)
+        prov.finales = {TURQUIA: 20 * H}
+        real = repo.upsert_partido
+        def falla(conn, liga, ext, *a, **k):
+            if ext.estado == "finalizado":
+                raise ValueError("x")
+            return real(conn, liga, ext, *a, **k)
+        monkeypatch.setattr(repo, "upsert_partido", falla)
+    mk = _etapa(bd, prov, **({"max_creditos_por_actualizacion": 4} if caso == "tope" else {}))["mercado"]
+    assert mk["sin_revisar"] == esperado and bool(mk["avisos"] or mk["con_error"]) is bool(esperado)
 
 
 def test_la_previa_tambien_avisa_de_los_pendientes(bd, monkeypatch):  # noqa: F811

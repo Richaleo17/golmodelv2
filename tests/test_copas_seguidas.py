@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 
 from golmodel.config import cargar
-from golmodel.ingesta.competiciones import compiten, copas_sin_seguir
+from golmodel.ingesta.competiciones import compiten, copas_sin_seguir, es_copa_de
 
 CFG = cargar()
 NOVIEMBRE = [date(2026, 11, 11), date(2026, 11, 13)]
@@ -59,3 +59,13 @@ def test_una_copa_se_sigue_si_la_configuracion_la_consulta():
 def test_que_ligas_juegan_cada_competicion(clave, si, no):
     copas = CFG["crs"]["copas"]["ligas"]
     assert {l for l in si | no if compiten(clave, l, copas)} == si
+
+
+@pytest.mark.parametrize("clave, si", [
+    ("soccer_uefa_champs_league", {"EPL", "LL", "SA", "L1", "POR", "BUN", "ERE"}), ("soccer_uefa_champs_league_qualification", {"EPL", "LL", "SA", "L1", "POR", "BUN", "ERE"}),
+    ("soccer_uefa_champs_league_women", set()), ("soccer_spain_copa_del_rey", {"LL"}), ("soccer_germany_dfb_pokal", {"BUN"}),
+    ("soccer_conmebol_copa_libertadores", {"BR1"}), ("soccer_concacaf_leagues_cup", {"MX1", "MLS"}), ("soccer_efl_champ", set()),
+    ("soccer_turkey_super_league", set()), ("soccer_copa_nueva", set())])
+def test_de_que_ligas_es_cada_copa(clave, si):
+    """Solo las de su lista: que falle otra competición no quita lo que se sabe de sus clubes."""
+    assert {l for l in CFG["ligas_activas"] if es_copa_de(clave, l, CFG["crs"]["copas"]["ligas"])} == si

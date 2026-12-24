@@ -297,6 +297,30 @@ def test_las_copas_que_si_se_siguen_necesitan_revisiones_completas(bd, falla):  
     assert _fatiga(m) == DESCANSADO
 
 
+AJENAS = ["soccer_turkey_super_league", "soccer_argentina_primera_division", "soccer_efl_champ", "soccer_conmebol_copa_libertadores",
+          "soccer_concacaf_leagues_cup", "soccer_uefa_champs_league_women", "soccer_germany_dfb_pokal"]
+PROPIAS = ["soccer_spain_copa_del_rey", "soccer_uefa_champs_league", "soccer_uefa_europa_conference_league", "soccer_uefa_champs_league_qualification"]
+
+
+@pytest.mark.parametrize("faltan, esperado", [([k], DESCANSADO) for k in AJENAS] + [(AJENAS, DESCANSADO), ([], DESCANSADO)]
+                         + [([k], SIN_MEDIR) for k in PROPIAS] + [([*AJENAS, PROPIAS[0]], SIN_MEDIR)])
+def test_solo_cuentan_las_copas_de_la_liga(bd, faltan, esperado):                              # noqa: F811
+    """La Liga: que ocho días no se vea una liga turca no cambia lo que se sabe de sus clubes; que no se vea la Copa del Rey, sí."""
+    m = _mundo(bd, "LL")
+    _partido(bd, m.liga, m.a, m.c, INICIO - 7 * DIA)
+    _revisar_copas(bd, INICIO - 8 * DIA, sin_revisar=faltan, avisos=[f"{k}: ErrorTransitorio" for k in faltan], con_error={k: "x" for k in faltan[:1]})
+    assert _fatiga(m) == esperado
+
+
+def test_una_revision_de_antes_que_no_dice_que_falto_se_sigue_descartando(bd):                 # noqa: F811
+    m = _mundo(bd, "LL")
+    _partido(bd, m.liga, m.a, m.c, INICIO - 7 * DIA)
+    _revisar_copas(bd, INICIO - 8 * DIA, avisos=["Super League - Turquía: ErrorTransitorio"])
+    assert _fatiga(m) == SIN_MEDIR
+    bd.execute("UPDATE ejecucion_etapas SET resumen = jsonb_set(jsonb_set(resumen, '{mercado,avisos}', '[]'), '{mercado,con_error}', '{\"X\": \"sin créditos\"}')")
+    assert _fatiga(m) == SIN_MEDIR
+
+
 def test_una_revision_posterior_a_la_prediccion_no_la_respalda(bd):                          # noqa: F811
     m = _mundo(bd, "LL")
     _partido(bd, m.liga, m.a, m.c, INICIO - 7 * DIA)

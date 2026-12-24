@@ -83,6 +83,12 @@ def compiten(clave: str, liga: str, copas: dict[str, list[dict]]) -> bool:
     return not juegan or liga in juegan or liga not in copas
 
 
+def es_copa_de(clave: str, liga: str, copas: dict[str, list[dict]]) -> bool:
+    """¿`clave` es una de las copas que `copas` (config: crs.copas.ligas) lista para `liga`, o su fase previa? Al revés que en `compiten`, una que no
+    está en la lista no cuenta: es la misma lista con la que `copas_sin_seguir` decide si se siguen todas."""
+    return es_femenil(clave) == es_femenil(liga) and any(clave.startswith(c["clave"]) for c in copas.get(liga, ()) if "clave" in c)
+
+
 def copas_sin_seguir(liga: str, cfg: dict, dias: list[date], inactivas: set[str] = frozenset()) -> list[str]:
     """Por qué no se conocen todos los partidos de los clubes de `liga` en `dias`: las copas que juegan entonces y no entran al sistema.
     Vacío = se siguen todas. `inactivas`: claves de las competiciones apagadas en la base."""

@@ -384,15 +384,23 @@ def sincronizar_ligas(conn, cfg: dict) -> list[str]:
     return [r["codigo"] for r in conn.execute("SELECT codigo FROM ligas WHERE NOT activa ORDER BY codigo")]
 
 
-def huecos(conn, cfg: dict, ahora: datetime) -> dict[str, int]:
-    """{liga: partidos sin marcador} de las `modelo.ligas_aparte` a las que les faltan resultados: más de `hueco.partidos` jugados hace más de
-    `hueco.dias` días. Uno o dos pueden ser aplazados que la fuente no marcó; una jornada entera, no."""
-    h = cfg["modelo"]["hueco"]
-    return {r["codigo"]: r["n"] for r in conn.execute("""
-        SELECT l.codigo, count(*) AS n FROM partidos p JOIN ligas l ON l.id = p.liga_id
+def viejos_sin_marcador(conn, cfg: dict, ahora: datetime) -> list[dict]:
+    """Los partidos de las `modelo.ligas_aparte` que debieron jugarse hace más de `hueco.dias` días y siguen sin marcador, del más viejo al más nuevo."""
+    return conn.execute("""
+        SELECT l.codigo, p.id, p.inicio, p.local_id, p.visitante_id, a.nombre AS local, b.nombre AS visitante
+        FROM partidos p JOIN ligas l ON l.id = p.liga_id JOIN equipos a ON a.id = p.local_id JOIN equipos b ON b.id = p.visitante_id
         WHERE l.activa AND l.codigo = ANY(%s) AND p.inicio < %s AND p.goles_local IS NULL AND p.estado IN ('programado', 'en_juego')
-        GROUP BY l.codigo HAVING count(*) > %s ORDER BY l.codigo""",
-        (cfg["modelo"]["ligas_aparte"], ahora - timedelta(days=h["dias"]), h["partidos"]))}
+        ORDER BY l.codigo, p.inicio, p.id""", (cfg["modelo"]["ligas_aparte"], ahora - timedelta(days=cfg["modelo"]["hueco"]["dias"]))).fetchall()
+
+
+def huecos(conn, cfg: dict, ahora: datetime) -> dict[str, int]:
+    """{liga: partidos sin marcador} de las `modelo.ligas_aparte` a las que les faltan resultados: más de `hueco.partidos` de los
+    `viejos_sin_marcador`. Uno o dos pueden ser aplazados que la fuente no marcó; una jornada entera, no. No importa qué tan viejos sean: los que no
+    se jugaron en su fecha dejan de contar cuando `Pipeline._llenar_huecos` lo comprueba."""
+    n: dict[str, int] = {}
+    for p in viejos_sin_marcador(conn, cfg, ahora):
+        n[p["codigo"]] = n.get(p["codigo"], 0) + 1
+    return {codigo: k for codigo, k in n.items() if k > cfg["modelo"]["hueco"]["partidos"]}
 
 
 def asegurar_liga_mercado(conn, clave_deporte: str, titulo: str) -> dict:

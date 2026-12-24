@@ -180,9 +180,13 @@ Abre **Partidos → Cobertura por liga**: dice, por liga, cuántos partidos de h
 - **Sin base suficiente:** la liga casi no tiene partidos en los últimos 12 meses (`modelo.densidad_min`, partidos por equipo) y el modelo no la predice.
   No se vuelve a pedir su histórico cada día: las fuentes de hoy no lo tienen. Regresa sola, en el siguiente ajuste, cuando junte partidos.
 - **Faltan N resultados de partidos ya jugados** (Bundesliga y Eredivisie, `modelo.ligas_aparte`): mientras falten más de `modelo.hueco.partidos` de hace más
-  de `modelo.hueco.dias` días, el modelo no usa la liga y no hay predicciones nuevas de ella. No hay que hacer nada: la actualización completa baja la
-  temporada de football-data.co.uk y llena el hueco. Si la descarga falla, la etapa «Resultados y xG» queda con error y se repite sola. A mano:
-  `python scripts/cargar_historico.py --ligas BUN ERE`, y después «Actualizar datos».
+  de `modelo.hueco.dias` días, el modelo no usa la liga y no hay predicciones nuevas de ella. La actualización completa baja la temporada de
+  football-data.co.uk y llena el hueco. Si no puede, el mismo renglón dice por qué, y lo que lo impidió deja en error la etapa «Resultados y xG»:
+  - *Trae equipos que no se reconocen:* di cuáles son en «Nombres por revisar» (pestaña Datos) y vuelve a actualizar. No uses `cargar_historico.py` antes:
+    los daría de alta como equipos nuevos.
+  - *El archivo llega hasta tal día y después se jugaron más:* hay que esperar a que football-data lo publique. Se vuelve a pedir en cada actualización completa.
+  - *No se pudo comprobar con ESPN:* se vuelve a intentar solo. Si pasan los días y sigue igual, corrige a mano los partidos que nombra.
+  - Un aviso de la etapa que diga que unos partidos *quedan como aplazados* no detiene a la liga. Revisa si alguno sí se jugó.
 - **Sin partidos próximos:** puede ser receso de la liga. El calendario viene de API-Football, football-data.org, The Odds API y TheSportsDB, en ese orden de respaldo.
 
 ## 11. Ligas y créditos
