@@ -180,7 +180,7 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 
 ### 2026-11-20 · Ligas fuera, equipos duplicados, acceso por persona, alineaciones, NBA
 * **Ligas excluidas** (decisión del responsable: precisión sobre cobertura): EPL, Serie A, Bundesliga, Eredivisie, Pro League (Bélgica) y
-  la J League. `config.ligas_excluidas` → `ligas.activa = false` (`repositorio.sincronizar_ligas`, al arrancar la API). Fuera del panel,
+  la J League (Bundesliga y Eredivisie regresaron el 2026-12-24). `config.ligas_excluidas` → `ligas.activa = false` (`repositorio.sincronizar_ligas`, al arrancar la API). Fuera del panel,
   sugerencias, parlays, Dashboard, calibración (`historial`, `calibracion_kpi`), córners/tarjetas/props, cierres y créditos. NO se
   borraron filas: cuotas, predicciones y picks son inmutables por diseño (triggers = auditoría); borrarlas exigiría desactivarlos.
   Quitar un código de la lista reactiva la liga. `japan` sale de las competiciones solo-mercado.
@@ -679,6 +679,8 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 | BR1 | No | Copa do Brasil y campeonatos estatales: no se ofrecen. Libertadores y Sudamericana sí se siguen |
 | MLS | No | U.S. Open Cup, Canadian Championship y Concacaf Champions Cup: no se ofrecen |
 | MXF | No | Concacaf W Champions Cup: no se ofrece |
+| BUN | No | DFB-Pokal: The Odds API la ofrece, pero `competiciones_mercado` no la consulta |
+| ERE | No | KNVB Beker: no se ofrece |
 
 * **La lista se revisa cada temporada:** pasado el 30-jun-2027 (`vigente_hasta`) ninguna liga cuenta como completa hasta ponerla al día. Si una
   copa entra a `competiciones_mercado.patrones`, su liga la cuenta como seguida sin otro cambio.
@@ -703,8 +705,8 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 | SA | 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Serie_A) |
 | L1 | 3, 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Ligue_1). El 4.º va a la previa de Champions |
 | POR | 2, 3, 4, 5 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Primeira_Liga) |
-| BUN | 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Bundesliga). Fuera del sistema |
-| ERE | 2, 3, 7 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Eredivisie). Del 4.º al 7.º juegan la eliminatoria europea. Fuera del sistema |
+| BUN | 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Bundesliga) |
+| ERE | 2, 3, 7 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Eredivisie). Del 4.º al 7.º juegan la eliminatoria europea |
 | MX1 | 8 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Liga_MX_season). Los 8 primeros van directo a la Liguilla; ya no hay play-in |
 | BR1 | 6, sin cambio | [2027](https://en.wikipedia.org/wiki/2027_Campeonato_Brasileiro_S%C3%A9rie_A): la fuente dice 5 plazas en el texto y 6 en la tabla. Por confirmar |
 
@@ -1182,3 +1184,40 @@ menores siguen fuera.
   llegar, la app lo dice y no se gasta más hasta el día siguiente.
 * **El valor, 30, es provisional:** lo decide el responsable. Antes no se guardaba cuántas lecturas había, así que se eligió holgado: unos diez boletos al día
   con dos repeticiones cada uno. Con unas semanas de registro se podrá ajustar.
+
+### 2026-12-24 · Regresan la Bundesliga y la Eredivisie, con modelo propio
+
+Decisión del responsable, para abrir el panorama. Cambia la del 2026-11-20 solo para esas dos; Bélgica y Japón siguen fuera.
+
+* **No les cambian nada a las demás.** Ajustadas todas juntas movían a las otras nueve hasta 0.0013 de probabilidad, porque comparten ρ y los promedios
+  globales. Por eso van en `modelo.ligas_aparte`: primero se ajustan las demás igual que siempre y después estas dos, con esos parámetros fijos y los mismos
+  hiperparámetros. La calibración semanal no las recorre. Medido con la copia de producción y los partidos en el mismo orden, los parámetros de las demás
+  son idénticos; en una corrida normal difieren a lo más 2 en un millón, que es lo que ya cambiaba según cómo se ordenen los partidos de la misma hora.
+* **El hueco se llena solo.** Faltan los resultados desde el 9 de noviembre. La primera actualización completa baja la temporada de football-data.co.uk
+  (126 y 151 partidos) y los guarda con sus tiros. Mientras a una de ellas le falten más de 3 marcadores de hace más de 3 días (`modelo.hueco`), no entra al
+  modelo ni tiene predicciones, y la cobertura por liga lo dice.
+* **Calidad fuera de muestra** (reajuste cada 14 días, agosto de 2023 a diciembre de 2026; pérdida logarítmica, menos es mejor):
+
+| Liga | Mercado | Partidos con Pinnacle | Modelo | Pinnacle sin margen | Error de calibración, modelo y Pinnacle |
+|---|---|---|---|---|---|
+| BUN | 1X2 | 755 | 0.9906 | 0.9603 | 0.026 y 0.009 |
+| ERE | 1X2 | 751 | 0.9487 | 0.9288 | 0.027 y 0.020 |
+| BUN | Más/menos 2.5 | 723 | 0.6571 | 0.6514 | 0.013 y 0.033 |
+| ERE | Más/menos 2.5 | 751 | 0.6630 | 0.6575 | 0.018 y 0.016 |
+
+  El mercado gana, como en las demás: en 1X2 la distancia es 0.030 en la Bundesliga y 0.020 en la Eredivisie, contra 0.015 a 0.019 en La Liga, Ligue 1 y
+  Portugal. α sigue en 0: manda el mercado. No se cambió ningún hiperparámetro.
+* **Picks:** con α en 0 no habría salido ninguno en noviembre. Si un día α sube, las dos comparten el tope diario de `bankroll.exposicion_diaria_max_u` con
+  las demás: el total no crece, pero un pick suyo puede quitarle lugar al de otra liga.
+* **Dónde sí se mezclan:** «Qué meter», las soñadoras, los boletos del día y el Ticket V3 usan todas las ligas, así que su selección puede ser otra los días
+  que juegan.
+* **Resultados, alineaciones y bajas:** ESPN (`ger.1`, `ned.1`) y FotMob (54 y 57). Copas para la fatiga: las de la UEFA se siguen; la DFB-Pokal y la KNVB
+  Beker no, así que su calendario no cuenta como completo.
+* **Gasto,** simulado con las reglas de actualización y el calendario de ESPN: octubre de 2026, el mes más cargado, pasa de 10,756 a 12,280
+  créditos de The Odds API; enero de 2027, de 5,590 a 6,960. El plan da 20,000 y no hay un tope nuevo. API-Football no cambia mientras conteste que el plan no
+  cubre la temporada (una petición al día). Si la cubriera, la actualización completa pediría 28 en vez de 24. football-data.org pasa de 12 a 16 al día.
+* **Memoria y duración** (macOS, copia de producción, proveedores simulados): la completa sube unos 7 MB (268 a 274 en promedio),
+  el reajuste diario 3 (212 a 215) y la calibración semanal 2 (231 a 233), que sigue tardando lo mismo. Con la completa y 3 personas a la vez, API y cierre suman
+  480 a 498 MB, contra 495 a 522 antes: ahí la variación entre corridas es mayor que el cambio. Si además coincide la calibración semanal, que hoy va sola a
+  las 02:00, suman 515 a 569 (534 en promedio) contra 467 a 548 (507): unos 27 más, y las dos versiones pasan de los 512 de Render. Son cifras de macOS; en
+  producción se han medido 227. Hay que vigilar `memoria` en `/estado` la primera semana. Si no cupiera, lo más barato es dejarlas como solo mercado.

@@ -103,7 +103,7 @@ def test_las_guardadas_en_noviembre_se_reactivan_y_las_demas_siguen_fuera(bd):  
     repo.sincronizar_ligas(bd, CFG)
     activas = {r["clave"] for r in bd.execute("SELECT odds_api_sport_key AS clave FROM ligas WHERE solo_mercado AND activa")}
     assert activas >= set(LIGAS_NUEVAS) and not activas & set(siguen_fuera)
-    assert not {"BUN", "ERE", "BEL"} & set(repo.ligas(bd))
+    assert "BEL" not in repo.ligas(bd)
 
 
 @pytest.mark.parametrize("k", LIGAS_NUEVAS)

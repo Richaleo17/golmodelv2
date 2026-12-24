@@ -384,6 +384,17 @@ def sincronizar_ligas(conn, cfg: dict) -> list[str]:
     return [r["codigo"] for r in conn.execute("SELECT codigo FROM ligas WHERE NOT activa ORDER BY codigo")]
 
 
+def huecos(conn, cfg: dict, ahora: datetime) -> dict[str, int]:
+    """{liga: partidos sin marcador} de las `modelo.ligas_aparte` a las que les faltan resultados: más de `hueco.partidos` jugados hace más de
+    `hueco.dias` días. Uno o dos pueden ser aplazados que la fuente no marcó; una jornada entera, no."""
+    h = cfg["modelo"]["hueco"]
+    return {r["codigo"]: r["n"] for r in conn.execute("""
+        SELECT l.codigo, count(*) AS n FROM partidos p JOIN ligas l ON l.id = p.liga_id
+        WHERE l.activa AND l.codigo = ANY(%s) AND p.inicio < %s AND p.goles_local IS NULL AND p.estado IN ('programado', 'en_juego')
+        GROUP BY l.codigo HAVING count(*) > %s ORDER BY l.codigo""",
+        (cfg["modelo"]["ligas_aparte"], ahora - timedelta(days=h["dias"]), h["partidos"]))}
+
+
 def asegurar_liga_mercado(conn, clave_deporte: str, titulo: str) -> dict:
     """Crea (una vez) la competición «solo mercado» asociada a una clave de The Odds API."""
     codigo = f"MK:{clave_deporte}"

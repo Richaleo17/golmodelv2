@@ -43,7 +43,7 @@ def test_una_copa_se_sigue_si_la_configuracion_la_consulta():
     cfg["competiciones_mercado"]["activo"] = False
     assert _completas(NOVIEMBRE, cfg) == set()
     assert copas_sin_seguir("LL", CFG, NOVIEMBRE, {"soccer_spain_copa_del_rey"}) == ["Copa del Rey"]
-    assert copas_sin_seguir("BUN", CFG, NOVIEMBRE)                                  # sin lista no se puede afirmar nada
+    assert copas_sin_seguir("BEL", CFG, NOVIEMBRE)                                  # sin lista no se puede afirmar nada
 
 
 @pytest.mark.parametrize("clave, si, no", [

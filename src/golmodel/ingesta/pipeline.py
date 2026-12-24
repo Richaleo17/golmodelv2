@@ -25,6 +25,7 @@ from golmodel.ingesta import historico_api
 from golmodel.ingesta.normalizacion import ResolverEquipos
 from golmodel.ingesta.proveedores.base import SinPresupuesto
 from golmodel.ingesta.proveedores.cadena import Cadena, ResultadoCadena
+from golmodel.ingesta.proveedores.football_data_csv import FootballDataCsv
 from golmodel.ingesta.tipos import PartidoExterno, Calidad, Capacidad, Solicitud
 from golmodel.modelos.contexto import emparejar_jugador
 from golmodel.servicios import liquidacion, modelo as svc_modelo, prediccion
@@ -169,11 +170,13 @@ class Pipeline:
 
     def _http_football_data(self):
         """Cliente HTTP de football-data.co.uk (el del proveedor de CSV de la cadena), o None si no está."""
-        for cad in self.cadenas.values():
-            for e in getattr(cad, "eslabones", []):
-                if getattr(e.proveedor, "nombre", "") == "football_data_csv":
-                    return e.proveedor.http
-        return None
+        csv = self._archivos_football_data()
+        return None if csv is None else csv.http
+
+    def _archivos_football_data(self) -> FootballDataCsv | None:
+        """El proveedor de los CSV de football-data.co.uk, si la cadena lo trae."""
+        return next((e.proveedor for cad in self.cadenas.values() for e in getattr(cad, "eslabones", [])
+                     if getattr(e.proveedor, "nombre", "") == "football_data_csv"), None)
 
     def _proveedor_mercado(self):
         """El proveedor de The Odds API (si la cadena lo trae) para las competiciones solo-mercado."""
@@ -305,6 +308,7 @@ class Pipeline:
     def _etapa_resultados_xg(self, st: Estado) -> dict:
         ya, hoy = self._hechas_hoy(st, "resultados_xg"), st.hoy()
         res = {"partidos": Counter(), "sin_resolver": 0, "xg": Counter(), "avisos": [], "con_error": {}, "hechas": sorted(ya)}
+        self._llenar_huecos(st, res)
         for codigo in self.cfg["ligas_activas"]:
             if codigo in ya:
                 continue
@@ -384,6 +388,15 @@ class Pipeline:
                 res["hechas"].append("calendario")
         res["espn"] = self._calendario_espn(st, forzar=True)          # Liguilla, fechas tentativas y resultados que football-data no trae
         return res
+
+    def _llenar_huecos(self, st: Estado, res: dict) -> None:
+        """Las consultas de resultados miran 7 días atrás. A una liga que estuvo en pausa se le llena lo anterior con el archivo de la temporada de
+        football-data, que es gratis: completo, o nada. Mientras le falte, no entra al modelo (`servicios/modelo.py::reajustar`)."""
+        csv: FootballDataCsv | None = self._archivos_football_data()
+        for codigo in repo.huecos(st.conn, self.cfg, st.ahora) if csv is not None else ():
+            with por_separado(st, res["con_error"], f"resultados que faltan {codigo}"):
+                jugados = csv.obtener(Solicitud(Capacidad.RESULTADOS, codigo, temporada=repo.temporada_de(st.ligas[codigo], st.ahora)))
+                res.setdefault("huecos", {})[codigo] = cargar_historico(st.conn, codigo, pd.DataFrame(jugados))["partidos"]
 
     def _calendario_espn(self, st: Estado, *, forzar: bool = False) -> dict | None:
         """Calendario y resultados con ESPN (servicios/calendario_espn.py). Opcional: un fallo no tumba la etapa."""

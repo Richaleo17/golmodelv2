@@ -179,10 +179,14 @@ Abre **Partidos → Cobertura por liga**: dice, por liga, cuántos partidos de h
 - **Nombres por revisar:** pestaña Datos.
 - **Sin base suficiente:** la liga casi no tiene partidos en los últimos 12 meses (`modelo.densidad_min`, partidos por equipo) y el modelo no la predice.
   No se vuelve a pedir su histórico cada día: las fuentes de hoy no lo tienen. Regresa sola, en el siguiente ajuste, cuando junte partidos.
+- **Faltan N resultados de partidos ya jugados** (Bundesliga y Eredivisie, `modelo.ligas_aparte`): mientras falten más de `modelo.hueco.partidos` de hace más
+  de `modelo.hueco.dias` días, el modelo no usa la liga y no hay predicciones nuevas de ella. No hay que hacer nada: la actualización completa baja la
+  temporada de football-data.co.uk y llena el hueco. Si la descarga falla, la etapa «Resultados y xG» queda con error y se repite sola. A mano:
+  `python scripts/cargar_historico.py --ligas BUN ERE`, y después «Actualizar datos».
 - **Sin partidos próximos:** puede ser receso de la liga. El calendario viene de API-Football, football-data.org, The Odds API y TheSportsDB, en ese orden de respaldo.
 
 ## 11. Ligas y créditos
-Ligas activas (en `config/config.yaml → ligas_activas`): Premier, La Liga, Serie A, Bundesliga, Ligue 1, Liga MX, Liga MX Femenil, MLS, Brasileirão, Eredivisie, Bélgica y Portugal. Las nuevas se agregan solas a tu base al reiniciar con `docker compose up -d --build` (migración 002).
+Ligas activas (en `config/config.yaml → ligas_activas`): Premier, La Liga, Serie A, Bundesliga, Ligue 1, Liga MX, Liga MX Femenil, MLS, Brasileirão, Eredivisie y Portugal. Bélgica está en `ligas_excluidas`. Las nuevas se agregan solas a tu base al reiniciar con `docker compose up -d --build` (migración 002).
 
 Carga el histórico de las que falten (una vez; es idempotente):
 ```bash

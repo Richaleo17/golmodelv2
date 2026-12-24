@@ -18,7 +18,7 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 import numpy as np
@@ -190,14 +190,25 @@ def _gradiente_proyectado(x, g, limites) -> float:
     return float(np.max(np.abs(g)))
 
 
+def unir(a: ModeloDC, b: ModeloDC) -> ModeloDC:
+    """Los dos en un solo modelo. `b` se ajustó con los `globales` de `a` y no comparten ligas ni equipos."""
+    if set(a.equipos) & set(b.equipos) or (a.mu_global, a.ventaja_global, a.rho) != (b.mu_global, b.ventaja_global, b.rho):
+        raise ValueError("Solo se unen modelos sin equipos en común y con los mismos parámetros globales")
+    return replace(a, equipos=a.equipos + b.equipos, ligas=a.ligas + b.ligas, n_partidos=a.n_partidos + b.n_partidos,
+                   ataque=np.concatenate([a.ataque, b.ataque]), defensa=np.concatenate([a.defensa, b.defensa]), mu=np.concatenate([a.mu, b.mu]),
+                   ventaja_local=np.concatenate([a.ventaja_local, b.ventaja_local]), liga_de_equipo={**a.liga_de_equipo, **b.liga_de_equipo},
+                   peso_efectivo={**a.peso_efectivo, **b.peso_efectivo}, convergencia={**a.convergencia, "aparte": b.convergencia})
+
+
 def ajustar(df: pd.DataFrame, *, fecha_corte: datetime, xi: float, w_xg: float = 0.0,
             l2_equipos: float = 1.0, l2_ligas: float = 1.0,
             rho_limites: tuple[float, float] = (-0.2, 0.2),
             priors: dict[str, tuple[float, float]] | None = None, l2_prior: float | None = None,
             inicial: ModeloDC | None = None,
-            rho_prior: tuple[float, float] | None = None) -> ModeloDC:
+            rho_prior: tuple[float, float] | None = None, globales: ModeloDC | None = None) -> ModeloDC:
     """rho_prior = (media, desviación): prior normal sobre ρ [Diseño]. ρ solo se informa por
-    4 marcadores; con muestra efectiva chica (decaimiento) su estimación es muy ruidosa."""
+    4 marcadores; con muestra efectiva chica (decaimiento) su estimación es muy ruidosa.
+    globales: deja ρ, μ̄ y H̄ fijos en los de ese modelo; solo se ajustan los parámetros de estas ligas y equipos."""
     faltan = set(COLUMNAS) - set(df.columns)
     if faltan:
         raise ValueError(f"Faltan columnas: {faltan}")
@@ -242,6 +253,9 @@ def ajustar(df: pd.DataFrame, *, fecha_corte: datetime, xi: float, w_xg: float =
         x0[-3], x0[-2], x0[-1] = inicial.mu_global, inicial.ventaja_global, inicial.rho
 
     limites = [(None, None)] * (len(x0) - 1) + [rho_limites]
+    if globales is not None:
+        x0[-3:] = globales.mu_global, globales.ventaja_global, globales.rho
+        limites[-3:] = [(v, v) for v in x0[-3:].tolist()]
     rho0, k_rho = (0.0, 0.0) if rho_prior is None else (rho_prior[0], 1.0 / (2.0 * rho_prior[1] ** 2))
     args = (D, l2_e, l2_ligas, a0, d0, rho0, k_rho)
     res = None
