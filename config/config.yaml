@@ -572,6 +572,11 @@ nba:
   dias: 3                    # ayer (descanso/resultados) … +2 días
   max_jugadores: 80          # promedios de lesionados que se piden por actualización (una vez al día cada uno)
 
+# Lectura de boletos por foto (POST /boleto/leer): cada una se paga a Anthropic. Se cuentan todas las que salen, también las que fallan o se repiten;
+# el día empieza a medianoche en `zona_horaria`. Al llegar al tope la app responde 429 hasta el día siguiente. 0 apaga la lectura.
+boleto:
+  max_lecturas_dia: 30
+
 # API: tamaño máximo del cuerpo de una petición, en KB (limites.py). Al pasarse responde 413. `boleto` es solo para POST /boleto/leer
 # (hasta 10 tramos de una captura, o una imagen de 5 MB, en base64); todo lo demás usa `general`.
 api:

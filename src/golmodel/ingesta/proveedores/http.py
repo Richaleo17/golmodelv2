@@ -177,6 +177,7 @@ class ClienteHTTP:
         para_cierre: bool = False,                  # puede usar la reserva
         restante: Callable[[httpx.Response], int | None] | None = None,
         headers: dict[str, str] | None = None,
+        cuerpo: Any = None,                         # con él es un POST que lo manda como JSON
     ) -> httpx.Response:
         motivo = ""
         hasta = time.monotonic() + self.plazo_total_s
@@ -184,7 +185,8 @@ class ClienteHTTP:
         if previsto is None:
             previsto = 1 if callable(costo) else costo
         for intento in range(self.reintentos + 1):
-            peticion = _armar(self.proveedor, lambda: self._http.build_request("GET", ruta, params=params, headers=headers))
+            peticion = _armar(self.proveedor, lambda: self._http.build_request("GET" if cuerpo is None else "POST", ruta, params=params, headers=headers,
+                                                                              json=cuerpo))
             con_llave = bool(self._secretos or _llaves([*peticion.headers.items(), *peticion.url.params.multi_items()]))
             registrar = partial(self.registrar, self.proveedor, punto) if self.presupuesto is None else \
                 self.presupuesto.apartar(self.registrar, punto, previsto, para_cierre=para_cierre)
@@ -200,26 +202,30 @@ class ClienteHTTP:
                 if r.status_code < 400 and r.next_request is None:
                     if not ilegible:
                         return r
-                    clase, detalle = ErrorFormato, f": respuesta ilegible ({ilegible})"          # ya se cobró: no se vuelve a pedir
+                    clase, detalle = ErrorFormato, f" en {punto}: respuesta ilegible ({ilegible})"          # ya se cobró: no se vuelve a pedir
                 else:
-                    clase, detalle = ErrorPermanente, ": redirección que no se sigue" if r.next_request else ""
+                    clase, detalle = ErrorPermanente, f" en {punto}" + (": redirección que no se sigue" if r.next_request else "")
                 if r.status_code == 429 or r.status_code >= 500:
                     motivo = f"HTTP {r.status_code}"
-                elif r.status_code in (401, 403):
-                    raise ErrorPlan(self.proveedor, f"HTTP {r.status_code}: llave inválida o fuera del plan")
                 else:
-                    raise clase(self.proveedor, f"HTTP {r.status_code} en {punto}{detalle}")
+                    if r.status_code in (401, 403):
+                        clase, detalle = ErrorPlan, ": llave inválida o fuera del plan"
+                    raise clase(self.proveedor, f"HTTP {r.status_code}{detalle}", r.status_code)
             espera = max(self.espera_base_s * (2**intento), _pide_esperar(r))
             if intento == self.reintentos or time.monotonic() + espera >= hasta:      # el siguiente intento ya no cabe
                 break
             self._dormir(espera)
-        raise ErrorTransitorio(self.proveedor, motivo)
+        raise ErrorTransitorio(self.proveedor, motivo, None if r is None else r.status_code)
 
     def get_json(self, ruta: str, params: dict[str, Any] | None = None, **kw: Any) -> Any:
         cuerpo, fallo = _probar(ValueError, self.get(ruta, params, **kw).json)
         if fallo:
             raise ErrorFormato(self.proveedor, f"JSON inválido en {sin_llaves(ruta, self._secretos)}: {fallo}")
         return cuerpo
+
+    def post_json(self, ruta: str, cuerpo: Any, **kw: Any) -> Any:
+        """Manda `cuerpo` como JSON y devuelve el JSON que contesten, con el mismo registro, presupuesto y errores que `get_json`."""
+        return self.get_json(ruta, cuerpo=cuerpo, **kw)
 
     def cerrar(self) -> None:
         self._http.close()

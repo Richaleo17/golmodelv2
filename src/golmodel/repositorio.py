@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import psycopg
 
 from golmodel import db
+from golmodel.config import config
 from golmodel.ingesta.tipos import PartidoExterno, nombre_femenil
 
 if TYPE_CHECKING:                   # pandas se carga en las funciones que dan una tabla: el proceso de cierre no usa ninguna
@@ -966,7 +967,7 @@ def registrador_api(dsn: str | None = None) -> RegistradorApi:
     return _REGISTRADORES[base]
 
 
-CON_CUPO = ("api_football", "odds_api")                     # los que tienen presupuesto (`registro.construir_presupuestos`)
+CON_CUPO = ("api_football", "odds_api", "anthropic")        # los que tienen presupuesto (`registro.construir_presupuestos`)
 SIN_SERVICIO = (401, 403, 429)                              # con estos, 5xx o nada, el que falla es el proveedor o el plan, no lo que se le pidió
 
 
@@ -985,15 +986,17 @@ def consumo_actual(conn, registrador: RegistradorApi | None = None, proveedores:
     posterior, contesta (`contesto`) o dice cuánto queda. Si la cobró, viene descontada en lo que diga su contador. Por eso `hoy_utc` y `mes_utc` pueden
     ser menores que la suma de `v_consumo_api`.
 
+    `hoy_local`: todo lo de hoy en la zona de la app, también lo que no contestó.
+
     La tabla no se purga: se lee solo lo de este mes de cada proveedor, y el último saldo que dijo, con el índice `ix_llamadas_api`."""
     cola = registrador.pendientes() if registrador else []      # antes que la base: una fila que se escribe entre las dos lecturas no se escapa
     return {r["proveedor"]: r for r in conn.execute("""
         WITH cola AS (SELECT * FROM unnest(%s::bigint[], %s::text[], %s::int[], %s::int[], %s::int[], %s::timestamptz[])
                                     AS c (id, proveedor, costo, http_status, restante, hora)),
-        inicio AS (SELECT dia, mes, greatest(dia, now() - interval '5 minutes') AS rato
-                   FROM (SELECT date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS dia,
+        inicio AS (SELECT dia_local, dia, mes, greatest(dia, now() - interval '5 minutes') AS rato
+                   FROM (SELECT date_trunc('day', now(), %s) AS dia_local, date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS dia,
                                 date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS mes) d)
-        SELECT p.proveedor, c.hoy_utc, c.mes_utc, c.mudas_hoy, c.mudas_mes, c.en_cola, u.restante AS restante_reportado,
+        SELECT p.proveedor, h.hoy_local, c.hoy_utc, c.mes_utc, c.mudas_hoy, c.mudas_mes, c.en_cola, u.restante AS restante_reportado,
                CASE WHEN u.hora >= dia THEN (least(u.restante, c.menor) - c.sin_respuesta)::int END AS reportado_hoy,
                CASE WHEN u.hora >= mes THEN (least(u.restante, c.menor) - c.sin_respuesta)::int END AS reportado_mes
         FROM unnest(%s::text[]) AS p (proveedor) CROSS JOIN inicio
@@ -1005,6 +1008,11 @@ def consumo_actual(conn, registrador: RegistradorApi | None = None, proveedores:
                  ORDER BY realizada_en DESC, restante_reportado DESC LIMIT 1)
                 UNION ALL SELECT restante, hora FROM cola WHERE proveedor = p.proveedor AND restante IS NOT NULL) x
             ORDER BY hora DESC, restante DESC LIMIT 1) u ON true
+        CROSS JOIN LATERAL (                                                                                    -- aparte: puede empezar antes que el mes UTC
+            SELECT sum(costo) AS hoy_local FROM (
+                SELECT costo FROM llamadas_api l WHERE l.proveedor = p.proveedor AND realizada_en >= dia_local
+                   AND NOT EXISTS (SELECT 1 FROM cola c WHERE (c.id, c.proveedor, c.hora) = (l.id, l.proveedor, l.realizada_en))
+                UNION ALL SELECT costo FROM cola WHERE proveedor = p.proveedor AND hora >= dia_local) x) h
         CROSS JOIN LATERAL (
             SELECT sum(costo) FILTER (WHERE hora >= dia AND NOT aclarada) AS hoy_utc, sum(costo) FILTER (WHERE NOT aclarada) AS mes_utc,
                    sum(costo) FILTER (WHERE hora >= dia AND http_status = 0 AND NOT aclarada) AS mudas_hoy,
@@ -1018,7 +1026,7 @@ def consumo_actual(conn, registrador: RegistradorApi | None = None, proveedores:
                   AND NOT EXISTS (SELECT 1 FROM cola c WHERE (c.id, c.proveedor, c.hora) = (l.id, l.proveedor, l.realizada_en))
                 UNION ALL SELECT costo, http_status, restante, hora, true FROM cola WHERE proveedor = p.proveedor AND hora >= mes) t) t) c
         """, ([f.id for f in cola], [f.proveedor for f in cola], [f.costo for f in cola], [f.status for f in cola], [f.restante for f in cola],
-              [f.hora for f in cola], list(proveedores), list(SIN_SERVICIO)))}
+              [f.hora for f in cola], config()["zona_horaria"], list(proveedores), list(SIN_SERVICIO)))}
 
 
 def a_float(x) -> float | None:

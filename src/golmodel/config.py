@@ -212,6 +212,7 @@ ESQUEMA: dict[str, Any] = {
     "alineaciones": {"espn": {"activo": SINO, "ventana_min": POSITIVO, "horizonte_h": POSITIVO},
                      "fotmob": {"activo": SINO, "horizonte_h": POSITIVO, "refresco_min": NO_NEG, "refresco_cerca_min": NO_NEG}},
     "nba": {"activo": SINO, "dias": CUENTA, "max_jugadores": CUENTA0},
+    "boleto": {"max_lecturas_dia": CUENTA0},
     "api": {"max_cuerpo_kb": {"general": CUENTA, "boleto": CUENTA}},
     "db": {"limites": {"sentencia_s": POSITIVO, "candado_s": POSITIVO}},
     # Se da señal cada minuto: con un margen menor de 2 minutos habría avisos falsos.

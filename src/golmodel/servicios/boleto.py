@@ -10,8 +10,8 @@ Cada partido entra con la misma p de decisión que el Diario (`prediccion.p_deci
 entra. El EV, la cuota mínima y el stake van después de impuestos, una vez sobre el pago del boleto. El stake solo sale si el boleto entró completo, todos sus partidos tienen
 matriz de mercado y el EV pesimista pasa `umbral_ev_cons_ticket`.
 
-Honestidad: la lectura de la imagen puede equivocarse → el usuario la confirma/edita antes de analizar. La llave `ANTHROPIC_API_KEY` solo se lee del entorno (jamás del repo ni de
-la imagen) y no se registra. Es análisis estadístico, no una garantía ni una recomendación de apostar.
+Honestidad: la lectura de la imagen puede equivocarse → el usuario la confirma/edita antes de analizar. La llave `ANTHROPIC_API_KEY` la lee la ruta y va dentro del cliente
+(`ingesta/proveedores/anthropic.py`); aquí no llega. Es análisis estadístico, no una garantía ni una recomendación de apostar.
 """
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ import itertools
 import json
 import logging
 import math
-import os
 import re
 import unicodedata
 from collections import Counter
@@ -36,6 +35,7 @@ import numpy as np
 from golmodel import repositorio as repo
 from golmodel.casas import PerfilImpuestos, perfil_activo
 from golmodel.ingesta.normalizacion import ABREVIATURAS, PALABRAS_VACIAS
+from golmodel.ingesta.proveedores.base import ErrorFormato, ErrorProveedor, SinPresupuesto
 from golmodel.modelos import incertidumbre as inc
 from golmodel.modelos.matriz import matriz_marcadores
 from golmodel.modelos.mercados import CONDICIONES, PUSH, probabilidad
@@ -55,7 +55,6 @@ MAX_BYTES = 5_000_000
 MAX_IMAGENES = 10                            # tramos de una captura larga
 MAX_TOKENS = 8000                            # ~24 selecciones ya pasaban de 1800 tokens y la respuesta se cortaba a la mitad (JSON incompleto)
 MODELO_DEFECTO = "claude-sonnet-5-5"
-URL_ANTHROPIC = "https://api.anthropic.com/v1/messages"
 LINEAS_OU = (1.5, 2.5, 3.5)
 MAX_SGP = 2                                  # selecciones por partido dentro de una misma pierna (como el ticket V3)
 
@@ -125,19 +124,30 @@ class ErrorBoleto(Exception):
 
 
 # ------------------------------------------------------------------ lectura de la imagen (Anthropic)
-def _enviar_anthropic(payload: dict, llave: str) -> dict:
-    import httpx
+Enviar = Callable[[str, dict], dict]        # `post_json` del cliente de Anthropic: (ruta, cuerpo) → lo que contestó
+
+
+def _enviar_anthropic(payload: dict, enviar: Enviar) -> dict:
     try:
-        r = httpx.post(URL_ANTHROPIC, headers={"x-api-key": llave, "anthropic-version": "2023-06-01", "content-type": "application/json"}, json=payload, timeout=150)
-    except httpx.HTTPError as e:
-        raise ErrorBoleto(f"No se pudo conectar con Anthropic ({type(e).__name__}).", 502) from None
-    if r.status_code == 401:
-        raise ErrorBoleto("Anthropic rechazó la llave (ANTHROPIC_API_KEY inválida o sin saldo).", 502)
-    if r.status_code == 429:
-        raise ErrorBoleto("Anthropic limitó las peticiones; intenta de nuevo en un minuto.", 502)
-    if r.status_code >= 400:
-        raise ErrorBoleto(f"Anthropic respondió con error {r.status_code}.", 502)
-    return r.json()
+        return enviar("/v1/messages", payload)
+    except ErrorProveedor as e:
+        raise _error_de_lectura(e) from None
+
+
+def _error_de_lectura(e: ErrorProveedor) -> ErrorBoleto:
+    if isinstance(e, SinPresupuesto):
+        if e.sin_cuenta:
+            return ErrorBoleto("No se pudo revisar cuántos boletos se han leído, así que no se mandó la foto. Intenta de nuevo en un minuto.", 503)
+        return ErrorBoleto("Ya se usaron todas las lecturas de boletos de hoy. Mañana podrás leer más.", 429)
+    if e.http_status == 401:
+        return ErrorBoleto("Anthropic rechazó la llave (ANTHROPIC_API_KEY inválida o sin saldo).", 502)
+    if e.http_status == 429:
+        return ErrorBoleto("Anthropic limitó las peticiones; intenta de nuevo en un minuto.", 502)
+    if isinstance(e, ErrorFormato):
+        return ErrorBoleto("Anthropic respondió algo que no se entiende. Intenta de nuevo.", 502)
+    if e.http_status:
+        return ErrorBoleto(f"Anthropic respondió con error {e.http_status}.", 502)
+    return ErrorBoleto(f"No se pudo conectar con Anthropic ({str(e).removeprefix('[anthropic] ')}).", 502)
 
 
 def validar_imagen(imagen: bytes, media_type: str) -> None:
@@ -172,11 +182,11 @@ def _fusionar(lectura: dict) -> dict:
     return {**lectura, "partidos": list(por_partido.values())}
 
 
-def leer_captura(imagen: "bytes | list[bytes]", media_type: "str | list[str]" = "image/png", *, enviar: Callable[[dict, str], dict] | None = None,
-                 env: Mapping[str, str] | None = None) -> dict:
+def leer_captura(imagen: "bytes | list[bytes]", media_type: "str | list[str]" = "image/png", *, enviar: Enviar | None = None,
+                 modelo: str = "") -> dict:
     """Devuelve el JSON leído de la captura. `imagen` puede ser UNA imagen o una lista de TRAMOS consecutivos (con solapamiento) de una captura larga:
-    se mandan juntos en una sola petición. `enviar` es inyectable (pruebas)."""
-    env = os.environ if env is None else env
+    se mandan juntos en una sola petición. `enviar`: el `post_json` del cliente de Anthropic, que ya lleva su llave; None si no hay llave. `modelo`: el
+    que lee; vacío, `MODELO_DEFECTO`."""
     imagenes = [bytes(imagen)] if isinstance(imagen, (bytes, bytearray)) else [bytes(x) for x in imagen]
     tipos = [media_type] * len(imagenes) if isinstance(media_type, str) else list(media_type)
     if not imagenes or len(tipos) != len(imagenes):
@@ -185,15 +195,14 @@ def leer_captura(imagen: "bytes | list[bytes]", media_type: "str | list[str]" = 
         raise ErrorBoleto(f"La captura vino en {len(imagenes)} tramos (máximo {MAX_IMAGENES}). Recórtala en dos capturas.")
     for im, t in zip(imagenes, tipos):
         validar_imagen(im, t)
-    llave = env.get("ANTHROPIC_API_KEY", "").strip()
-    if not llave:
+    if enviar is None:
         raise ErrorBoleto("Falta ANTHROPIC_API_KEY en el servidor: agrégala a las variables de entorno (.env o el panel de Render) para leer capturas.", 503)
     contenido = [{"type": "image", "source": {"type": "base64", "media_type": t, "data": base64.b64encode(im).decode()}} for im, t in zip(imagenes, tipos)]
     nota = (f"\nLas {len(imagenes)} imágenes son tramos CONSECUTIVOS (de arriba abajo, con un poco de solapamiento) de UNA SOLA captura larga: lee todos y no repitas "
             "una selección que se vea en dos tramos.") if len(imagenes) > 1 else ""
-    payload = {"model": env.get("ANTHROPIC_MODEL", "").strip() or MODELO_DEFECTO, "max_tokens": MAX_TOKENS,
+    payload = {"model": modelo or MODELO_DEFECTO, "max_tokens": MAX_TOKENS,
                "messages": [{"role": "user", "content": contenido + [{"type": "text", "text": PROMPT + nota}]}]}
-    resp = (enviar or _enviar_anthropic)(payload, llave)
+    resp = _enviar_anthropic(payload, enviar)
     texto = "".join(b.get("text", "") for b in resp.get("content", []) if isinstance(b, dict) and b.get("type") == "text")
     cortado = resp.get("stop_reason") == "max_tokens"
     m = re.search(r"\{.*\}", texto, re.S)

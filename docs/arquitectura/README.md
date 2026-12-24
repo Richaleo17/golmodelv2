@@ -84,9 +84,9 @@ y puesto al día con cada cambio que se une después.
 ### Proveedores y configuración ([05](05_proveedores_y_configuracion.md))
 | # | Regla | Hoy |
 |---|---|---|
-| R4 | La red sale por una sola puerta: `ingesta/proveedores/http.py` (`ClienteHTTP`) | en parte (3) |
+| R4 | La red sale por una sola puerta: `ingesta/proveedores/http.py` (`ClienteHTTP`) | en parte (2) |
 | R5 | Clientes, proveedores, interruptor y presupuesto se construyen en un solo lugar | en parte (3) |
-| R15 | El YAML se lee solo en `config.py`; las variables de entorno, solo en las entradas, `db.py` y `config.py` | en parte (4 + 1) |
+| R15 | El YAML se lee solo en `config.py`; las variables de entorno, solo en las entradas, `db.py` y `config.py` | en parte (4) |
 | R17 | Un proveedor con costo tiene un solo cliente, deja registro y siempre pasa por `Presupuesto` | reservado |
 | R24 | Toda clave que el código lee existe en el YAML y toda clave del YAML tiene lector | sí |
 | R28 | La puerta de red no escribe secretos en registros ni los envía a otro dominio | reservado |

@@ -12,6 +12,7 @@ import logging
 import re
 from pathlib import Path
 from typing import get_args, get_type_hints
+from unittest.mock import Mock
 
 import pytest
 from fastapi import APIRouter, FastAPI
@@ -166,6 +167,7 @@ def lector_de_fotos(cli, sin_base, monkeypatch):
         return {"content": [{"type": "text", "text": visto["texto"]}]}
     monkeypatch.setenv("ANTHROPIC_API_KEY", "llave-de-prueba")
     monkeypatch.setattr(boleto, "_enviar_anthropic", falso)
+    monkeypatch.setattr(main, "_conectar", lambda dsn: Mock())                          # se abre después de leer, no como dependencia
     monkeypatch.setattr(boleto, "resolver", lambda conn, ahora, zona, lectura: {"legs": []})
     return visto
 
@@ -405,7 +407,7 @@ def test_lector_de_boleto_ignora_nan_e_infinito(numero):
     texto = ('{"partidos":[{"local":"A","visita":"B","selecciones":[{"mercado_texto":"TOTAL DE GOLES","seleccion_texto":"Más","linea":%s,"cuota":%s,"cuota_americana":%s},'
              '{"mercado_texto":"GANA","seleccion_texto":"A","linea":2.5,"cuota":1.8,"cuota_americana":-600}]}],'
              '"monto":%s,"cobro":%s,"cuota_total":%s,"cuota_total_americana":%s,"confianza_lectura":%s}') % ((numero,) * 8)
-    r = boleto.leer_captura(b"x", "image/png", env={"ANTHROPIC_API_KEY": "k"}, enviar=lambda p, k: {"content": [{"type": "text", "text": texto}]})
+    r = boleto.leer_captura(b"x", "image/png", enviar=lambda ruta, p: {"content": [{"type": "text", "text": texto}]})
     json.dumps(r, allow_nan=False)
     mala, buena = r["partidos"][0]["selecciones"]
     assert mala["linea"] is mala["cuota"] is mala["cuota_americana"] is None

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from golmodel.ingesta.proveedores.base import SinPresupuesto
 from golmodel.ingesta.proveedores.odds_api import OddsApi
 from golmodel.ingesta.proveedores.presupuesto import sincronizar
-from golmodel.ingesta.proveedores.registro import cliente_de_pago, construir_presupuestos
+from golmodel.ingesta.proveedores.registro import cliente_de_pago
 from golmodel.motor_nba import servicio as motor_nba
 from golmodel.motor_nba.datos import FuenteNBA
 from golmodel.motor_nfl import servicio as motor_nfl
@@ -27,11 +27,11 @@ def _registro(s) -> dict:
 def _con_odds(s, conn, actualizar: Callable[[OddsApi | None], dict]) -> dict:
     """Corre `actualizar` con el cliente de The Odds API, el mismo del fútbol, y con lo que ya gastaron todos los procesos (R17). Si alguna consulta no
     cupo, se guarda lo que sí llegó y el trabajo termina en error: no se da por hecho."""
-    presupuestos = construir_presupuestos(s.cfg)
-    sincronizar(presupuestos, conn, s.registrador)
+    odds = cliente_de_pago("odds_api", s.cfg, os.environ, registrar=s.registrador)
+    sincronizar({"odds_api": odds.http.presupuesto} if odds else {}, conn, s.registrador)
     conn.commit()                                            # las descargas tardan: que no esperen con una transacción abierta
-    res = actualizar(cliente_de_pago("odds_api", s.cfg, os.environ, presupuestos, s.registrador))
-    if presupuestos["odds_api"].negadas:
+    res = actualizar(odds)
+    if odds and odds.http.presupuesto.negadas:
         conn.commit()
         raise SinPresupuesto("odds_api", "no alcanzaron los créditos para todas las cuotas; lo demás quedó guardado")
     return res

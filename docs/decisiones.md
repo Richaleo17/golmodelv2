@@ -1175,3 +1175,10 @@ menores siguen fuera.
   nombre no se reconoce sigue en el anterior hasta que se corrija. Solo se leen la Premier y la Serie A: quien se va a otra liga sigue saliendo con su
   equipo anterior, y el cambio de temporada no lo quita
   (`docs/operacion.md` §17).
+
+### 2026-12-24 · Tope diario de lecturas de boletos
+
+* **Cada foto que se manda a Anthropic queda en el registro de llamadas y cuenta para un tope por día** (`boleto.max_lecturas_dia`, hora de CDMX). Al
+  llegar, la app lo dice y no se gasta más hasta el día siguiente.
+* **El valor, 30, es provisional:** lo decide el responsable. Antes no se guardaba cuántas lecturas había, así que se eligió holgado: unos diez boletos al día
+  con dos repeticiones cada uno. Con unas semanas de registro se podrá ajustar.

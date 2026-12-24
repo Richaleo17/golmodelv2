@@ -14,11 +14,16 @@ from golmodel.ingesta.proveedores.base import SinPresupuesto
 Anotar = Callable[[int, int | None, int | None], None]
 
 
+# Por periodo, las columnas de `repositorio.consumo_actual`: lo gastado, lo que el proveedor dice que queda y lo que salió y no contestó. En «dia_local»
+# (Anthropic) no hay contador del proveedor que aclare qué cobró: todo lo que salió cuenta hasta el otro día, y no hay peticiones de prueba.
+CUENTAS = {"dia": ("hoy_utc", "reportado_hoy", "mudas_hoy"), "mes": ("mes_utc", "reportado_mes", "mudas_mes"), "dia_local": ("hoy_local", None, None)}
+
+
 @dataclass
 class Presupuesto:
     nombre: str
     limite: int                 # por periodo
-    periodo: str                # 'dia' (API-Football) | 'mes' (The Odds API)
+    periodo: str                # una de las claves de CUENTAS
     reserva: int = 0            # unidades que solo puede usar el snapshot de cierre
     usado: int = 0              # sale de llamadas_api (`sincronizar`)
     restante_reportado: int | None = None   # lo que dice el proveedor en sus headers
@@ -103,7 +108,9 @@ class Presupuesto:
             if ciego:
                 self._exigir_a_ciegas(costo)
             elif fallo:
-                raise self._negar(f"no se pudo ver en la base lo ya gastado ({fallo})")
+                error = self._negar(f"no se pudo ver en la base lo ya gastado ({fallo})")
+                error.sin_cuenta = True
+                raise error
         elif costo:
             apartado = exigir()
         self.registrar(apartado)
@@ -125,7 +132,7 @@ class Presupuesto:
 
 def poner_al_dia(p: Presupuesto, consumo: dict) -> None:
     """La cuenta de `repositorio.consumo_actual`. Lo que el proveedor dijo que quedaba en otro periodo no dice nada de este."""
-    gastado, reportado, mudas = ("hoy_utc", "reportado_hoy", "mudas_hoy") if p.periodo == "dia" else ("mes_utc", "reportado_mes", "mudas_mes")
+    gastado, reportado, mudas = CUENTAS[p.periodo]
     p.usado = int(consumo[gastado] or 0)                     # NULL: sin consumo en el periodo
     p.restante_reportado = consumo.get(reportado)
     p.a_ciegas = int(consumo.get("en_cola") or 0)

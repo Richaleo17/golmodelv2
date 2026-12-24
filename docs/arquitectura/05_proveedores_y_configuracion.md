@@ -36,7 +36,8 @@ usa `ClienteHTTP`. Así toda llamada tiene tiempo límite, reintentos y fila en 
 revisa en cada bloque del cuerpo, y al pasarse es un `ErrorTransitorio` (los encabezados solo tienen el límite de cada
 lectura). Ante un 429 se espera lo que pida `Retry-After`, hasta 30 s. Una respuesta que llega ilegible no se vuelve a pedir: ya
 se cobró. Sin pedirlo son cuatro veces `timeout_s`, donde caben los tres intentos. Una etapa no se interrumpe desde fuera: su duración es la suma de sus llamadas.
-**Se cumple hoy: en parte** (3 excepciones conocidas).
+`post_json` manda un JSON por la misma puerta, con las mismas reglas que `get_json`.
+**Se cumple hoy: en parte** (2 excepciones conocidas).
 
 ### R28 · La puerta no entrega secretos
 1. Ninguna llave, contraseña ni token aparece en un registro, en un mensaje de error ni en `llamadas_api`.
@@ -86,7 +87,10 @@ petición de prueba (`Presupuesto.puede_gastar`), que no le quita nada a la rese
 respuesta. Contestar es cualquier 2xx o 4xx salvo 401, 403 y 429 (`repositorio.py::contesto`). Si API-Football dice que se
 acabaron las peticiones del día, vale como su contador en 0: no sale nada más hasta las 00:00 UTC, tampoco pruebas.
 Qué pasa con un cierre si la cuenta no contesta: [04_procesos.md](04_procesos.md).
-El cliente sale de `ingesta/proveedores/registro.py::cliente_de_pago`, el mismo para el fútbol, la NFL y el tenis. Una
+Leer un boleto cuenta 1 y tiene su tope por día (`boleto.max_lecturas_dia`). El día va en la zona de la app (periodo
+`dia_local`). Anthropic no dice cuánto queda, así que toda lectura que salió cuenta hasta el día siguiente, también la que
+no contestó o contestó con error; no hay peticiones de prueba ni reintentos. Si no se puede ver la cuenta, no sale.
+El cliente sale de `ingesta/proveedores/registro.py::cliente_de_pago`, el mismo para el fútbol, la NFL, el tenis y los boletos. Una
 etapa o un trabajo que no pudo pagar alguna consulta guarda lo que sí llegó y termina en `error`, no en `ok`.
 
 Estado: reservado. Cómo se vigila: [reglas reservadas en la prueba](09_proceso_de_cambio.md#reglas-reservadas-en-la-prueba).
@@ -131,7 +135,7 @@ En el catálogo, `null` es «no se encontró en lo que publica la casa». Quien 
 - **YAML:** solo `config.py` importa `yaml`. **Se cumple hoy: en parte** (4 excepciones conocidas, casi todas de datos
   manuales).
 - **Entorno:** `os.environ` solo se lee en las entradas (`api/`, `jobs/`, `diag.py`), `db.py` y `config.py`; hacia abajo
-  viaja como parámetro. **Se cumple hoy: en parte** (1 excepción conocida).
+  viaja como parámetro. **Se cumple hoy: sí**.
 - Toda variable de entorno que el código lee está en `.env.example` con una línea que la explica. **Se cumple hoy: sí**,
   salvo `RENDER` y `DATABASE_URL`, que las ponen la plataforma o `docker-compose.yml`, y las dos de un script manual
   (`UNDERSTAT_BASE` y `UNDERSTAT_PAUSA`).
