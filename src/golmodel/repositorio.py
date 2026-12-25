@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import psycopg
 
 from golmodel import db
+from golmodel.config import config
 from golmodel.ingesta.tipos import PartidoExterno, nombre_femenil
 
 if TYPE_CHECKING:                   # pandas se carga en las funciones que dan una tabla: el proceso de cierre no usa ninguna
@@ -381,6 +382,25 @@ def sincronizar_ligas(conn, cfg: dict) -> list[str]:
                         SELECT 1 FROM unnest(%(p)s::text[]) pt WHERE position(pt in lower(coalesce(odds_api_sport_key, ''))) > 0)))""",
                  {"c": excluidas, "p": patrones})
     return [r["codigo"] for r in conn.execute("SELECT codigo FROM ligas WHERE NOT activa ORDER BY codigo")]
+
+
+def viejos_sin_marcador(conn, cfg: dict, ahora: datetime) -> list[dict]:
+    """Los partidos de las `modelo.ligas_aparte` que debieron jugarse hace más de `hueco.dias` días y siguen sin marcador, del más viejo al más nuevo."""
+    return conn.execute("""
+        SELECT l.codigo, p.id, p.inicio, p.local_id, p.visitante_id, a.nombre AS local, b.nombre AS visitante
+        FROM partidos p JOIN ligas l ON l.id = p.liga_id JOIN equipos a ON a.id = p.local_id JOIN equipos b ON b.id = p.visitante_id
+        WHERE l.activa AND l.codigo = ANY(%s) AND p.inicio < %s AND p.goles_local IS NULL AND p.estado IN ('programado', 'en_juego')
+        ORDER BY l.codigo, p.inicio, p.id""", (cfg["modelo"]["ligas_aparte"], ahora - timedelta(days=cfg["modelo"]["hueco"]["dias"]))).fetchall()
+
+
+def huecos(conn, cfg: dict, ahora: datetime) -> dict[str, int]:
+    """{liga: partidos sin marcador} de las `modelo.ligas_aparte` a las que les faltan resultados: más de `hueco.partidos` de los
+    `viejos_sin_marcador`. Uno o dos pueden ser aplazados que la fuente no marcó; una jornada entera, no. No importa qué tan viejos sean: los que no
+    se jugaron en su fecha dejan de contar cuando `Pipeline._llenar_huecos` lo comprueba."""
+    n: dict[str, int] = {}
+    for p in viejos_sin_marcador(conn, cfg, ahora):
+        n[p["codigo"]] = n.get(p["codigo"], 0) + 1
+    return {codigo: k for codigo, k in n.items() if k > cfg["modelo"]["hueco"]["partidos"]}
 
 
 def asegurar_liga_mercado(conn, clave_deporte: str, titulo: str) -> dict:
@@ -780,6 +800,7 @@ def ultima_ejecucion(conn, tipo: str) -> dict | None:
 TOPE_COLA = 500             # llamadas que esperan en memoria
 ESPERA_S = 15.0             # entre un intento fallido y el siguiente; mientras tanto las llamadas solo se forman
 PLAZO_S = 3                 # lo más que se espera a la base en cada paso (conectar, escribir, vaciar la cola)
+SUELTA_S = 2                # quien está apartando y deja de hablar pierde su turno; menos que `PLAZO_S`, para que lo alcance el que sigue
 _REGISTRADORES: dict[str, RegistradorApi] = {}              # base -> su registrador, con la cola de llamadas sin anotar
 
 
@@ -792,7 +813,7 @@ class _Llamada:
     restante: int | None
     ejecucion: int | None
     hora: datetime
-    id: int | None = None   # se aparta antes de escribir: si el corte deja la duda, repetir con el mismo id no agrega otra fila
+    id: int | None = None   # se fija antes de escribir: repetir con el mismo id no agrega otra fila, ni tras un corte ni si ya se había apartado
     en_registro: bool = False                               # ya se dijo en el registro del servidor que no está en la base
 
 
@@ -812,20 +833,47 @@ class RegistradorApi:
                                  keepalives_count=1)
         self._cola: deque[_Llamada] = deque()
         self._datos = threading.Lock()                       # para cambiar la cola; dura un instante
-        self._turno = threading.Lock()                       # para usar la conexión y quitar la primera de la cola; nadie lo espera
+        self._turno = threading.Lock()                       # para usar la conexión y quitar la primera de la cola; solo lo espera `contesta`
         self._no_antes_de = 0.0
         self._sin_base = False
         self.rechazadas = 0
         self._conn = self._conectar()
 
-    def __call__(self, proveedor: str, endpoint: str, costo: int, status: int | None, restante: int | None) -> None:
+    def __call__(self, proveedor: str, endpoint: str, costo: int, status: int | None, restante: int | None, apartada: _Llamada | None = None) -> None:
+        """`apartada`: la fila donde `apartar` guardó lo previsto; se corrige con lo que costó de verdad."""
+        hecha = _Llamada(proveedor, endpoint, costo, status, restante, EJECUCION_ACTUAL.get(), ahora())
+        if apartada:
+            hecha.id, hecha.hora = apartada.id, apartada.hora
         with self._datos:
-            self._cola.append(_Llamada(proveedor, endpoint, costo, status, restante, EJECUCION_ACTUAL.get(), ahora()))
+            self._cola.append(hecha)
             if len(self._cola) > TOPE_COLA:
                 self._resumir()
         self.vaciar()
         if self._sin_base:
             self._al_registro()
+
+    def apartar(self, proveedor: str, endpoint: str, costo: int, revisar: Callable[[dict], int | None]) -> _Llamada:
+        """Guarda lo que va a costar una llamada antes de hacerla. `revisar` recibe lo gastado, lanza si ya no cabe y puede decir que se aparte otra
+        cantidad; mientras mira y se guarda no entra nadie más, de este proceso ni de otro. Si el proceso muere antes de anotar cómo terminó, queda contada
+        con lo previsto. Usa otra conexión, porque la del registrador puede estar ocupada. A diferencia de lo demás, aquí un error de la base sí sale: todavía
+        no se ha pagado nada.
+
+        Si este proceso pierde la red a la mitad, la base no se entera: a los `SUELTA_S` sin oír de él termina su sesión y entra el que sigue."""
+        with contextlib.closing(self._conectar()) as conn, conn.transaction():
+            conn.execute("SELECT set_config('idle_in_transaction_session_timeout', %s, true)", (f"{SUELTA_S}s",))
+            conn.execute("SELECT pg_advisory_xact_lock(%s)", (db.CLAVE_GASTO,))
+            otra = revisar(consumo_actual(conn, self, (proveedor,))[proveedor])
+            costo = costo if otra is None else otra
+            fila = _Llamada(proveedor, endpoint, costo, None, None, None, ahora())
+            fila.id = conn.execute("INSERT INTO llamadas_api (proveedor, endpoint, costo, realizada_en) VALUES (%s, %s, %s, %s) RETURNING id",
+                                   (proveedor, endpoint, costo, fila.hora)).fetchone()["id"]
+        return fila
+
+    def contesta(self) -> bool:
+        """¿Sigue ahí la base? Se le pregunta por la conexión que ya está abierta: abrir otra puede ser justo lo que falla."""
+        with self._turno, contextlib.suppress(psycopg.Error):
+            return self._conn.execute("SELECT true AS si").fetchone()["si"]
+        return False
 
     def vaciar(self) -> None:
         """Escribe lo que esté en la cola, hasta donde alcance el plazo. No espera a otro hilo ni lanza errores."""
@@ -890,11 +938,14 @@ class RegistradorApi:
     def _insertar(self, fila: _Llamada) -> None:
         if fila.id is None:
             fila.id = self._conn.execute("SELECT nextval('llamadas_api_id_seq') AS id").fetchone()["id"]
-        entro = self._conn.execute("""INSERT INTO llamadas_api (id, proveedor, endpoint, costo, http_status, ejecucion_id, restante_reportado, realizada_en)
-                                      VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING""",
+        entro = self._conn.execute("""
+            INSERT INTO llamadas_api AS l (id, proveedor, endpoint, costo, http_status, ejecucion_id, restante_reportado, realizada_en)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET costo = EXCLUDED.costo, http_status = EXCLUDED.http_status, ejecucion_id = EXCLUDED.ejecucion_id,
+                                           restante_reportado = EXCLUDED.restante_reportado
+            WHERE (l.proveedor, l.realizada_en) = (EXCLUDED.proveedor, EXCLUDED.realizada_en)""",
                                    (fila.id, fila.proveedor, fila.endpoint, fila.costo, fila.status, fila.ejecucion, fila.restante, fila.hora)).rowcount
-        if not entro and not self._conn.execute("SELECT 1 FROM llamadas_api WHERE id = %s AND proveedor = %s AND realizada_en = %s",
-                                                (fila.id, fila.proveedor, fila.hora)).fetchone():
+        if not entro:
             raise _IdAjeno
 
     def _rechazar(self, fila: _Llamada) -> None:
@@ -905,6 +956,7 @@ class RegistradorApi:
         """La cola se llenó: se junta en una fila por proveedor y día (UTC), que es como se cuenta el gasto. Se pierde el detalle, no el costo.
         La primera no se toca: puede estar escribiéndose."""
         primera, *resto = self._cola
+        apartadas, resto = [f for f in resto if f.id], [f for f in resto if not f.id]          # su fila ya está en la base: junta con otras se contaría dos veces
         juntas: dict[tuple, _Llamada] = {}
         for f in resto:
             clave = f.proveedor, f.hora.date()
@@ -914,7 +966,7 @@ class RegistradorApi:
             juntas[clave] = replace(f, endpoint="(varias llamadas)", costo=j.costo + f.costo, status=None,
                                     restante=j.restante if f.restante is None else f.restante, en_registro=j.en_registro and f.en_registro,
                                     ejecucion=f.ejecucion if f.ejecucion == j.ejecucion else None)
-        self._cola = deque([primera, *juntas.values()])
+        self._cola = deque([primera, *apartadas, *juntas.values()])
         log.warning("La cola de llamadas sin anotar se llenó: %d quedan resumidas en %d", len(resto), len(juntas))
 
 
@@ -934,23 +986,66 @@ def registrador_api(dsn: str | None = None) -> RegistradorApi:
     return _REGISTRADORES[base]
 
 
-def consumo_actual(conn, registrador: RegistradorApi | None = None) -> dict[str, dict]:
-    """El gasto de cada proveedor. Con `registrador`, cuenta también lo que tiene en la cola: es la misma cuenta que `v_consumo_api`, con esas filas."""
+CON_CUPO = ("api_football", "odds_api", "anthropic")        # los que tienen presupuesto (`registro.construir_presupuestos`)
+SIN_SERVICIO = (401, 403, 429)                              # con estos, 5xx o nada, el que falla es el proveedor o el plan, no lo que se le pidió
+
+
+def contesto(status: int | None) -> bool:
+    """¿El proveedor está contestando? También si dijo que no existe lo que se le pidió."""
+    return status is not None and status // 100 in (2, 4) and status not in SIN_SERVICIO
+
+
+def consumo_actual(conn, registrador: RegistradorApi | None = None, proveedores: Iterable[str] = CON_CUPO) -> dict[str, dict]:
+    """El gasto de esos proveedores. Con `registrador`, lo que tiene en la cola manda sobre su fila de la base; `en_cola`: cuánto suma eso.
+
+    `reportado_hoy` y `reportado_mes`: lo que le queda a la llave, si el proveedor lo dijo en ese periodo. De lo que dijo en los últimos 5 minutos vale lo
+    menor, porque dos respuestas simultáneas no llegan en orden, y se le quita lo apartado que sigue sin respuesta.
+
+    Una petición que salió y no contestó (`http_status` 0) cuenta lo previsto (`mudas_hoy` y `mudas_mes`: cuánto suma eso) hasta que el proveedor, en una
+    posterior, contesta (`contesto`) o dice cuánto queda. Si la cobró, viene descontada en lo que diga su contador. Por eso `hoy_utc` y `mes_utc` pueden
+    ser menores que la suma de `v_consumo_api`.
+
+    `hoy_local`: todo lo de hoy en la zona de la app, también lo que no contestó.
+
+    La tabla no se purga: se lee solo lo de este mes de cada proveedor, y el último saldo que dijo, con el índice `ix_llamadas_api`."""
     cola = registrador.pendientes() if registrador else []      # antes que la base: una fila que se escribe entre las dos lecturas no se escapa
-    if not cola:
-        return {r["proveedor"]: r for r in conn.execute("SELECT * FROM v_consumo_api")}
     return {r["proveedor"]: r for r in conn.execute("""
-        WITH cola AS (SELECT * FROM unnest(%s::bigint[], %s::text[], %s::int[], %s::int[], %s::timestamptz[])
-                                    AS c (id, proveedor, costo, restante_reportado, realizada_en)),
-        todas AS (SELECT proveedor, costo, restante_reportado, realizada_en FROM llamadas_api
-                  UNION ALL SELECT proveedor, costo, restante_reportado, realizada_en FROM cola c
-                  WHERE NOT EXISTS (SELECT 1 FROM llamadas_api l WHERE l.id = c.id))
-        SELECT proveedor,
-               sum(costo) FILTER (WHERE realizada_en >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS hoy_utc,
-               sum(costo) FILTER (WHERE realizada_en >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS mes_utc,
-               (array_agg(restante_reportado ORDER BY realizada_en DESC) FILTER (WHERE restante_reportado IS NOT NULL))[1] AS restante_reportado
-        FROM todas GROUP BY proveedor""", ([f.id for f in cola], [f.proveedor for f in cola], [f.costo for f in cola],
-                                           [f.restante for f in cola], [f.hora for f in cola]))}
+        WITH cola AS (SELECT * FROM unnest(%s::bigint[], %s::text[], %s::int[], %s::int[], %s::int[], %s::timestamptz[])
+                                    AS c (id, proveedor, costo, http_status, restante, hora)),
+        inicio AS (SELECT dia_local, dia, mes, greatest(dia, now() - interval '5 minutes') AS rato
+                   FROM (SELECT date_trunc('day', now(), %s) AS dia_local, date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS dia,
+                                date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS mes) d)
+        SELECT p.proveedor, h.hoy_local, c.hoy_utc, c.mes_utc, c.mudas_hoy, c.mudas_mes, c.en_cola, u.restante AS restante_reportado,
+               CASE WHEN u.hora >= dia THEN (least(u.restante, c.menor) - c.sin_respuesta)::int END AS reportado_hoy,
+               CASE WHEN u.hora >= mes THEN (least(u.restante, c.menor) - c.sin_respuesta)::int END AS reportado_mes
+        FROM unnest(%s::text[]) AS p (proveedor) CROSS JOIN inicio
+        LEFT JOIN LATERAL (                                                                                     -- lo último que dijo, sea de cuando sea
+            SELECT * FROM (
+                (SELECT restante_reportado AS restante, realizada_en AS hora FROM llamadas_api l
+                 WHERE l.proveedor = p.proveedor AND restante_reportado IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM cola c WHERE (c.id, c.proveedor, c.hora) = (l.id, l.proveedor, l.realizada_en))
+                 ORDER BY realizada_en DESC, restante_reportado DESC LIMIT 1)
+                UNION ALL SELECT restante, hora FROM cola WHERE proveedor = p.proveedor AND restante IS NOT NULL) x
+            ORDER BY hora DESC, restante DESC LIMIT 1) u ON true
+        CROSS JOIN LATERAL (                                                                                    -- aparte: puede empezar antes que el mes UTC
+            SELECT sum(costo) AS hoy_local FROM (
+                SELECT costo FROM llamadas_api l WHERE l.proveedor = p.proveedor AND realizada_en >= dia_local
+                   AND NOT EXISTS (SELECT 1 FROM cola c WHERE (c.id, c.proveedor, c.hora) = (l.id, l.proveedor, l.realizada_en))
+                UNION ALL SELECT costo FROM cola WHERE proveedor = p.proveedor AND hora >= dia_local) x) h
+        CROSS JOIN LATERAL (
+            SELECT sum(costo) FILTER (WHERE hora >= dia AND NOT aclarada) AS hoy_utc, sum(costo) FILTER (WHERE NOT aclarada) AS mes_utc,
+                   sum(costo) FILTER (WHERE hora >= dia AND http_status = 0 AND NOT aclarada) AS mudas_hoy,
+                   sum(costo) FILTER (WHERE http_status = 0 AND NOT aclarada) AS mudas_mes,
+                   sum(costo) FILTER (WHERE en_cola) AS en_cola, min(restante) FILTER (WHERE hora >= rato) AS menor,
+                   coalesce(sum(costo) FILTER (WHERE http_status = 0 AND NOT aclarada OR http_status IS NULL AND hora >= rato), 0) AS sin_respuesta
+            FROM (SELECT *, (http_status = 0 AND hora < greatest(u.hora, max(hora) FILTER (WHERE http_status / 100 IN (2, 4)
+                                                                                           AND http_status <> ALL(%s)) OVER ())) IS TRUE AS aclarada FROM (
+                SELECT costo, http_status, restante_reportado AS restante, realizada_en AS hora, false AS en_cola FROM llamadas_api l
+                WHERE l.proveedor = p.proveedor AND realizada_en >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+                  AND NOT EXISTS (SELECT 1 FROM cola c WHERE (c.id, c.proveedor, c.hora) = (l.id, l.proveedor, l.realizada_en))
+                UNION ALL SELECT costo, http_status, restante, hora, true FROM cola WHERE proveedor = p.proveedor AND hora >= mes) t) t) c
+        """, ([f.id for f in cola], [f.proveedor for f in cola], [f.costo for f in cola], [f.status for f in cola], [f.restante for f in cola],
+              [f.hora for f in cola], config()["zona_horaria"], list(proveedores), list(SIN_SERVICIO)))}
 
 
 def a_float(x) -> float | None:

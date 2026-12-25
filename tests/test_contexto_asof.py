@@ -125,6 +125,12 @@ def test_corners_de_un_dia_pasado_no_usan_el_propio_partido(bd):
     assert _extras(_diario(bd, INICIO + timedelta(days=1))) == antes
 
 
+def test_cada_mercado_se_registra_con_la_version_de_su_modelo(bd):
+    """El ajuste de las tarjetas no cambió: sus filas siguen con la versión que ya tenían, aunque la de los córners avance."""
+    _recalcular(bd, AHORA)
+    assert {f["mercado"]: f["version"] for f in _filas(bd)} == {"corners": "corners-nb-v2", "tarjetas": "corners-nb-v1"}
+
+
 def test_cache_no_comparte_ajuste_entre_cortes_del_mismo_dia(bd):
     """Un partido jugado entre las dos consultas entra en la segunda, y la primera se puede rehacer igual. Sin datos nuevos no se reajusta."""
     p = _partido(bd)

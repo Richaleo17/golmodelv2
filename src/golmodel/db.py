@@ -28,6 +28,7 @@ TIPOS_FUTBOL = ("actualizar_todo", "solo_cuotas", "solo_alineaciones", "recalcul
 CANDADOS = {**dict.fromkeys(TIPOS_FUTBOL, CLAVE_BLOQUEO),
             "nfl": 727_110, "nba": 727_111, "tenis": 727_112, "tenis_calendario": 727_112, "parlays_registro": 727_113}
 CLAVE_CIERRE = 727_120    # el proceso de cuotas de cierre, que no deja fila en `ejecuciones`
+CLAVE_GASTO = 727_130     # apartar lo que va a costar una petición; dura lo que esa transacción
 # Cada cuánto pregunta la base si sigue ahí quien tiene un candado. Si se perdió la red sin despedirse, lo suelta a los 3 minutos, no a las 2 horas.
 SIGUE_AHI = {"tcp_keepalives_idle": 60, "tcp_keepalives_interval": 20, "tcp_keepalives_count": 6}
 
@@ -42,7 +43,8 @@ class SinRespuesta(psycopg.OperationalError):
 
 # Con lo que termina una sentencia que pasó de su límite: la cortó la base (por tiempo, por esperar una fila o porque dos se esperaban entre sí) o se
 # dejó de esperar.
-CORTES = (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected, SinRespuesta)
+LA_CORTO_LA_BASE = (psycopg.errors.QueryCanceled, psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected)
+CORTES = (*LA_CORTO_LA_BASE, SinRespuesta)
 
 
 def _hasta(gen: Generator, limite: float) -> Generator:
@@ -118,14 +120,15 @@ def conectar(dsn: str | None = None, *, autocommit: bool = False, sentencia_s: f
 
 
 @contextlib.contextmanager
-def espera_corta(conn: psycopg.Connection, segundos: float) -> Iterator[None]:
-    """Ahí dentro, una sentencia espera a lo más `segundos` por una fila ocupada y después lanza `LockNotAvailable`. Va en su propio punto de
-    guardado: si falla, se deshace solo eso y la transacción de quien llama sigue."""
-    antes = conn.execute("SELECT current_setting('lock_timeout') AS v").fetchone()["v"]
+def espera_corta(conn: psycopg.Connection, segundos: float, limite: str = "lock_timeout") -> Iterator[None]:
+    """Ahí dentro, una sentencia espera a lo más `segundos` por una fila ocupada y después lanza `LockNotAvailable`. Con `limite`
+    «statement_timeout», dura a lo más eso, espere o no, y lanza `QueryCanceled`. Va en su propio punto de guardado: si falla, se deshace solo eso y
+    la transacción de quien llama sigue."""
+    antes = conn.execute("SELECT current_setting(%s) AS v", (limite,)).fetchone()["v"]
     with conn.transaction():
-        conn.execute("SELECT set_config('lock_timeout', %s, true)", (f"{round(segundos * 1000)}ms",))
+        conn.execute("SELECT set_config(%s, %s, true)", (limite, f"{round(segundos * 1000)}ms"))
         yield
-        conn.execute("SELECT set_config('lock_timeout', %s, true)", (antes,))         # lo local dura toda la transacción, no solo este tramo
+        conn.execute("SELECT set_config(%s, %s, true)", (limite, antes))              # lo local dura toda la transacción, no solo este tramo
 
 
 @contextlib.contextmanager

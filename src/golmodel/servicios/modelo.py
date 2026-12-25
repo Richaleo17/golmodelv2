@@ -15,9 +15,9 @@ from golmodel.backtest.walkforward import walkforward
 from golmodel.config import hash_config
 from golmodel.modelos import devig
 from golmodel.modelos.calibracion import buscar
-from golmodel.modelos.dixon_coles import ModeloDC, ajustar
+from golmodel.modelos.dixon_coles import ModeloDC, ajustar, unir
 from golmodel.modelos.prior_ascendidos import priors_para
-from golmodel.repositorio import historial
+from golmodel.repositorio import historial, huecos
 
 GRUPOS_ALPHA = {"1X2": ("1X2:1", "1X2:X", "1X2:2"), "OU:2.5": ("OU:2.5:over", "OU:2.5:under")}
 COL_PRED = {"1X2:1": "1X2:1", "1X2:X": "1X2:X", "1X2:2": "1X2:2", "OU:2.5:over": "OU:2.5:over"}
@@ -204,9 +204,13 @@ def sin_base(df: pd.DataFrame, ahora: datetime, densidad_min: float) -> dict[str
 
 def reajustar(conn, cfg: dict, ahora: datetime, *, semanal: bool,
               cuotas_pre: pd.DataFrame | None = None) -> tuple[int, ModeloDC, dict]:
+    """Las `modelo.ligas_aparte` se ajustan después, con los parámetros globales y los hiperparámetros de las demás: así no les cambian nada y la
+    calibración semanal no las recorre. Si les faltan resultados (`repositorio.huecos`), no entran."""
     df = historial(conn, hasta=ahora)
-    fuera = sin_base(df, ahora, cfg["modelo"]["densidad_min"])
-    df = df[~df["liga"].isin(fuera)]
+    fuera, con_hueco = sin_base(df, ahora, cfg["modelo"]["densidad_min"]), huecos(conn, cfg, ahora)
+    df = df[~df["liga"].isin({*fuera, *con_hueco})]
+    es_aparte = df["liga"].isin(cfg["modelo"]["ligas_aparte"])
+    df, aparte = df[~es_aparte], df[es_aparte]
     if fuera and df.empty:
         raise ValueError(f"Ninguna liga tiene base suficiente para ajustar el modelo (partidos por equipo en 12 meses: {fuera})")
     hp = calibrar(df, cfg, ahora, cuotas_pre if cuotas_pre is not None else pd.DataFrame()) if semanal \
@@ -216,9 +220,14 @@ def reajustar(conn, cfg: dict, ahora: datetime, *, semanal: bool,
     modelo = ajustar(df, fecha_corte=ahora, xi=hp["xi"], w_xg=hp["w_xg"], l2_equipos=hp["l2"], l2_ligas=hp["l2"],
                      rho_limites=tuple(m["rho_limites"]), rho_prior=_rho_prior(cfg), priors=priors or None,
                      l2_prior=m.get("l2_ascendidos") if priors else None)
+    if not aparte.empty:
+        suyos, _, _ = prior_de_ascendidos(conn, cfg, aparte)
+        modelo = unir(modelo, ajustar(aparte, fecha_corte=ahora, xi=hp["xi"], w_xg=hp["w_xg"], l2_equipos=hp["l2"], l2_ligas=hp["l2"],
+                                      priors=suyos or None, l2_prior=m.get("l2_ascendidos") if suyos else None, globales=modelo))
+        priors = {**priors, **suyos}
     hp_guardar = {**hp, "globales": {"rho": modelo.rho, "mu_global": modelo.mu_global,
                                      "ventaja_global": modelo.ventaja_global}, "prior_ascendidos": diag_prior,
-                  "sin_base": fuera}
+                  "sin_base": fuera, "con_hueco": con_hueco}
     vid = conn.execute("""
         INSERT INTO versiones_modelo (origen, tipo_ajuste, datos_hasta, n_partidos, hiperparametros, config,
                                       config_hash, codigo_version, convergencia)

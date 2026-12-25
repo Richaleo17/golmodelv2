@@ -70,10 +70,17 @@ def cobertura_ligas(conn, cfg: dict, ahora: datetime) -> list[dict]:
     """, {"a": ahora, "l": cfg["ligas_activas"]}).fetchall()
     # Las que dejó fuera el último ajuste, que es el modelo que se está usando
     modelo = ultima_version(conn)
-    sin_base = (modelo["hiperparametros"].get("sin_base") if modelo else None) or {}
+    sin_base, con_hueco = ((modelo["hiperparametros"].get(k) if modelo else None) or {} for k in ("sin_base", "con_hueco"))
+    # Y por qué siguen faltando esos resultados, según la última vez que se pidieron
+    r = conn.execute("""SELECT resumen -> 'huecos_pendientes' AS motivos FROM ejecucion_etapas WHERE etapa = 'resultados_xg' AND resumen ? 'partidos'
+                        ORDER BY id DESC LIMIT 1""").fetchone() if con_hueco else None
+    motivos = (r and r["motivos"]) or {}
     for f in filas:
         if f["finalizados"] == 0:
             f["problema"] = "Sin histórico: sin él el modelo no puede predecir esta liga. Cárgalo (ver instrucciones abajo)."
+        elif f["codigo"] in con_hueco:
+            f["problema"] = (f"Faltan {con_hueco[f['codigo']]} resultados de partidos ya jugados: el modelo no la predice hasta tenerlos. "
+                             + motivos.get(f["codigo"], "Se piden solos en la actualización completa."))
         elif f["codigo"] in sin_base:
             f["problema"] = (f"Sin base suficiente: {sin_base[f['codigo']]} partidos por equipo en los últimos 12 meses (mínimo "
                              f"{cfg['modelo']['densidad_min']}). El modelo no la predice; regresa sola cuando junte partidos.")

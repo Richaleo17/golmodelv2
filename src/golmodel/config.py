@@ -123,7 +123,8 @@ ESQUEMA: dict[str, Any] = {
              "alineaciones_ventana_min": POSITIVO,
              "previa": {"activo": SINO, "minutos_antes": POSITIVO, "minutos_min": NO_NEG, "agrupar_min": NO_NEG, "horizonte_cuotas_min": POSITIVO,
                         "adelantar_general_min": NO_NEG}},
-    "modelo": {"familia_xg": TEXTO, "goles_max": CUENTA, "calibracion_semanal_dias": POSITIVO, "densidad_min": NO_NEG, "decaimiento_xi_inicial": NO_NEG, "w_xg_inicial": PROB,
+    "modelo": {"familia_xg": TEXTO, "goles_max": CUENTA, "calibracion_semanal_dias": POSITIVO, "densidad_min": NO_NEG,
+               "ligas_aparte": Lista(TEXTO, 0), "hueco": {"dias": POSITIVO, "partidos": CUENTA0}, "decaimiento_xi_inicial": NO_NEG, "w_xg_inicial": PROB,
                "xg_tiros": {"activo": SINO, "coef_arco": NUM, "coef_fuera": NUM}, "l2_lambda_inicial": NO_NEG,
                "prior_ascendidos": _uno_de("ninguno", "promedio_historico"), "l2_ascendidos": NO_NEG, "rho_limites": Lista(CAMBIO, 2),
                "rho_prior": {"media": CAMBIO, "desviacion": POSITIVO}, "rejilla_calibracion": {"xi": Lista(NO_NEG), "w_xg": Lista(PROB)}},
@@ -160,7 +161,7 @@ ESQUEMA: dict[str, Any] = {
                  "min_partidos_arbitro": CUENTA0, "min_partidos_liga": CUENTA0, "lineas_total": Lista(POSITIVO)},
     "props": {"ligas": Lista(TEXTO, 0), "minutos_min_temporada": NO_NEG, "minutos_titular": _num(0, 90), "minutos_suplente": _num(0, 90),
               "tasa_al_arco": PROB, "factor_rival_limites": Lista(POSITIVO, 2), "max_jugadores_por_equipo": CUENTA, "tiros_minimos": Lista(CUENTA)},
-    "mercados_extendidos": {"sorteos_parametros": CUENTA, "sorteos_partido": CUENTA, "spearman_goles_corners": CAMBIO, "rho_tiros_goles": CAMBIO},
+    "mercados_extendidos": {"sorteos_parametros": CUENTA, "sorteos_partido": CUENTA, "spearman_goles_corners": CAMBIO},
     "nfl": {
         "activo": SINO, "temporadas_historico": CUENTA, "peso_modelo": PROB, "umbral_edge": _num(sobre=0, maximo=1),
         "casas_preferidas": Lista(CASA), "aviso": TEXTO,
@@ -212,6 +213,7 @@ ESQUEMA: dict[str, Any] = {
     "alineaciones": {"espn": {"activo": SINO, "ventana_min": POSITIVO, "horizonte_h": POSITIVO},
                      "fotmob": {"activo": SINO, "horizonte_h": POSITIVO, "refresco_min": NO_NEG, "refresco_cerca_min": NO_NEG}},
     "nba": {"activo": SINO, "dias": CUENTA, "max_jugadores": CUENTA0},
+    "boleto": {"max_lecturas_dia": CUENTA0},
     "api": {"max_cuerpo_kb": {"general": CUENTA, "boleto": CUENTA}},
     "db": {"limites": {"sentencia_s": POSITIVO, "candado_s": POSITIVO}},
     # Se da señal cada minuto: con un margen menor de 2 minutos habría avisos falsos.

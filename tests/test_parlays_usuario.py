@@ -308,3 +308,76 @@ def test_la_huella_del_auditor_ve_el_consenso(monkeypatch):
     v3["cerebro2"]["consenso_mercado"]["n_min"] = 4
     monkeypatch.setattr(config, "cargar_v3", lambda: v3)
     assert pu._regla_del_auditor(CFG)["config"] != antes["config"]
+
+
+# ------------------------------------------------------------------ Boletos de 7: qué pierna va primero y qué se dice de cada una
+def _pierna(pid, p, estado, p_c2=None, **otros):
+    return {"partido_id": pid, "p": p, "jugada": f"Gana {pid}", "inicio": "2026-11-14T15:00", "dia": "2026-11-14", "c2": {"estado": estado, "p": p_c2}, **otros}
+
+
+def test_boletos_ordenan_por_confirmada_y_p_conservadora():
+    """Una pierna que nadie comparó no le quita el lugar a una confirmada por traer un porcentaje un poco más alto."""
+    banda = [{"titulo": "balanceado", "p_min": 0.66, "p_max": 0.85}]
+    nba = [_pierna(f"nba:{k}", 0.85, "sin_auditar") for k in range(7)]
+    futbol = [_pierna(k, 0.80 + k / 1000, "confirmada", 0.79 - k / 1000) for k in range(1, 8)]
+    (b,) = pu.armar_boletos(nba + futbol, banda, 7)
+    assert {x["partido_id"] for x in b["piernas"]} == set(range(1, 8)) and b["c2_confirmadas"] == 7
+    (b,) = pu.armar_boletos(nba + futbol[:4], banda, 7)                                              # si no alcanzan, se completa con las demás
+    assert b["c2_confirmadas"] == 4 and sum(str(x["partido_id"]).startswith("nba:") for x in b["piernas"]) == 3
+    (b,) = pu.armar_boletos([_pierna(8, 0.84, "confirmada", 0.70)] + futbol, banda, 7)               # entre confirmadas manda la conservadora
+    assert 8 not in {x["partido_id"] for x in b["piernas"]}
+
+
+def test_boletos_eligen_dentro_del_partido_con_la_misma_regla():
+    banda = [{"titulo": "x", "p_min": 0.58, "p_max": 0.75}]
+    corners = _pierna(1, 0.75, "con_reservas")
+    goles = _pierna(1, 0.68, "confirmada", 0.67)
+    assert pu.armar_boletos([corners, goles], banda, 1)[0]["piernas"] == [goles]
+    assert pu.armar_boletos([corners], banda, 1)[0]["piernas"] == [corners]                          # sola en su partido, sigue saliendo
+
+
+def test_pierna_sin_mercado_va_rotulada_provisional():
+    """Córners y tarjetas conservan su cuota mínima, pero dicen que nadie les ha comparado el porcentaje. También cuando salen de alternativa."""
+    tarjetas = {"clave": "tarjetas", "titulo": "Tarjetas (amarillas)", "pick": "Más de 3.5", "p": 0.73}
+    p = _pm(1, [_m("mas15", "Sí", 0.80), _m("corners", "Más de 7.5", 0.78), tarjetas], gana=0.40, empate=0.20)
+    por = {x["tipo"]: x for x in pu.candidatos_de_panel({"partidos": [p]}, DIA, AHORA, CFG, perfil=MX)}
+    assert {k for k, x in por.items() if x["provisional"]} == {"corners", "tarjetas"}
+    assert por["corners"]["provisional"].startswith("provisional") and por["corners"]["cuota_min"] > 1 and por["corners"]["cuota_min_mostrar"] > 1
+    (elegida,) = pu.piernas_de_panel({"partidos": [p]}, DIA, AHORA, CFG, perfil=MX)
+    assert elegida["tipo"] == "mas15" and not elegida["provisional"]
+    assert [bool(a["provisional"]) for a in elegida["alternativas"]] == [True, True]
+
+
+def test_las_tarjetas_de_portugal_llevan_su_propia_advertencia():
+    tarjetas = {"clave": "tarjetas", "titulo": "Tarjetas (amarillas)", "pick": "Más de 3.5", "p": 0.73}
+    def dice(liga, m):
+        p = {**_pm(1, [m]), "liga": liga}
+        return {x["tipo"]: x["provisional"] for x in pu.candidatos_de_panel({"partidos": [p]}, DIA, AHORA, CFG, perfil=MX)}[m["clave"]]
+    assert "Portugal" in dice("POR", tarjetas) and "Portugal" not in dice("EPL", tarjetas) and "Portugal" not in dice("POR", _m("corners", "Más de 7.5", 0.72))
+
+
+def test_una_pierna_vetada_no_llega_a_ningun_boleto_ni_al_registro(monkeypatch):
+    import json
+
+    from golmodel.servicios import sugerencias
+    monkeypatch.setattr(sugerencias, "panel", lambda conn, cfg, d, ahora: {"partidos": [_p(k + 100 * d.day, (0.80, 0.70, 0.66)[k % 3], 0.4) for k in range(14)]})
+
+    def auditar(conn, cfg, cands, ahora):
+        for c in cands:
+            c["c2"] = {"estado": "vetada" if c["partido_id"] % 7 == 0 else "confirmada", "p": c["p"] - 0.01, "casas": 4, "nota": "x"}
+        return {"activo": True}
+    monkeypatch.setattr(pu, "auditar", auditar)
+    guardado = []
+
+    class Conn:
+        rowcount = 1
+
+        def execute(self, sql, v=None):
+            if "INSERT" in sql:
+                guardado.append(json.loads(v[7]))
+            return self
+    r = pu.armar(Conn(), CFG, DIA, AHORA)
+    todas = [pi for s in ("que_meter", "sonadoras", "boletos") for x in r[s] for pi in x["piernas"]]
+    assert len(r["boletos"]) == 3 and todas and not [pi["partido_id"] for pi in todas if pi["c2"]["estado"] == "vetada"]
+    pu.registrar(Conn(), CFG, DIA, AHORA, "recalcular", armado=r)
+    assert guardado and all(pi["c2"] == "confirmada" and pi["casas_c2"] == 4 and pi["auditor"]["veto_pp"] == 0.08 for g in guardado for pi in g)

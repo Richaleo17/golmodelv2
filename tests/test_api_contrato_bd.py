@@ -50,7 +50,7 @@ class _OddsAPI:
 def sin_red(api_bd, monkeypatch):  # noqa: F811
     """Lo que esas rutas piden afuera, contestado aquí."""
     monkeypatch.setattr(main._servicio.pipeline, "_proveedor_mercado", _OddsAPI)
-    monkeypatch.setattr(boleto, "leer_captura", lambda imagenes, tipo: {"partidos": [{"local": "Equipo Uno", "visita": "Equipo Dos", "selecciones": []}]})
+    monkeypatch.setattr(boleto, "leer_captura", lambda imagenes, tipo, **k: {"partidos": [{"local": "Equipo Uno", "visita": "Equipo Dos", "selecciones": []}]})
     for deporte in ("nfl", "nba", "tenis"):
         monkeypatch.setattr(deportes, deporte, lambda s, conn: {})
     yield

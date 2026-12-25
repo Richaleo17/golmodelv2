@@ -136,6 +136,7 @@ def mosaicos_extra(conn, cfg: dict, liga: str, liga_id: int, local_id: int, visi
 
 
 _LADO = {"mas": "Más", "menos": "Menos"}
+_VERSION = {"corners": mc.VERSION, "tarjetas": mc.VERSION_TARJETAS}
 CAMBIO_MIN = 0.001                      # una p que se mueve menos que esto se ve igual: no se registra otra vez
 
 
@@ -157,7 +158,7 @@ def registrar(conn, cfg: dict, partido: dict, ahora: datetime) -> int:
     for mercado, (linea, lado, p) in nuevas:
         conn.execute("""INSERT INTO mercados_extra_registro (partido_id, mercado, lado, linea, p, version, registrado_en)
                         VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-                     (partido["id"], mercado, "mas" if lado == "Más" else "menos", linea, p, mc.VERSION, ahora))
+                     (partido["id"], mercado, "mas" if lado == "Más" else "menos", linea, p, _VERSION[mercado], ahora))
     return len(nuevas)
 
 
@@ -201,7 +202,7 @@ def _jugadores(conn, equipo_id: int, cfg: dict) -> list[mp.Jugador]:
         SELECT DISTINCT ON (j.id) j.id, j.nombre, jp.equipo_id, jp.minutos, coalesce(jp.partidos, 0) AS partidos,
                jp.xg::float8 AS xg, jp.tiros
         FROM jugador_produccion jp JOIN jugadores j ON j.id = jp.jugador_id
-        WHERE jp.equipo_id = %s AND jp.fuente = 'understat' AND jp.xg IS NOT NULL AND jp.minutos >= %s
+        WHERE jp.equipo_id = %s AND j.equipo_id = jp.equipo_id AND jp.fuente = 'understat' AND jp.xg IS NOT NULL AND jp.minutos >= %s
         ORDER BY j.id, jp.temporada DESC""", (equipo_id, int(pc["minutos_min_temporada"]))).fetchall()
     js = [mp.Jugador(f["id"], f["nombre"], f["equipo_id"], int(f["minutos"]), int(f["partidos"]), float(f["xg"]),
                      None if f["tiros"] is None else float(f["tiros"])) for f in filas if f["partidos"]]

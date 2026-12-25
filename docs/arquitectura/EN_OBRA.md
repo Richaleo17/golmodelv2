@@ -20,8 +20,8 @@ Durante la remodelación, las tareas se juntan en la rama `remodelacion` y llega
 
 ## Números de migración
 
-La última en `db/migraciones/` es la 030. El siguiente número libre es **031**.
+La última en `db/migraciones/` es la 030. El siguiente número libre es **032**.
 
 | Número | Apartado por | Tema |
 |---|---|---|
-| — | — | ninguno apartado |
+| 031 | T54 | Proveedores que faltan en el registro de llamadas |

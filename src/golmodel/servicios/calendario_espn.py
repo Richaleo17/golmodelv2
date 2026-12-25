@@ -105,6 +105,41 @@ def conciliar(conn, fuente: E.FuenteESPN, cfg: dict, ahora: datetime, *, forzar:
     return res
 
 
+def jugados_despues(fuente: E.FuenteESPN, codigo: str, despues_de: datetime, antes_de: date, tope: int) -> int:
+    """Cuántos partidos de la fase regular de la liga da ESPN por terminados después de esa hora y antes de ese día. Deja de contar al pasar de `tope`.
+    Si un día no contesta, el error sale: no se sabe."""
+    n, d = 0, despues_de.astimezone(ET).date()
+    while d < antes_de and n <= tope:
+        eventos = fuente.eventos(E.liga_espn(codigo), datetime.combine(d, datetime.min.time(), ET))
+        n += sum(ev.estado == "finalizado" and ev.fase in (None, "regular") and ev.inicio > despues_de + timedelta(hours=1) for ev in eventos)
+        d += timedelta(days=1)
+    return n
+
+
+class _HastaQueFalle:
+    """ESPN, sin volver a preguntarle después del primer error: con semanas de por medio, esperar cada día detendría la corrida."""
+
+    def __init__(self, fuente: E.FuenteESPN):
+        self.fuente, self.error = fuente, None
+
+    def eventos(self, liga: str, dia: datetime) -> list[E.EventoESPN]:
+        if self.error is not None:
+            raise self.error
+        try:
+            return self.fuente.eventos(liga, dia)
+        except Exception as e:
+            self.error = e
+            raise
+
+
+def cerrar_viejos(conn, fuente: E.FuenteESPN, cfg: dict, ahora: datetime, partidos: list[dict]) -> bool:
+    """Le pone a esos partidos (`id`, `inicio`), por viejos que sean, lo que ESPN diga de ellos. True si contestó todos los días y se reconocieron
+    todos sus equipos: entonces, de los que siguen igual, ESPN no tiene ese partido en su fecha."""
+    c = cfg["calendario_espn"] | {"dias_atras": (ahora - min(p["inicio"] for p in partidos)).days + 1, "dias_adelante": 0}
+    r = conciliar(conn, _HastaQueFalle(fuente), cfg | {"calendario_espn": c}, ahora, forzar=True, solo_estos={p["id"] for p in partidos})
+    return bool(r.get("consultas")) and not r["errores"] and not r["sin_resolver"]
+
+
 def _aplicar(conn, ps: list[dict], cruces: list, cubiertos: set[date], ventana: timedelta, res: dict,
              solo_estos: Collection[int] | None = None) -> None:
     pares = []

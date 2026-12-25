@@ -122,11 +122,10 @@ def parse_cuotas(cuerpo, capturada: datetime) -> list[dict]:
 
 
 class FuenteNFL:
-    def __init__(self, odds_key: str | None, cfg: dict, **kw):
-        self.cfg = cfg
+    def __init__(self, odds, cfg: dict, **kw):
+        """`odds`: el cliente de The Odds API (`registro.py::cliente_de_pago`); None si no hay llave."""
+        self.cfg, self.odds = cfg, odds
         self.github = ClienteHTTP("nflverse", "https://github.com", timeout_s=120.0, **kw)
-        self.odds = ClienteHTTP("odds_api", "https://api.the-odds-api.com", **kw) if odds_key else None
-        self.odds_key = odds_key
 
     def games(self, temporadas: list[int]) -> list[dict]:
         r = self.github.get(URL_GAMES.removeprefix("https://github.com"), costo=0)
@@ -140,11 +139,6 @@ class FuenteNFL:
         if self.odds is None:
             return []
         n = self.cfg["nfl"]["cuotas"]
-        params = {"apiKey": self.odds_key, "regions": ",".join(n["regiones"]), "markets": ",".join(n["mercados"]),
-                  "oddsFormat": "decimal", "dateFormat": "iso"}
-
-        def _costo(r):
-            v = r.headers.get("x-requests-last")
-            return int(v) if v and v.isdigit() else 0
-        cuerpo = self.odds.get_json(f"/v4/sports/{n['sport_key']}/odds", params, costo=_costo)
+        params = {"regions": ",".join(n["regiones"]), "markets": ",".join(n["mercados"]), "oddsFormat": "decimal", "dateFormat": "iso"}
+        cuerpo = self.odds.consultar(f"/v4/sports/{n['sport_key']}/odds", params, previsto=len(n["regiones"]) * len(n["mercados"]))
         return parse_cuotas(cuerpo, datetime.now(timezone.utc))

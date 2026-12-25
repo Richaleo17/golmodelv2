@@ -23,6 +23,7 @@ Regla: R8. Decisión: [ADR 0011](adr/0011-la-pwa-es-la-pantalla-oficial.md).
    - Cada día abre como una sesión nueva: los filtros, el texto escrito y el resumen generado no pasan de un día a otro. En
      «Capturar cuotas», la tabla y el formulario de una cuota todavía no lo cumplen (objetivo).
    - `/dia` ordena los partidos como `/panel`: por hora, liga y local. Dos partidos de la misma hora no cambian de lugar.
+   - La tarjeta de un partido dice en las dos los titulares que faltan, las bajas probables y los factores, con los mismos textos.
    - Si un filtro, una búsqueda o un día dejan una lista vacía, se omite su gráfica o tabla y el resto de la vista sigue.
    - Lo comparan `tests/test_ui_paridad.py` y `tests/test_ui_listas_vacias.py`.
 
@@ -49,11 +50,32 @@ Regla: R8. Decisión: [ADR 0011](adr/0011-la-pwa-es-la-pantalla-oficial.md).
 
 Una ruta de la API que ninguna pantalla usa se conecta o se retira.
 
+## Qué tan viejo es lo que se ve (PWA)
+Vale para **todas** las pantallas, por un solo camino en `web/app.js`: `guardado` pide y guarda cada ruta, `pon` pinta y `alDia` pone al día.
+- **La edad de arriba es la de lo pintado.** `#edad-datos`, en el encabezado fijo, dice de cuándo es el dato más viejo de esa pantalla,
+  contado desde que se pidió. La edad de las cuotas va aparte: es la que mandó el servidor más los minutos que ya pasaron.
+  Un panel que no se repintó sigue contando con la edad que tiene. No cuentan los resultados de algo que pidió la persona: el análisis de un
+  boleto y la revisión de competiciones llevan su propia hora; la búsqueda del catálogo y la captura de cuotas no la llevan.
+- **Lo guardado se enseña enseguida** y se cambia al llegar lo nuevo. «Cargando…» solo sale cuando no hay nada que enseñar.
+- **Caduca a los 5 minutos** (`CADUCA_MIN`). Es menos de lo que tarda en haber algo nuevo (alineaciones cada 10 min; cuotas cada 2 h y antes
+  de cada partido) y muy poco junto a los 375 min de «Cuotas vencidas» (`umbral_min.cuotas`, en `config/config.yaml`).
+- Con la app a la vista lo caducado se vuelve a pedir solo, y también al volver de segundo plano y al recuperar la red. En segundo plano
+  no se pide nada.
+- **Si falla o se cuelga**, sigue lo guardado con el motivo, su edad y su hora. A los 10 segundos sin respuesta ya lo dice. Se repite cada minuto
+  las tres primeras veces y luego cada 5 minutos. Lo guardado se pierde al cerrar la app.
+- **Lo abierto o a medio escribir no se toca:** detalles, filtros, búsqueda y posición se conservan. Los formularios llevan `data-fijo` y no
+  se vuelven a pintar; en Accesos se cambia lo de alrededor del nombre. Con un momio escrito, el monto a medias o una confirmación pendiente, la pantalla no cambia.
+- **Un código recién creado** se queda a la vista hasta cambiar de pantalla o hacer otro cambio en Accesos.
+- **Lo que contesta el servidor después de cerrar la sesión** se ignora: no llega a la pantalla ni cierra la sesión siguiente.
+- Lo comprueban `tests/test_pwa_frescura.py` (todas las pantallas, sobre la página real), `tests/test_pwa_sin_navegador.py` y, donde hay
+  Playwright, `tests/test_pwa_navegador.py`.
+
 ## R8 · Qué no hace una pantalla
 1. **No importa el proyecto ni toca la base.** Lo único que `ui/app.py` importa del proyecto es la regla de acceso, que
    comparte con la API: `golmodel.acceso` y `golmodel.api.seguridad`. **Se cumple hoy: sí.**
 2. **No calcula probabilidades, cuotas ni dinero.** Todo número llega calculado de la API; la pantalla da formato, ordena
-   y filtra. Lo único que puede multiplicar es el monto que escribe la persona por el pago por unidad que mandó la API.
+   y filtra. Lo único que puede multiplicar es el monto que escribe la persona por el pago por unidad que mandó la API;
+   y puede contar los minutos que lleva un dato en la pantalla.
    **Se cumple hoy: en parte.** El dinero ya cumple en toda la PWA: cuotas justas, mínimas y momios llegan hechos. Lo
    comprueban `tests/test_pwa_no_calcula.py` (`web/app.js` no tiene cuentas de más), `tests/test_pwa_sin_navegador.py` (lo que
    se pinta) y `tests/test_api_contrato_bd.py` (los campos llegan). `web/app.js` todavía saca tres promedios y conteos del

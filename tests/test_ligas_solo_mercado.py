@@ -103,7 +103,7 @@ def test_las_guardadas_en_noviembre_se_reactivan_y_las_demas_siguen_fuera(bd):  
     repo.sincronizar_ligas(bd, CFG)
     activas = {r["clave"] for r in bd.execute("SELECT odds_api_sport_key AS clave FROM ligas WHERE solo_mercado AND activa")}
     assert activas >= set(LIGAS_NUEVAS) and not activas & set(siguen_fuera)
-    assert not {"BUN", "ERE", "BEL"} & set(repo.ligas(bd))
+    assert "BEL" not in repo.ligas(bd)
 
 
 @pytest.mark.parametrize("k", LIGAS_NUEVAS)
@@ -148,6 +148,67 @@ def test_dos_clubes_que_se_llaman_parecido_no_se_unen_y_quedan_por_revisar(bd): 
     assert [r.resolver("espn", n, mk) for n in ("Estudiantes", "Gimnasia", "Central Córdoba (Rosario)")] == [None] * 3
     assert {p["nombre_externo"] for p in bd.execute("SELECT nombre_externo FROM alias_pendientes WHERE liga_id = %s", (mk,))} == {
         "Estudiantes", "Gimnasia", "Central Córdoba (Rosario)"}
+
+
+# Los que The Odds API y ESPN escriben distinto. Emparejados por fecha y hora de los partidos del 8 al 23 de noviembre de 2026.
+ESCRITOS_DISTINTO = {
+    TURQUIA: {"Amed SK": "Amed SFK", "Basaksehir": "Istanbul Basaksehir", "Besiktas JK": "Besiktas", "Gazişehir Gaziantep": "Gaziantep FK",
+              "Genclerbirligi SK": "Genclerbirligi", "Kasimpasa SK": "Kasimpasa", "Torku Konyaspor": "Konyaspor"},
+    ARGENTINA: {"Atlético Huracán": "Huracán", "Central Córdoba": "Central Córdoba (Santiago del Estero)", "Newells Old Boys": "Newell's Old Boys",
+                "Velez Sarsfield BA": "Vélez Sarsfield"}}
+# Los demás que ya se guardaron: aquí también cambia algún acento o una sigla.
+ESCRITOS_IGUAL = {
+    TURQUIA: {"Çaykur Rizespor": "Caykur Rizespor", "Eyüpspor": "Eyupspor"},
+    ARGENTINA: {"Belgrano de Cordoba": "Belgrano (Córdoba)", "Gimnasia Mendoza": "Gimnasia (Mendoza)", "Instituto de Córdoba": "Instituto (Córdoba)",
+                "Lanus": "Lanús", "Estudiantes La Plata": "Estudiantes de La Plata"},
+    ARABIA: {"Al-Ahli": "Al Ahli", "Al-Nassr": "Al Nassr"}, CHAMPIONSHIP: {"Wrexham AFC": "Wrexham"}}
+
+
+@pytest.mark.parametrize("k", LIGAS_NUEVAS)
+def test_cada_club_es_el_mismo_en_the_odds_api_y_en_espn(bd, k):  # noqa: F811
+    """Con la liga completa guardada, cada nombre de ESPN llega a su club y a ningún otro."""
+    casas = {espn_: odds for odds, espn_ in (ESCRITOS_DISTINTO.get(k, {}) | ESCRITOS_IGUAL.get(k, {})).items()}
+    assert set(casas) <= set(CLUBES[k])
+    mk = repo.asegurar_liga_mercado(bd, k, "x")["id"]
+    ids = {n: repo.equipo_mercado(bd, mk, casas.get(n, n), {}) for n in CLUBES[k]}
+    r = ResolverEquipos(bd)
+    assert len(set(ids.values())) == len(CLUBES[k]) and {n: r.resolver("espn", n, mk) for n in CLUBES[k]} == ids
+    assert bd.execute("SELECT count(*) AS n FROM alias_pendientes").fetchone()["n"] == 0
+
+
+PARECIDOS = [(ARGENTINA, "Independiente", "Independiente Rivadavia"), (ARGENTINA, "Independiente Rivadavia", "Independiente"),
+             (ARGENTINA, "Argentinos Juniors", "Boca Juniors"), (ARGENTINA, "Boca Juniors", "Argentinos Juniors"),
+             (ARGENTINA, "Central Córdoba", "Rosario Central"), (ARGENTINA, "Rosario Central", "Central Córdoba (Santiago del Estero)"),
+             (ARGENTINA, "Central Córdoba", "Central Córdoba (Rosario)"), (ARGENTINA, "Central Córdoba", "Barracas Central"),
+             (ARGENTINA, "Atlético Huracán", "Atlético Tucumán"), (ARGENTINA, "Atlético Huracán", "Huracán Las Heras"),
+             (ARGENTINA, "Central Córdoba", "Talleres (Córdoba)"), (TURQUIA, "Gazişehir Gaziantep", "Gaziantepspor"),
+             (TURQUIA, "Genclerbirligi SK", "Hacettepe SK"), (TURQUIA, "Basaksehir", "Istanbulspor"), (TURQUIA, "Torku Konyaspor", "Kocaelispor"),
+             (TURQUIA, "Amed SK", "Kasimpasa"), (TURQUIA, "Besiktas JK", "Istanbul Basaksehir")]
+
+
+@pytest.mark.parametrize("k, guardado, otro", PARECIDOS)
+def test_un_club_parecido_no_toma_el_lugar_del_guardado(bd, k, guardado, otro):  # noqa: F811
+    """Aunque el suyo todavía no esté en la base: queda por revisar."""
+    mk = repo.asegurar_liga_mercado(bd, k, "x")["id"]
+    repo.equipo_mercado(bd, mk, guardado, {})
+    assert ResolverEquipos(bd).resolver("espn", otro, mk) is None
+
+
+@pytest.mark.parametrize("k", ESCRITOS_DISTINTO)
+def test_los_nombres_valen_solo_en_su_liga(bd, k):  # noqa: F811
+    """Ni otra competición varonil, ni la femenil del mismo país, ni un club de una liga con modelo que se llame igual."""
+    tabla = semillas()[f"MK:{k}"]
+    assert {(clave(e), clave(o)) for o, e in ESCRITOS_DISTINTO[k].items()} == {(v, c) for v, c in tabla.items() if v != c}
+    propios = {n: _equipo_liga(bd, "MX1", n, repo.ligas(bd)["MX1"]["pais"]) for n in ESCRITOS_DISTINTO[k]}
+    otras = [repo.asegurar_liga_mercado(bd, x, "x")["id"] for x in ("soccer_conmebol_copa_libertadores", f"{k}_women")]
+    for odds, en_espn in ESCRITOS_DISTINTO[k].items():
+        for otra in otras:
+            repo.equipo_mercado(bd, otra, odds, {})
+            assert ResolverEquipos(bd).resolver("espn", en_espn, otra) is None
+    mk = repo.asegurar_liga_mercado(bd, k, "x")["id"]
+    for odds, en_espn in ESCRITOS_DISTINTO[k].items():
+        eid = repo.equipo_mercado(bd, mk, odds, {})
+        assert ResolverEquipos(bd).resolver("espn", en_espn, mk) == eid != propios[odds]
 
 
 def _premier(bd):  # noqa: F811

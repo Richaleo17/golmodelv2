@@ -548,7 +548,7 @@ def paso(s, monkeypatch):
 
     def deporte(nombre):
         def actualizar(conn, fuente, cfg, ahora, **kw):
-            hizo.append((nombre, bool(getattr(fuente, "odds_key", None)), {k: "confirma" if v == conn.commit else v for k, v in kw.items()}))
+            hizo.append((nombre, bool(getattr(fuente, "odds", None)), {k: "confirma" if v == conn.commit else v for k, v in kw.items()}))
             if nombre in fallan:
                 raise RuntimeError("sin red")
             return {}

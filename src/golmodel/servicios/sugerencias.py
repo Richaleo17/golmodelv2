@@ -424,6 +424,16 @@ def analizar_partido(f: dict, sels: dict[str, dict], pesos: dict[int, float], fo
     return info
 
 
+def _rebajar_piernas(info: dict, cs: dict) -> None:
+    """Las jugadas de un partido al que `alineaciones.aplicar_a_info` le bajó la confianza llevan esa misma confianza, y con ella su categoría y su
+    puntaje. Su probabilidad, su cuota mínima y su orden dentro del partido no cambian."""
+    conf = info["confianza"]
+    for x in info["_piernas"]:
+        x.confianza, x.categoria, x.puntaje = conf, _categoria(x.p, conf, cs), _puntaje(x.p, conf)
+        x.razones = [*x.razones, info["alineacion"]["aviso"]]
+    info["jugadas"] = [asdict(x) for x in info["_piernas"][: cs["max_por_partido"]]]
+
+
 def riesgo_del_favorito(info: dict, cfg: dict) -> dict | None:
     """¿Este partido «rompe parlays»? Devuelve las razones y una alternativa más probable."""
     cr = cfg["sugerencias"]["rompe"]
@@ -590,6 +600,8 @@ def panel(conn, cfg: dict, d: date, ahora: datetime) -> dict:
                     alineaciones.aplicar_a_info(info, alineaciones.analizar(conn, f["partido_id"], ahora))
             except Exception:                                    # noqa: BLE001 — la alineación nunca tumba el panel
                 pass
+            if info.get("alerta_alineacion"):
+                _rebajar_piernas(info, cs)
         if info.get("mercados") is not None and not f["solo_mercado"] and con_estadisticas:
             conn.execute("SAVEPOINT mosaicos_extra")     # córners y tarjetas (modelos paralelos; si fallan, el Diario sigue)
             try:

@@ -11,6 +11,8 @@
   (calendario dudoso), la pierna NO entra. Se ordena por p_conservadora = min(p_app, p_C2).
 * Cada pierna trae «alternativas»: otras jugadas del mismo partido, para cambiarla en la casa si esa no aparece; y todas dicen de dónde sale
   su probabilidad (`origen_texto`).
+* BOLETOS DE 7: dentro de cada banda van primero las piernas «confirmada» y luego la p_conservadora. Córners y tarjetas pueden entrar, con su
+  cuota mínima y el rótulo `provisional`: ninguna casa que se lea da su precio.
 * Se mezclan ligas y hasta 3 días; cada pierna dice su día y hora. Dentro de cada sección los parlays NO comparten partidos.
 * Fuera: partidos que ya empezaron, los que «rompen parlays», los de datos poco respaldados (`confianza_min`) y lo vetado por Cerebro 2.
 * Probabilidad del parlay = producto de sus piernas con la probabilidad de la app (calibrada en producción). Son partidos DISTINTOS
@@ -58,6 +60,14 @@ def _origen(x: dict) -> dict:
     return {"origen": x.get("origen"), "origen_texto": x.get("origen_texto")}
 
 
+def _provisional(sel: str | None, clave: str, liga: str) -> str | None:
+    """El rótulo de una jugada sin mercado; None si lo tiene. El porqué lo dice la comparación de precios (`c2`). En Portugal las tarjetas se
+    cumplen menos de lo que dice el modelo (docs/prerregistro_corners_tarjetas.md)."""
+    if sel is not None:
+        return None
+    return "provisional" + ("; en Portugal acierta menos de lo que dice" if clave == "tarjetas" and liga == "POR" else "")
+
+
 def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict, *, perfil: PerfilImpuestos) -> list[dict]:
     """TODAS las jugadas razonables de cada partido (Gana, doble oportunidad, PA(1), goles, ambos, el otro anota, córners…). Cada una
     lleva el umbral que le puso el panel; si no trae, el más alto."""
@@ -98,7 +108,8 @@ def candidatos_de_panel(pan: dict, dia: date, ahora: datetime, cfg: dict, *, per
                         "hora": p["hora"], "inicio": inicio.isoformat(), "liga": p.get("liga_nombre") or p["liga"],
                         "partido": f"{p['local']} vs {p['visitante']}", "tipo": tipo, "jugada": jugada, "detalle": detalle,
                         "p": prob, "cuota_justa": cuota_justa(prob), **cuota_min_mostrada(cuota_minima(prob, u, perfil=perfil)),
-                        "confianza": p.get("confianza"), "fuente": p.get("fuente"), "sel": sel, **_origen(de), **_escudos(p)})
+                        "confianza": p.get("confianza"), "fuente": p.get("fuente"), "sel": sel,
+                        "provisional": _provisional(sel, tipo, p["liga"]), **_origen(de), **_escudos(p)})
     return out
 
 
@@ -131,7 +142,8 @@ def elegir_por_partido(cands: list[dict], cfg: dict) -> list[dict]:
         for a in sorted(lst, key=lambda c: -c["p"]):
             if a["jugada"] not in vistas and a["p"] >= 0.5 and not _vetada(a):
                 vistas.add(a["jugada"])
-                alts.append({"jugada": a["jugada"], "p": a["p"], "c2": (a.get("c2") or {}).get("estado"), **_origen(a)})
+                alts.append({"jugada": a["jugada"], "p": a["p"], "c2": (a.get("c2") or {}).get("estado"), "provisional": a.get("provisional"),
+                             **_origen(a)})
         out.append({**mejor, "alternativas": alts[:2]})
     return out
 
@@ -186,9 +198,14 @@ def auditar(conn, cfg: dict, cands: list[dict], ahora: datetime) -> dict:
     return {"activo": True, "version": c2.VERSION, "piernas": cuenta}
 
 
+def _orden_boleto(c: dict) -> tuple[bool, float, float]:
+    """Primero lo que confirman varias casas; luego, la p_conservadora."""
+    return (c.get("c2") or {}).get("estado") == "confirmada", p_conservadora(c), c["p"]
+
+
 def armar_boletos(cands: list[dict], bandas: list[dict], n: int = 7) -> list[dict]:
     """Boletos de `n` piernas (una por partido), cada uno con su banda de probabilidad por pierna; sin repetir partidos entre
-    boletos mientras alcancen. Dentro de la banda se prefiere la pierna más probable de cada partido."""
+    boletos mientras alcancen. La pierna de cada partido y los partidos del boleto se eligen con `_orden_boleto`."""
     usados: set = set()
     out = []
     for b in bandas:
@@ -197,9 +214,9 @@ def armar_boletos(cands: list[dict], bandas: list[dict], n: int = 7) -> list[dic
         for c in cands:
             if not (lo <= c["p"] <= hi) or c["partido_id"] in usados:
                 continue
-            if c["partido_id"] not in mejor or c["p"] > mejor[c["partido_id"]]["p"]:
+            if c["partido_id"] not in mejor or _orden_boleto(c) > _orden_boleto(mejor[c["partido_id"]]):
                 mejor[c["partido_id"]] = c
-        elegidas = sorted(mejor.values(), key=lambda x: -x["p"])[:n]
+        elegidas = sorted(mejor.values(), key=_orden_boleto, reverse=True)[:n]
         if len(elegidas) < n:
             continue
         usados |= {x["partido_id"] for x in elegidas}

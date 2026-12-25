@@ -180,7 +180,7 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 
 ### 2026-11-20 · Ligas fuera, equipos duplicados, acceso por persona, alineaciones, NBA
 * **Ligas excluidas** (decisión del responsable: precisión sobre cobertura): EPL, Serie A, Bundesliga, Eredivisie, Pro League (Bélgica) y
-  la J League. `config.ligas_excluidas` → `ligas.activa = false` (`repositorio.sincronizar_ligas`, al arrancar la API). Fuera del panel,
+  la J League (Bundesliga y Eredivisie regresaron el 2026-12-24). `config.ligas_excluidas` → `ligas.activa = false` (`repositorio.sincronizar_ligas`, al arrancar la API). Fuera del panel,
   sugerencias, parlays, Dashboard, calibración (`historial`, `calibracion_kpi`), córners/tarjetas/props, cierres y créditos. NO se
   borraron filas: cuotas, predicciones y picks son inmutables por diseño (triggers = auditoría); borrarlas exigiría desactivarlos.
   Quitar un código de la lista reactiva la liga. `japan` sale de las competiciones solo-mercado.
@@ -679,6 +679,8 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 | BR1 | No | Copa do Brasil y campeonatos estatales: no se ofrecen. Libertadores y Sudamericana sí se siguen |
 | MLS | No | U.S. Open Cup, Canadian Championship y Concacaf Champions Cup: no se ofrecen |
 | MXF | No | Concacaf W Champions Cup: no se ofrece |
+| BUN | No | DFB-Pokal: The Odds API la ofrece, pero `competiciones_mercado` no la consulta |
+| ERE | No | KNVB Beker: no se ofrece |
 
 * **La lista se revisa cada temporada:** pasado el 30-jun-2027 (`vigente_hasta`) ninguna liga cuenta como completa hasta ponerla al día. Si una
   copa entra a `competiciones_mercado.patrones`, su liga la cuenta como seguida sin otro cambio.
@@ -703,8 +705,8 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 | SA | 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Serie_A) |
 | L1 | 3, 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Ligue_1). El 4.º va a la previa de Champions |
 | POR | 2, 3, 4, 5 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Primeira_Liga) |
-| BUN | 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Bundesliga). Fuera del sistema |
-| ERE | 2, 3, 7 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Eredivisie). Del 4.º al 7.º juegan la eliminatoria europea. Fuera del sistema |
+| BUN | 4, 5, 6 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Bundesliga) |
+| ERE | 2, 3, 7 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Eredivisie). Del 4.º al 7.º juegan la eliminatoria europea |
 | MX1 | 8 | [2026-27](https://en.wikipedia.org/wiki/2026%E2%80%9327_Liga_MX_season). Los 8 primeros van directo a la Liguilla; ya no hay play-in |
 | BR1 | 6, sin cambio | [2027](https://en.wikipedia.org/wiki/2027_Campeonato_Brasileiro_S%C3%A9rie_A): la fuente dice 5 plazas en el texto y 6 en la tabla. Por confirmar |
 
@@ -1051,7 +1053,9 @@ Qué meter y Soñadoras en pestañas, con piernas de todos los deportes. Los nom
 * **Parlays:** la comparación con varias casas se llama así, «mismo mercado». Una jugada que las casas no cotizan ya no sale «confirmada», sino
   «derivada»; el veto y las reservas no cambian. El registro distingue la regla nueva por su versión (`cerebro2-parlays-v2`).
 * **Confianza:** en pantalla es «DATOS x/10» y «Muy probable» sustituye a «Segura». En «solo mercado» ya no depende del historial de los equipos, que no
-  entra en esa probabilidad: por eso pueden entrar a los parlays partidos que antes quedaban fuera. Ninguno queda fuera por este cambio.
+  entra en esa probabilidad: por eso pueden entrar a los parlays partidos que antes quedaban fuera. También puede quedar fuera alguno que antes entraba
+  porque el modelo conocía a sus equipos: sin Pinnacle, la confianza de «solo mercado» es ahora 3.8 y, si faltan titulares habituales, baja 0.5 o 1. Con
+  3.3 o 2.8 no llega al mínimo de los parlays (3.5). Con Pinnacle es 5.0 y las bajas no bastan para dejarlo fuera.
 * **Otros deportes y boleto leído:** NFL, NBA y tenis lo dicen en cada partido, y «Analizar mi boleto» en cada pierna y en cada cambio que propone. Los
   pies que describían una sola mezcla para toda la lista se quitan: hay partidos con solo el modelo, con solo el mercado o con el momio de otra casa.
 * **Dashboard y Datos:** se quitan «vs ayer» y «días aprendiendo», que eran azar de un día a otro, y «calibrado: sí» cambia por el peso del modelo propio.
@@ -1122,8 +1126,119 @@ menores siguen fuera.
   ninguna argentina. Entre competiciones solo mercado, un club es el mismo si las casas lo escriben idéntico, así que un homónimo de otro país en una copa
   compartiría nombre y escudo. No cambia ninguna probabilidad: cada partido usa sus propias cuotas.
 * **Partidos del 20 al 23 de noviembre:** vuelven a contar. Los que siguen sin marcador no gastan créditos y salen en una sola alerta, «partidos jugados sin
-  resultado», hasta correr `scripts/cerrar_pendientes_solo_mercado.py`. Los que ya tenían marcador regresan al Dashboard.
+  resultado», hasta correr `scripts/cerrar_pendientes_solo_mercado.py`. Los que ya tenían marcador regresan al Dashboard. De los 29 que quedaron sin
+  marcador, el guion cerraba 20, no todos: ESPN escribe distinto a varios clubes de Turquía y Argentina. Con sus nombres en la tabla (2026-12-24, remates)
+  cierra 27; los otros 2 terminaron en prórroga y en penales.
 * **Gasto,** simulado con las reglas de actualización y el calendario de enero: +2,200 créditos en el mes (Championship 380, Arabia 700, Turquía 540 y
   Argentina 310 por separado; dos de ellas juegan solo parte del mes) y +800 en una semana con las cuatro completas, unos 3,200 en un mes así. Una cuarta
   parte es indirecta: hay más horas con un partido cerca y todas las ligas se consultan más seguido. Los topes no cambian.
 * **Límite conocido:** ESPN marca distinto los partidos que terminan en prórroga o penales (liguilla argentina) y ese marcador no se toma de ahí.
+
+### 2026-12-23 (g) · Una sola cuenta de lo que se gasta
+
+* **La cuenta es la de la base** y la comparten todos los procesos, también el de cierre. Cada petición con costo aparta el suyo antes de salir y lo corrige con
+  lo que cobró el proveedor. Los reintentos cuentan: si a API-Football le falla un punto, se detienen en la reserva del día.
+* **Sin base no se gasta:** si no se puede ver cuánto queda, la petición no se hace y se dice «sin presupuesto». No pausa al proveedor.
+* **Un cierre no se pierde por la cuenta:** con la base viva y la cuenta ocupada, sale contra su reserva y se anota después; lo general espera. Lo más que
+  puede gastar sin verla es la reserva (1,500 créditos en The Odds API, 10 peticiones en API-Football), que nadie más toca.
+* **Límite aceptado:** lo que un cierre gastó sin ver la cuenta se pierde de ella si el proceso muere antes de anotarlo (por ejemplo, con la tabla
+  ocupada y el contenedor apagado de golpe). La cuenta queda corta, a lo más por una reserva cada vez, hasta que el proveedor dice cuánto queda.
+* **Lo que salió y no contestó cuenta lo previsto** hasta que el proveedor vuelve a contestar, traiga o no su contador; si lo trae, manda el contador. Con
+  API-Football muda, las consultas del día se detienen al llegar a la reserva y desde ahí cada corrida hace una sola petición de prueba, con costo 0 mientras no
+  traiga respuesta, para que los cierres conserven su reserva. En cuanto contesta, sigue lo demás en esa misma corrida. Si lo que se acabó es el plan
+  (peticiones contestadas o el contador), no hay pruebas.
+* **Un proveedor que contesta una de cada tres:** con API-Football salen a lo más 270 peticiones en un día, 90 contestadas. Si cobra también las que no contesta,
+  se detiene al llegar a 100 y en cuanto dice que ya no hay cupo (2 rechazadas en la medición). Con The Odds API son 2 de más por consulta contestada y su contador
+  viene en cada respuesta: lo general se detiene en la reserva. Lo único que puede pasarla es la prueba de cada corrida, si la cobra sin contestar (2 o 3 créditos).
+* **NFL, tenis y las competiciones sin modelo usan la misma cuenta** que las ligas y tampoco tocan la reserva de los cierres. Si no les alcanza, se guarda lo que
+  sí llegó (el calendario y los resultados gratis siguen) y la corrida lo dice en vez de terminar «ok». La alerta de cuotas nombra a la competición que faltó.
+* **Lo que el proveedor dijo ayer que quedaba no frena hoy** (o el mes pasado, en The Odds API).
+* **El proceso de cierre ya no consulta el CSV de football-data:** sale días después del partido. Las cuotas de cierre que falten las sigue llenando la
+  liquidación.
+
+### 2026-12-23 (h) · Córners menos exagerados y boletos con lo confirmado primero
+
+* **Córners:** `corners.l2` pasa de 2 a 15. Con 2, el modelo se alejaba de más del promedio de la liga. Pasó su prueba prerregistrada
+  (`docs/prerregistro_corners_tarjetas.md`). Una misma jugada se mueve alrededor de 1 punto y cerca de una de cada seis cambia de línea o de lado. 1X2,
+  goles, ambos anotan, picks y montos no usan este modelo.
+* **Tarjetas:** no cambian. `tarjetas.l2` = 20, la tendencia y la dispersión del total mejoran, pero ninguna cumplió todo lo que se había fijado.
+  Sus filas del registro conservan la versión que tenían.
+* **Boletos de 7:** dentro de cada banda van primero las piernas que confirman varias casas y luego las de mayor probabilidad conservadora. Antes mandaba el
+  porcentaje de la app, y una pierna sin comparar podía ocupar el lugar de una confirmada. A cambio, la probabilidad del boleto entero sale más baja: las
+  confirmadas suelen ser menos probables que «Más de 1.5». Las bandas, el veto y «Qué meter» no cambian.
+* **Rótulo «provisional»** en córners y tarjetas, junto a su cuota mínima: ninguna casa que se lea da su precio. Las tarjetas de Portugal llevan su propia
+  advertencia, porque se cumplen menos de lo que dice el modelo.
+* **NFL en los parlays** ya dice de dónde sale su probabilidad y con qué peso.
+* **Combinada de un partido y soñadoras analíticas** (rutas sin pantalla): sin incertidumbre en los parámetros, la probabilidad conservadora ya no lleva el
+  azar de la simulación y los mercados de goles se suman exactos. «Anota» implica al menos un tiro al arco. El resultado con los córners de un equipo se
+  rechaza mientras no se mida cuánto se afectan. La etiqueta «De Valor» no cuenta la ventaja de las piernas ligadas, porque la casa la descuenta. Se
+  quita `mercados_extendidos.rho_tiros_goles`, que ya no usa nadie.
+* **Jugadores:** cada uno sale solo con su club actual. Lo que se lee de cada liga se recuerda aparte del club que se muestra. Con minutos en las dos
+  ligas, su club es el de la liga donde los sumó después; si las lecturas no lo dicen, no sale en ninguno hasta que vuelva a jugar. El día que falla una de
+  sus ligas conserva el club que ya se le conocía. Quien no cambia de liga queda igual que antes. Límites: quien pasa, dentro de su liga, a un club cuyo
+  nombre no se reconoce sigue en el anterior hasta que se corrija. Solo se leen la Premier y la Serie A: quien se va a otra liga sigue saliendo con su
+  equipo anterior, y el cambio de temporada no lo quita
+  (`docs/operacion.md` §17).
+
+### 2026-12-24 · Tope diario de lecturas de boletos
+
+* **Cada foto que se manda a Anthropic queda en el registro de llamadas y cuenta para un tope por día** (`boleto.max_lecturas_dia`, hora de CDMX). Al
+  llegar, la app lo dice y no se gasta más hasta el día siguiente.
+* **El valor, 30, es provisional:** lo decide el responsable. Antes no se guardaba cuántas lecturas había, así que se eligió holgado: unos diez boletos al día
+  con dos repeticiones cada uno. Con unas semanas de registro se podrá ajustar.
+
+### 2026-12-24 · Regresan la Bundesliga y la Eredivisie, con modelo propio
+
+Decisión del responsable, para abrir el panorama. Cambia la del 2026-11-20 solo para esas dos; Bélgica y Japón siguen fuera.
+
+* **No les cambian nada a las demás.** Ajustadas todas juntas movían a las otras nueve hasta 0.0013 de probabilidad, porque comparten ρ y los promedios
+  globales. Por eso van en `modelo.ligas_aparte`: primero se ajustan las demás igual que siempre y después estas dos, con esos parámetros fijos y los mismos
+  hiperparámetros. La calibración semanal no las recorre. Medido con la copia de producción y los partidos en el mismo orden, los parámetros de las demás
+  son idénticos; en una corrida normal difieren a lo más 2 en un millón, que es lo que ya cambiaba según cómo se ordenen los partidos de la misma hora. Con
+  el Elo activo, ese orden mueve la probabilidad del modelo hasta 2 en diez mil. Pasaba desde antes de estas dos ligas y no toca la de decisión.
+* **El hueco se llena solo.** Faltan los resultados desde el 9 de noviembre. La primera actualización completa baja la temporada de football-data.co.uk
+  (126 y 151 partidos) y los guarda con sus tiros. Mientras a una de ellas le falten más de 3 marcadores de hace más de 3 días (`modelo.hueco`), no entra al
+  modelo ni tiene predicciones, y la cobertura por liga lo dice.
+* **Calidad fuera de muestra** (reajuste cada 14 días, agosto de 2023 a diciembre de 2026; pérdida logarítmica, menos es mejor):
+
+| Liga | Mercado | Partidos con Pinnacle | Modelo | Pinnacle sin margen | Error de calibración, modelo y Pinnacle |
+|---|---|---|---|---|---|
+| BUN | 1X2 | 755 | 0.9906 | 0.9603 | 0.026 y 0.009 |
+| ERE | 1X2 | 751 | 0.9487 | 0.9288 | 0.027 y 0.020 |
+| BUN | Más/menos 2.5 | 723 | 0.6571 | 0.6514 | 0.013 y 0.033 |
+| ERE | Más/menos 2.5 | 751 | 0.6630 | 0.6575 | 0.018 y 0.016 |
+
+  El mercado gana, como en las demás: en 1X2 la distancia es 0.030 en la Bundesliga y 0.020 en la Eredivisie, contra 0.015 a 0.019 en La Liga, Ligue 1 y
+  Portugal. α sigue en 0: manda el mercado. No se cambió ningún hiperparámetro.
+* **Picks:** con α en 0 no habría salido ninguno en noviembre. Si un día α sube, las dos comparten el tope diario de `bankroll.exposicion_diaria_max_u` con
+  las demás: el total no crece, pero un pick suyo puede quitarle lugar al de otra liga.
+* **Dónde sí se mezclan:** «Qué meter», las soñadoras, los boletos del día y el Ticket V3 usan todas las ligas, así que su selección puede ser otra los días
+  que juegan.
+* **Resultados, alineaciones y bajas:** ESPN (`ger.1`, `ned.1`) y FotMob (54 y 57). Copas para la fatiga: las de la UEFA se siguen; la DFB-Pokal y la KNVB
+  Beker no, así que su calendario no cuenta como completo.
+* **Gasto,** simulado con las reglas de actualización y el calendario de ESPN: octubre de 2026, el mes más cargado, pasa de 10,756 a 12,280
+  créditos de The Odds API; enero de 2027, de 5,590 a 6,960. El plan da 20,000 y no hay un tope nuevo. API-Football no cambia mientras conteste que el plan no
+  cubre la temporada (una petición al día). Si la cubriera, la actualización completa pediría 28 en vez de 24. football-data.org pasa de 12 a 16 al día.
+* **Memoria y duración** (macOS, copia de producción, proveedores simulados): la completa sube unos 7 MB (268 a 274 en promedio),
+  el reajuste diario 3 (212 a 215) y la calibración semanal 2 (231 a 233), que sigue tardando lo mismo. Con la completa y 3 personas a la vez, API y cierre suman
+  480 a 498 MB, contra 495 a 522 antes: ahí la variación entre corridas es mayor que el cambio. Si además coincide la calibración semanal, que hoy va sola a
+  las 02:00, suman 515 a 569 (534 en promedio) contra 467 a 548 (507): unos 27 más, y las dos versiones pasan de los 512 de Render. Son cifras de macOS; en
+  producción se han medido 227. Hay que vigilar `memoria` en `/estado` la primera semana. Si no cupiera, lo más barato es dejarlas como solo mercado.
+
+### 2026-12-24 · Remates de las seis ligas que regresaron
+
+* **Nombres de Turquía y Argentina:** 11 clubes que ESPN escribe distinto a The Odds API van en `config/alias_equipos.yaml`, cada uno comprobado con un partido
+  de la misma fecha y hora. Championship: los 24 coinciden sin tabla. De Arabia solo se han visto dos en The Odds API, Al-Ahli y Al-Nassr, y coinciden;
+  los que falten por comprobar, de Arabia y de Argentina, saldrán en «Nombres por revisar». «Independiente Rivadavia» y «Boca Juniors» no se unieron con nadie.
+* **Copas para la fatiga:** a cada liga solo le cuentan las suyas. Antes, si fallaba cualquier competición, el calendario de todas las ligas quedaba incompleto y
+  el CRS cambiaba sin motivo. La etapa de cuotas guarda qué competiciones no se revisaron (`mercado.sin_revisar`); una corrida anterior, que no lo dice, se
+  juzga como antes. Medido con la copia de producción, del 20 de noviembre al 22 de diciembre: sin fallas no cambia nada. Con Turquía sin contestar
+  cambiaban 89 predicciones de La Liga y la Liga MX (Málaga-Barcelona, de 35 a 44) y ahora ninguna. No se mueve ningún pick, monto ni Ticket V3.
+* **El hueco de la Bundesliga y la Eredivisie no se cierra a medias.** El límite de `modelo.hueco` es el mismo. Cambia lo que se comprueba antes:
+  * *Archivo atrasado:* si termina antes de los 7 días que cubre la consulta normal, se pregunta a ESPN si después se jugó algo. Con más de 3 partidos no se
+    guarda nada; con 1 a 3 se guarda y se avisa. Si ESPN no contesta, tampoco se da por cerrado.
+  * *Nombre desconocido:* no se da de alta ningún equipo ni se guarda nada. Va a «Nombres por revisar», y con la respuesta la siguiente actualización completa
+    lo carga.
+  * *Partidos que no se jugaron en su fecha:* si football-data ya pasó por ahí y ESPN, que contestó todos los días, tampoco los tiene, quedan como «pospuesto»,
+    dejan de contar y el aviso los nombra. Sin esas dos comprobaciones siguen contando.
+  * «Cobertura por liga» dice por qué sigue fuera, en lugar de prometer siempre que se piden solos.

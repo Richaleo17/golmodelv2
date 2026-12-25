@@ -136,6 +136,21 @@ def test_de_una_copa_tambien_cuentan_solo_los_que_no_han_empezado(base, otra, cf
     assert len(_vencidas(_estado(otra, cfg))) == vencidas
 
 
+@pytest.mark.parametrize("cae", ["deportes_futbol", "eventos_deporte", "cuotas_deporte"])
+def test_si_una_copa_no_contesto_no_se_da_por_hecho_que_no_habia_partidos(base, otra, cfg, cae):  # noqa: F811
+    """Sin su respuesta no se sabe si quedaba alguno por empezar: la alerta sigue y la nombra."""
+    cfg["competiciones_mercado"]["activo"] = True
+    _corrida(otra, "cuotas", {"cuotas": 120}, 7 * HORA)
+    cadenas = _contesta(lambda s: [], [EMPEZADO])
+
+    def falla(*a):
+        raise ErrorTransitorio("odds_api", "timeout")
+    setattr(cadenas[Capacidad.CUOTAS].eslabones[0].proveedor, cae, falla)
+    et = _correr(base, cfg, cadenas, ["cuotas"], "solo_cuotas")["cuotas"]
+    alertas = _de_cuotas(_estado(otra, cfg))
+    assert "sin_partidos" not in et["resumen"] and len(alertas) == 2 and alertas[0].startswith("Cuotas vencidas") and "falló en:" in alertas[1]
+
+
 @pytest.mark.parametrize("por_jugar", LIGAS)
 def test_si_queda_un_partido_y_no_llegan_cuotas_si_estan_vencidas(base, otra, cfg, por_jugar):  # noqa: F811
     _sembrar_partidos(otra)
@@ -333,7 +348,7 @@ def test_la_revision_de_copas_vale_aunque_una_liga_este_caida(base, otra, cfg): 
         for k in range(7):
             cuando = datetime.now(timezone.utc) - (desde + k * 24 * HORA)
             _corrida(otra, "cuotas", {"cuotas": 4, "avisos": [], "con_error": {"LL": "ningún proveedor contestó"}, "mercado": buena | mercado}, cuando, estado="error")
-        return prediccion._copas_a_la_vista(otra, cfg, desde + HORA, AHORA, AHORA + HORA)
+        return prediccion._copas_a_la_vista(otra, cfg, "LL", desde + HORA, AHORA, AHORA + HORA)
     assert revisar() is True
     assert revisar(con_error={"soccer_uefa_champs_league": "KeyError"}) is False
     assert revisar(avisos=["Tope de 60 créditos: faltan Copa del Rey y siguientes."]) is False

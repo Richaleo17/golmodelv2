@@ -5,6 +5,7 @@ y la exposición de Streamlit se comparan con lo que cuenta el motor, y cada dí
 from __future__ import annotations
 
 import html
+import json
 import os
 import re
 import uuid
@@ -20,6 +21,7 @@ from golmodel import db, repositorio as repo  # noqa: E402
 from golmodel.api import main  # noqa: E402
 from golmodel.servicios import calibracion_kpi, prediccion, sugerencias, vistas  # noqa: E402
 from golmodel.servicios.liquidacion import liquidar  # noqa: E402
+from tests.test_pwa_sin_navegador import app as en_la_pwa  # noqa: E402
 from tests.test_ui_smoke import (APP, bd, cadenas, cargado, cfg, dsn, entorno, mundo, poblada)  # noqa: E402,F401
 
 
@@ -536,3 +538,47 @@ def test_el_analisis_dice_que_la_prediccion_es_la_anterior(entorno, monkeypatch)
     assert item["prediccion_vieja"] and item["mejor"] is None
     avisos = [m.value for m in _abrir(2).markdown if "no se recomienda nada con ella" in m.value]
     assert len(avisos) == 1 and item["prediccion_texto"] in avisos[0]
+
+
+# ------------------------------------------------------------------ avisos de alineación y de bajas
+
+MALO = "Faltan titulares habituales — Local: <i>Uno</i> (fuera de la convocatoria)"
+AVISOS = {
+    "faltan_titulares": ({"estado": "publicada", "nivel": "alto", "aviso": MALO, "local": {"formacion": "4-3-3"}, "visitante": {"formacion": "4-4-2"}},
+                         [("rompe", f"⚠️ {MALO} (4-3-3 · 4-4-2)")]),
+    "completa": ({"estado": "publicada", "nivel": "bajo", "aviso": "Alineación publicada: están los titulares habituales.", "local": {"formacion": None}},
+                 [("meta", "✅ Alineación publicada: están los titulares habituales.")]),
+    "bajas_probables": ({"estado": "pendiente", "nivel": "medio", "aviso": "Bajas probables (aún sin alineación) — Visitante: Dos (lesión)"},
+                        [("rompe", "⚠️ Bajas probables (aún sin alineación) — Visitante: Dos (lesión)"),
+                         ("meta", "🕐 Alineación aún no publicada: se revisa sola desde ~100 min antes.")]),
+    "pendiente": ({"estado": "pendiente"}, [("meta", "🕐 Alineación aún no publicada: se revisa sola desde ~100 min antes.")]),
+    "ninguno": (None, []),
+}
+
+
+@pytest.mark.parametrize("caso", AVISOS)
+def test_streamlit_pinta_avisos_de_alineacion_y_bajas(entorno, monkeypatch, caso):  # noqa: F811
+    """Los mismos avisos, con las mismas palabras y en el mismo orden que la tarjeta de la PWA."""
+    alineacion, avisos = AVISOS[caso]
+    factores = ["Altitud: 2,240 m <b>x</b>"]
+    esperado = [("meta", "🏔️ " + factores[0]), *avisos]
+    real, tarjetas = sugerencias.panel, []
+
+    def panel(*a, **k):
+        pan = real(*a, **k)
+        p = next(p for p in pan["partidos"] if p["prediccion"])
+        p.update(local="EQUIPO DE PRUEBA", factores=factores, estado="programado")
+        p.pop("rompe", None)
+        p.pop("alineacion", None)
+        if alineacion:
+            p["alineacion"] = alineacion
+        tarjetas.append(p)
+        return pan
+    monkeypatch.setattr(sugerencias, "panel", panel)
+
+    def leer(tarjeta: str) -> list[tuple[str, str]]:
+        return [(c, html.unescape(re.sub(r"</?small>", "", t))) for c, t in re.findall(r'<div class="(rompe|meta)">(.*?)</div>', tarjeta, re.S)]
+    at = AppTest.from_file(APP, default_timeout=60).run(timeout=60)
+    assert not at.exception, [e.value for e in at.exception]
+    assert leer(next(m.value for m in at.markdown if m.value.startswith('<div class="mc">') and "EQUIPO DE PRUEBA" in m.value)) == esperado
+    assert leer(en_la_pwa("return tarjetaDiario(datos.p, {});", p=json.loads(json.dumps(tarjetas[0], default=str)))) == esperado

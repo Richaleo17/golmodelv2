@@ -190,3 +190,168 @@ def test_la_cuota_justa_se_pinta_como_llega(funcion, respuesta, textos):
     anterior = pinta(_sin_dinero(respuesta))
     assert "justa —" in anterior or "<td>—</td>" in anterior
     assert not re.search(r"NaN|undefined|Infinity|7\.\d\d", anterior)
+
+
+# ------------------------------------------------------------------ córners y tarjetas van rotulados
+def _tarjeta(clave: str) -> dict:
+    return {"clave": clave, "titulo": clave, "pick": "Más de 3.5", "p": 0.72, "nivel": "MEDIA", "cuota_min_mostrar": 1.62, "momio_min": -161,
+            "origen_texto": "modelo propio"}
+
+
+def _partido(liga: str = "EPL", *claves: str) -> dict:
+    return {"partido_id": 1, "liga": liga, "local": "Local", "visitante": "Visita", "hora": "15:00", "estado": "programado", "prediccion": True, "fuente": "",
+            "confianza": 6, "gana": {"favorito": "Local", "rival": "Visita", "p": 0.5, "empate": 0.3, "margen": 0.3, "lado": "local"},
+            "primer_gol": {"equipo": "Local", "p": 0.5}, "otro_anota": {"equipo": "Visita", "p": 0.6}, "mercados": [_tarjeta(c) for c in claves]}
+
+
+def test_el_diario_y_el_ranking_rotulan_corners_y_tarjetas():
+    for clave, veces in (("corners", 1), ("tarjetas", 1), ("mas15", 0)):
+        html = app("return tarjetaDiario(datos.p, {});", p=_partido("EPL", clave))
+        assert html.count("provisional") == veces and "CUOTA MÍN. 1.62×" in html and "Portugal" not in html          # la cuota mínima se conserva
+        fila = app("S.rkMercado = datos.k; return rankingFutbol([datos.p], {});", k=clave, p=_partido("EPL", clave)).split("rk-pie")[0]
+        assert ("provisional" in fila) is bool(veces)
+
+
+def test_las_tarjetas_de_portugal_se_rotulan_aparte():
+    diario = "return tarjetaDiario(datos.p, {});"
+    assert "en Portugal acierta menos" in app(diario, p=_partido("POR", "tarjetas")) and "en Portugal" not in app(diario, p=_partido("POR", "corners"))
+    ranking = "S.rkMercado = 'tarjetas'; return rankingFutbol([datos.p], {});"
+    assert "en Portugal acierta menos" in app(ranking, p=_partido("POR", "tarjetas"))
+
+
+def test_el_detalle_de_corners_y_jugadores_va_rotulado():
+    html = app("return htmlMercadosExt(datos.r);", r=CORNERS)
+    assert html.count("Provisional") == 1
+    assert "rovisional" not in app("return htmlMercadosExt(datos.r);", r={**CORNERS, "corners": None, "jugadores": [], "avisos": ["Córners: la fuente no publica esta liga."]})
+
+
+def test_el_boleto_dice_que_pierna_es_provisional():
+    x = _boleto()
+    x["piernas"] = [{**x["piernas"][0], "provisional": "provisional: <x>", "alternativas": [{"jugada": "Córners: Más de 8.5", "p": 0.7, "provisional": "provisional: y"}]},
+                    {**x["piernas"][0], "provisional": None, "alternativas": [{"jugada": "Más de 1.5", "p": 0.7}]}]
+    html = app("return htmlParlay(datos.x);", x=x)
+    assert html.count("provisional: &lt;x&gt;") == 1 and html.count("provisional") == 2 and html.count("mete si paga") == 2
+
+
+def test_la_pestana_de_boletos_dice_que_trae_corners_y_tarjetas():
+    html = vista("vBoletos", {"boletos": [], "piernas_disponibles": 0, "nota": "", "dias": []})
+    assert "córners y tarjetas" in html and "provisionales" in html
+
+
+# ------------------------------------------------------------------ de cuándo es lo que se ve
+
+RELOJ = """let ahora = 1.8e12;
+Date.now = () => ahora;
+const $p = pagina(), min = (n) => { ahora += n * 60000; };
+const tic = async () => { cadaRato[0].f(); await espera(); };
+const vuelve = async () => { document.oye.visibilitychange(); await espera(); };
+const abiertos = () => pedidos.filter((x) => !x.listo);
+const contesta = async (ruta, cuerpo, estado) => { const x = abiertos().find((y) => y.ruta.startsWith(ruta)); x.listo = true; await x.contesta(cuerpo, estado); };
+const cuantos = (ruta) => pedidos.filter((x) => x.ruta.startsWith(ruta)).length;
+const cabecera = () => $p("#sub-estado").textContent;
+const edad = () => $p("#edad-datos").textContent;
+const vista = () => $p("#vista").innerHTML;
+const entra = async (pestana) => {                                          // sesión abierta, en Parlays
+  iniciar(); await contesta("/auth/estado", { modo: "abierto" });
+  if (pestana === "parlays") { await contesta("/panel/", {}, 500); ir("parlays"); }
+};
+const estado = (minutos, hora) => ({ ahora_local: hora, frescura: { Cuotas: { minutos, hace: "hace " + minutos + " min", vencida: false } }, alertas: [] });
+const parlays = (titulo) => ({ ...datos.d, boletos: [{ ...datos.d.boletos[0], titulo }] });
+"""
+
+
+def _parlays() -> dict:
+    return {"boletos": [_boleto(n=7)], "que_meter": [], "sonadoras": [], "piernas_disponibles": 7, "nota": "", "dias": []}
+
+
+def reloj(guion: str):
+    return app(RELOJ + guion, d=_parlays())
+
+
+def test_el_encabezado_avanza_solo_y_pregunta_de_nuevo_a_los_5_min():
+    r = reloj("""await entra(); await contesta("/estado", estado(12, "31/12/2026 23:58"));
+const vio = [cabecera()], pide = [cuantos("/estado")];
+min(3); await tic(); vio.push(cabecera()); pide.push(cuantos("/estado"));
+min(3); await tic(); vio.push(cabecera()); pide.push(cuantos("/estado"));
+await contesta("/estado", { ...estado(2, "01/01/2027 00:04"), alertas: ["Cuotas vencidas."] }); vio.push(cabecera());
+return { vio, pide, cada: cadaRato.map((x) => x.ms), alerta: $p("#aviso-global").textContent };""")
+    assert r["vio"] == ["CDMX 31/12/2026 23:58 · Cuotas: hace 12 min", "CDMX 01/01/2027 00:01 · Cuotas: hace 15 min",
+                        "CDMX 01/01/2027 00:04 · Cuotas: hace 18 min", "CDMX 01/01/2027 00:04 · Cuotas: hace 2 min"]
+    assert r["pide"] == [1, 1, 2] and r["cada"] == [60000] and r["alerta"] == "Cuotas vencidas."
+
+
+@pytest.mark.parametrize("minutos", [0, 89, 90, 374, 376, 2879, 2880, 6000])
+def test_la_edad_se_escribe_como_en_el_servidor(minutos):
+    from datetime import timedelta
+
+    from golmodel.servicios.frescura import hace
+    r = reloj(f"""await entra(); await contesta("/estado", estado(0, "10/11/2026 07:30")); min({minutos}); await tic(); return cabecera();""")
+    assert r.endswith(f"· Cuotas: {hace(timedelta(minutes=minutos))}")
+
+
+def test_al_volver_de_segundo_plano_el_encabezado_y_la_pantalla_se_ponen_al_dia():
+    r = reloj("""await entra("parlays"); await contesta("/estado", estado(5, "27/11/2026 21:40")); await contesta("/parlays_usuario", parlays("DEL VIERNES"));
+document.hidden = true; min(740); await tic();                              // en segundo plano no pide nada
+const oculta = [cuantos("/estado"), cuantos("/parlays_usuario"), cabecera()];
+document.hidden = false; await vuelve();
+const alVolver = [cabecera(), edad(), vista().includes("DEL VIERNES")];
+await contesta("/estado", estado(8, "28/11/2026 10:00")); await contesta("/parlays_usuario", parlays("DEL SÁBADO"));
+return { oculta, alVolver, luego: [cabecera(), edad(), vista().includes("DEL SÁBADO"), vista().includes("DEL VIERNES")] };""")
+    assert r["oculta"] == [1, 1, "CDMX 27/11/2026 21:40 · Cuotas: hace 5 min"]
+    assert r["alVolver"] == ["CDMX 28/11/2026 10:00 · Cuotas: hace 12 h", "Datos de esta pantalla: hace 12 h.", True]     # mientras llega, lo de antes con su edad
+    assert r["luego"] == ["CDMX 28/11/2026 10:00 · Cuotas: hace 8 min", "Datos de esta pantalla: hace 0 min.", True, False]
+
+
+def test_lo_guardado_caduca_a_los_5_min():
+    r = reloj("""await entra("parlays"); await contesta("/parlays_usuario", parlays("PRIMERO"));
+const pide = [];
+min(4); await render(); pide.push(cuantos("/parlays_usuario"));             // vigente: no se vuelve a pedir
+min(1); const v = render(); await espera(); pide.push(cuantos("/parlays_usuario"));
+await contesta("/parlays_usuario", parlays("SEGUNDO")); await v;
+return { pide, segundo: vista().includes("SEGUNDO") && !vista().includes("PRIMERO") };""")
+    assert r == {"pide": [1, 2], "segundo": True}
+
+
+@pytest.mark.parametrize("corte, motivo", [("sinRed = true;", "Sin conexión"), ("falla = 503;", "El servidor no pudo contestar")])
+def test_sin_respuesta_sigue_lo_guardado_y_dice_de_cuando_es(corte, motivo):
+    r = reloj(f"""await entra("parlays"); await contesta("/estado", estado(5, "27/11/2026 21:40")); await contesta("/parlays_usuario", parlays("GUARDADO"));
+let falla = 0; const cae = async () => {{ for (const x of falla ? abiertos() : []) {{ x.listo = true; await x.contesta({{ detail: "x" }}, falla); }} await espera(); }};
+{corte} min(20); await tic(); await cae();
+const quieta = [vista().includes("GUARDADO"), edad(), cabecera()];
+min(3); const v = render(); await espera(); await cae(); await v;           // y al cambiar de pantalla y regresar
+const regresa = [vista().includes("GUARDADO"), edad()];
+sinRed = false; falla = 0; oye.online(); await espera(); await contesta("/estado", estado(1, "27/11/2026 22:03")); await contesta("/parlays_usuario", parlays("NUEVO"));
+return {{ quieta, regresa, luego: [vista().includes("NUEVO"), edad(), cabecera()] }};""")
+    (hay, texto, cabecera), (sigue, texto2) = r["quieta"], r["regresa"]
+    assert hay and re.fullmatch(motivo + r": esto es lo guardado hace 20 min \(.+\)\. Puede haber cambiado\.", texto)
+    assert cabecera == f"CDMX 27/11/2026 22:00 · Cuotas: hace 25 min · {motivo[0].lower()}{motivo[1:]}"
+    assert sigue and "hace 23 min" in texto2
+    assert r["luego"] == [True, "Datos de esta pantalla: hace 0 min.", "CDMX 27/11/2026 22:03 · Cuotas: hace 1 min"]
+
+
+def test_si_el_servidor_tarda_se_ve_lo_guardado_y_luego_lo_nuevo():
+    r = reloj("""await entra("parlays"); await contesta("/parlays_usuario", parlays("GUARDADO")); min(6);
+const v = render(); await espera(); venceElReloj(); await v;
+const tarda = [vista().includes("GUARDADO"), edad().startsWith("El servidor tarda en contestar: esto es lo guardado hace 6 min")];
+await contesta("/parlays_usuario", parlays("NUEVO")); min(1); await tic();
+return { tarda, luego: vista().includes("NUEVO"), pedidos: cuantos("/parlays_usuario") };""")
+    assert r == {"tarda": [True, True], "luego": True, "pedidos": 2}
+
+
+def test_no_se_repinta_mientras_la_persona_escribe():
+    r = reloj("""await entra("parlays"); await contesta("/parlays_usuario", parlays("PRIMERO"));
+const momio = { value: "+300" }; $p("#vista").querySelectorAll = (s) => (s === ".dtk-momio" ? [momio] : []);
+min(9); await tic(); await vuelve();
+const con = [cuantos("/parlays_usuario"), vista().includes("PRIMERO"), edad()];
+momio.value = ""; await tic();
+return { con, sin: cuantos("/parlays_usuario") };""")
+    assert r == {"con": [1, True, "Datos de esta pantalla: hace 9 min."], "sin": 2}
+
+
+def test_al_cerrar_la_sesion_no_queda_nada_guardado():
+    """Lo que llega después de salir no se guarda ni se pinta para quien entre luego."""
+    r = reloj("""await entra("parlays"); await contesta("/estado", estado(5, "27/11/2026 21:40")); await contesta("/parlays_usuario", parlays("DE OTRA PERSONA"));
+min(6); await vuelve(); cerrarSesion(); $p("#vista").innerHTML = "";
+await contesta("/parlays_usuario", parlays("DE OTRA PERSONA")); await contesta("/estado", estado(5, "27/11/2026 21:46"));
+return { guardado: Object.keys(S.cache), estado: S.estado, vista: vista() };""")
+    assert r == {"guardado": [], "estado": None, "vista": ""}

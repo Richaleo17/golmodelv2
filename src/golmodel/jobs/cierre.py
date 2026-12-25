@@ -13,13 +13,14 @@ import os
 import signal
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from golmodel import db, repositorio as repo
 from golmodel.config import cargar
 from golmodel.ingesta.proveedores.http import callar_librerias
-from golmodel.ingesta.proveedores.registro import construir_cadenas, construir_presupuestos, construir_proveedores
+from golmodel.ingesta.proveedores.presupuesto import Presupuesto, sincronizar
+from golmodel.ingesta.proveedores.registro import armar
 from golmodel.servicios import cierre
 
 log = logging.getLogger("golmodel.cierre")
@@ -35,13 +36,14 @@ class Proceso:
     registrador: repo.RegistradorApi
     dsn: str | None = None
     reloj: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
+    presupuestos: dict[str, Presupuesto] = field(default_factory=dict)
 
 
 def preparar() -> Proceso:
     cfg = cargar()
     reg = repo.registrador_api()
-    provs = construir_proveedores(cfg, dict(os.environ), registrar=reg)
-    return Proceso(cfg, construir_cadenas(cfg, provs, construir_presupuestos(cfg)), reg)
+    cadenas, presupuestos = armar(cfg, dict(os.environ), reg)
+    return Proceso(cfg, cadenas, reg, presupuestos=presupuestos)
 
 
 def un_ciclo(s: Proceso, seguir: Callable[[], bool] = lambda: True) -> dict | None:
@@ -55,6 +57,13 @@ def un_ciclo(s: Proceso, seguir: Callable[[], bool] = lambda: True) -> dict | No
                 repo.latido(conn, repo.CIERRE)
             try:
                 with db.bloqueo(s.dsn, db.CLAVE_CIERRE):
+                    if s.presupuestos:
+                        try:
+                            with db.espera_corta(conn, repo.PLAZO_S, "statement_timeout"):
+                                sincronizar(s.presupuestos, conn, s.registrador)          # con lo que gastaron los demás procesos
+                        except db.CORTES as e:
+                            log.warning("La cuenta de lo gastado no contestó (%s): los cierres siguen con lo último que se supo", type(e).__name__)
+                        conn.commit()
                     r = cierre.procesar_pendientes(conn, s.cfg, s.cadenas, s.reloj, al_terminar_etapa=confirmar, seguir=seguir)
             except db.Ocupado:
                 repo.latido(conn, repo.CIERRE)
